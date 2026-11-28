@@ -26,6 +26,10 @@ tauri = { version = "2.12.7", features = [] }
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-opener = "2.7.3"
 
+[target.'cfg(windows)'.dependencies]
+webview2-com = { version = "=0.39.1" }
+windows-core = { version = "=0.62.2" }
+
 [dev-dependencies]
 sha2.workspace = true
 zip.workspace = true

@@ -1,36 +1,34 @@
-import { WorkbenchIcon } from "./components/WorkbenchIcon";
-import {
-  FileSpreadsheet,
-  PanelsTopLeft,
-  Play,
-  Settings,
-  Store,
-} from "lucide-react";
+import { BarChart3, PanelsTopLeft, Play, Settings, Store } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { TauriSimulationPage } from "./pages/TauriSimulationPage";
-import { TauriConfigRepositoryPage } from "./pages/TauriConfigRepositoryPage";
-import { ResultSummaryPage } from "./pages/ResultSummaryPage";
-import { TauriSettingsPage } from "./pages/TauriSettingsPage";
 import { ResultErrorBoundary } from "./components/ResultErrorBoundary";
-import { save_theme, watch_theme, type WorkbenchTheme } from "./theme";
+import { WorkbenchIcon } from "./components/WorkbenchIcon";
 import type { TauriDesktopClient } from "./desktop_client";
-import { TauriSimulationController } from "./tauri_simulation_controller";
+import { TauriChartPreviewPage } from "./pages/TauriChartPreviewPage";
+import { TauriConfigRepositoryPage } from "./pages/TauriConfigRepositoryPage";
+import { TauriResultVisualizePage } from "./pages/TauriResultVisualizePage";
+import { TauriSettingsPage } from "./pages/TauriSettingsPage";
+import { TauriSimulationPage } from "./pages/TauriSimulationPage";
+import { TauriExportWorkflow } from "./TauriExportWorkflow";
 import { TauriResultSessionController } from "./tauri_result_session_controller";
+import { TauriSimulationController } from "./tauri_simulation_controller";
+import { save_theme, watch_theme, type WorkbenchTheme } from "./theme";
 
-type Milestone2Page =
+type TauriWorkbenchPage =
   | "simulation"
   | "config-repository"
-  | "result-summary"
+  | "chart-preview"
+  | "result-visualize"
   | "settings";
 
 const nav_pages: Array<{
-  id: Milestone2Page;
+  id: TauriWorkbenchPage;
   label: string;
   icon: ReactNode;
 }> = [
@@ -45,18 +43,12 @@ const nav_pages: Array<{
     icon: <WorkbenchIcon icon={Store} aria-hidden="true" size={18} />,
   },
   {
-    id: "result-summary",
-    label: "结果摘要",
-    icon: <WorkbenchIcon icon={FileSpreadsheet} aria-hidden="true" size={18} />,
+    id: "result-visualize",
+    label: "结果可视化",
+    icon: <WorkbenchIcon icon={BarChart3} aria-hidden="true" size={18} />,
   },
 ];
 
-/**
- * Milestone 2 Tauri Workbench shell.
- * Visualization canvas, chart preview, inline editing, and export entry points
- * remain intentionally hidden until Milestone 3 integrates the shared Canvas 2D
- * scene and export host.
- */
 export function TauriWorkbenchApp({
   client,
   initial_theme,
@@ -76,14 +68,16 @@ export function TauriWorkbenchApp({
     );
   };
 
-  const [active_page, set_active_page] = useState<Milestone2Page>("simulation");
+  const [visualize_actions_host, set_visualize_actions_host] =
+    useState<HTMLDivElement | null>(null);
+  const [active_page, set_active_page] =
+    useState<TauriWorkbenchPage>("simulation");
   const [simulation_controller] = useState(
     () => new TauriSimulationController(client),
   );
   const [result_controller] = useState(
     () => new TauriResultSessionController(client),
   );
-
   const [shutdown_error, set_shutdown_error] = useState<string | null>(null);
 
   useEffect(() => {
@@ -118,100 +112,148 @@ export function TauriWorkbenchApp({
     result_controller.get_snapshot,
     result_controller.get_snapshot,
   );
+  const result_state = result_session.result;
+
+  const export_context = useMemo(
+    () =>
+      result_state
+        ? {
+            session_id: result_state.sessionId,
+            default_base_name: result_state.filename.replace(/\.gsr$/i, ""),
+          }
+        : null,
+    [result_state],
+  );
 
   return (
-    <div className="renderer-shell">
-      <aside className="renderer-sidebar">
-        <nav aria-label="主导航">
-          <p className="renderer-nav-label">
-            <WorkbenchIcon icon={PanelsTopLeft} aria-hidden="true" size={24} />
-            <span>工作台</span>
-          </p>
-          {nav_pages.map((page) => (
-            <button
-              key={page.id}
-              className="renderer-nav-button"
-              aria-current={active_page === page.id ? "page" : undefined}
-              aria-label={page.label}
-              type="button"
-              onClick={() => set_active_page(page.id)}
-            >
-              {page.icon}
-              <span className="renderer-nav-copy">
-                <strong>{page.label}</strong>
-              </span>
-            </button>
-          ))}
-        </nav>
-        <nav className="renderer-settings-nav" aria-label="应用设置">
-          <button
-            className="renderer-nav-button"
-            aria-current={active_page === "settings" ? "page" : undefined}
-            aria-label="设置"
-            type="button"
-            onClick={() => set_active_page("settings")}
-          >
-            <WorkbenchIcon icon={Settings} aria-hidden="true" size={18} />
-            <span className="renderer-nav-copy">
-              <strong>设置</strong>
-            </span>
-          </button>
-        </nav>
-      </aside>
-      <main className="renderer-main">
-        {shutdown_error && (
-          <div className="simulation-error" role="alert">
-            <span>无法关闭应用：{shutdown_error}</span>
-            <button
-              type="button"
-              className="button button-ghost"
-              onClick={() => set_shutdown_error(null)}
-            >
-              知道了
-            </button>
-          </div>
-        )}
-        <div className="renderer-content">
-          <TauriSimulationPage
-            active={active_page === "simulation"}
-            client={client}
-            controller={simulation_controller}
-            result_loading={result_session.loading || result_session.discarding}
-            on_view_result={async () => {
-              if (!(await result_controller.open_simulation_result())) {
-                throw new Error(
-                  result_controller.get_snapshot().load_error ??
-                    "无法载入本次结果。",
-                );
-              }
-              set_active_page((page) =>
-                page === "simulation" ? "result-summary" : page,
-              );
-            }}
-          />
-          {active_page === "result-summary" ? (
-            <ResultErrorBoundary
-              key={result_session.result?.sessionId}
-              on_select={result_controller.select_result}
-            >
-              <ResultSummaryPage
-                session={result_session}
-                on_select_result={result_controller.select_result}
-                on_open_results_directory={() => client.openResultsDirectory()}
+    <TauriExportWorkflow
+      client={client}
+      context={export_context}
+      before_prepare={result_controller.wait_for_saves}
+      get_saved_model={() => result_controller.get_snapshot().model}
+    >
+      {({ active: export_active, open: open_export }) => (
+        <div className="renderer-shell">
+          <aside className="renderer-sidebar">
+            <nav aria-label="主导航">
+              <p className="renderer-nav-label">
+                <WorkbenchIcon
+                  icon={PanelsTopLeft}
+                  aria-hidden="true"
+                  size={24}
+                />
+                <span>工作台</span>
+              </p>
+              {nav_pages.map((page) => (
+                <button
+                  key={page.id}
+                  className="renderer-nav-button"
+                  aria-current={
+                    active_page === page.id ||
+                    (active_page === "chart-preview" &&
+                      page.id === "result-visualize")
+                      ? "page"
+                      : undefined
+                  }
+                  aria-label={page.label}
+                  type="button"
+                  onClick={() => set_active_page(page.id)}
+                >
+                  {page.icon}
+                  <span className="renderer-nav-copy">
+                    <strong>{page.label}</strong>
+                  </span>
+                </button>
+              ))}
+              <div ref={set_visualize_actions_host} />
+            </nav>
+            <nav className="renderer-settings-nav" aria-label="应用设置">
+              <button
+                className="renderer-nav-button"
+                aria-current={active_page === "settings" ? "page" : undefined}
+                aria-label="设置"
+                type="button"
+                onClick={() => set_active_page("settings")}
+              >
+                <WorkbenchIcon icon={Settings} aria-hidden="true" size={18} />
+                <span className="renderer-nav-copy">
+                  <strong>设置</strong>
+                </span>
+              </button>
+            </nav>
+          </aside>
+          <main className="renderer-main">
+            {shutdown_error && (
+              <div className="simulation-error" role="alert">
+                <span>无法关闭应用：{shutdown_error}</span>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  onClick={() => set_shutdown_error(null)}
+                >
+                  知道了
+                </button>
+              </div>
+            )}
+            <div className="renderer-content">
+              <TauriSimulationPage
+                active={active_page === "simulation"}
+                client={client}
+                controller={simulation_controller}
+                result_loading={
+                  result_session.loading || result_session.discarding
+                }
+                on_view_result={async () => {
+                  if (!(await result_controller.open_simulation_result())) {
+                    throw new Error(
+                      result_controller.get_snapshot().load_error ??
+                        "无法载入本次结果。",
+                    );
+                  }
+                  set_active_page((page) =>
+                    page === "simulation" ? "result-visualize" : page,
+                  );
+                }}
               />
-            </ResultErrorBoundary>
-          ) : active_page === "config-repository" ? (
-            <TauriConfigRepositoryPage client={client} />
-          ) : active_page === "settings" ? (
-            <TauriSettingsPage
-              client={client}
-              theme={theme}
-              on_theme={change_theme}
-              theme_error={theme_error}
-            />
-          ) : null}
+              {active_page === "chart-preview" && result_session.preview ? (
+                <ResultErrorBoundary
+                  key={result_state?.sessionId}
+                  on_select={result_controller.select_result}
+                >
+                  <TauriChartPreviewPage
+                    data={result_session.preview}
+                    on_return={() => set_active_page("result-visualize")}
+                  />
+                </ResultErrorBoundary>
+              ) : active_page === "result-visualize" ? (
+                <ResultErrorBoundary
+                  key={result_state?.sessionId}
+                  on_select={result_controller.select_result}
+                >
+                  <TauriResultVisualizePage
+                    actions_host={visualize_actions_host}
+                    controller={result_controller}
+                    on_preview={() => set_active_page("chart-preview")}
+                    session={result_session}
+                    on_select_result={result_controller.select_result}
+                    export_active={export_active}
+                    on_export={open_export}
+                  />
+                </ResultErrorBoundary>
+              ) : active_page === "config-repository" ? (
+                <TauriConfigRepositoryPage client={client} />
+              ) : active_page === "settings" ? (
+                <TauriSettingsPage
+                  client={client}
+                  theme={theme}
+                  on_theme={change_theme}
+                  theme_error={theme_error}
+                />
+              ) : null}
+            </div>
+          </main>
         </div>
-      </main>
-    </div>
+      )}
+    </TauriExportWorkflow>
   );
 }

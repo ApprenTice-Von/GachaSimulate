@@ -1470,8 +1470,8 @@
   }
   .visualize-sidebar-actions .workbench-button {
     font-size: var(--workbench-font-meta);
-    min-height: calc(var(--desktop-unit) * 32);
-    padding: calc(var(--desktop-unit) * 5) 0;
+    min-height: calc(var(--desktop-unit) * 28);
+    padding: calc(var(--desktop-unit) * 4) 0;
     border-color: transparent;
     white-space: nowrap;
   }

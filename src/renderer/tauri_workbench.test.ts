@@ -21,7 +21,6 @@ import {
 } from "./desktop_client";
 import { TauriSimulationController } from "./tauri_simulation_controller";
 import { TauriResultSessionController } from "./tauri_result_session_controller";
-import { ResultSummaryPage } from "./pages/ResultSummaryPage";
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -636,7 +635,7 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
   );
 });
 
-test("ResultSummaryPage displays full 9007199254740993 reading and Milestone 2 shell hides visualization/edit/export", async () => {
+test("Milestone 3 Tauri shell exposes visualization navigation and ChartPreviewPage preserves 9007199254740993 reading", async () => {
   const candidate = load_fixture<ResultCandidateSession>(
     "result-candidate-large-total.json",
   );
@@ -652,17 +651,17 @@ test("ResultSummaryPage displays full 9007199254740993 reading and Milestone 2 s
   const controller = new TauriResultSessionController(client);
   assert.equal(await controller.select_result(), true);
 
-  const summaryHtml = renderToStaticMarkup(
-    createElement(ResultSummaryPage, {
-      session: { ...controller.get_snapshot(), load_status: "未选择文件。" },
-      on_select_result: controller.select_result,
-      on_open_results_directory: () => client.openResultsDirectory(),
+  const { TauriChartPreviewPage } =
+    await import("./pages/TauriChartPreviewPage");
+  const previewHtml = renderToStaticMarkup(
+    createElement(TauriChartPreviewPage, {
+      data: controller.get_snapshot().preview!,
+      on_return: () => undefined,
     }),
   );
-  assert.match(summaryHtml, /9007199254740993/);
-  assert.match(summaryHtml, /结果摘要/);
-  assert.match(summaryHtml, /未选择文件。/);
-  assert.doesNotMatch(summaryHtml, /导出素材|重播动画|图表预览|完成编辑/);
+  assert.match(previewHtml, /9007199254740993/);
+  assert.match(previewHtml, /图表预览/);
+  assert.match(previewHtml, /cdf-preview-canvas/);
 
   const { TauriWorkbenchApp } = await import("./TauriWorkbenchApp");
   const shellHtml = renderToStaticMarkup(
@@ -673,8 +672,7 @@ test("ResultSummaryPage displays full 9007199254740993 reading and Milestone 2 s
   );
   assert.match(shellHtml, /运行模拟/);
   assert.match(shellHtml, /配置仓库/);
-  assert.match(shellHtml, /结果摘要/);
+  assert.match(shellHtml, /结果可视化/);
   assert.match(shellHtml, /设置/);
   assert.match(shellHtml, /运行控制/);
-  assert.doesNotMatch(shellHtml, /结果可视化|图表预览|导出素材|重播动画/);
 });

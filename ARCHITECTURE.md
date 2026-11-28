@@ -4,105 +4,72 @@
 
 ## 鸟瞰
 
-GachaSimulate 将 YAML 抽卡规则编译为中间表示，由 C++ Runtime 执行 Monte Carlo 模拟并保存 GSR。analyzer 从 GSR 生成平台无关的分析数据，供 Electron 展示和素材导出使用。Electron 负责组织这条流水线，不实现模拟语义。
+GachaSimulate 用 Rust 从内存 YAML 快照编译有类型的模拟程序，在独立 `gachasimulate-worker` 子进程中执行多线程 Monte Carlo 模拟、流式写出分块 GSR 并分析生成 `Analysis` JSON。Tauri v2 桌面宿主负责系统对话框、配置仓库、进程生命周期、sidecar 读写和 FFmpeg 导出提交；React + TypeScript 工作台使用共享 Canvas 2D 场景承担图表预览、结果可视化、原位编辑与 4K 逐帧导出。
 
 ```text
-YAML -> Config Compiler -> IR -> C++ Runtime -> GSR -> Analyzer -> Analysis
-Analysis + DisplayConfig v2 -> CDF ViewModel -> 桌面展示或素材导出
+YAML Snapshot -> gachasimulate-config -> CompiledProgram -> gachasimulate-runtime -> Chunked GSR -> gachasimulate-gsr -> Analysis
+Analysis + DisplayConfig v2 -> CurveViewModel (BigInt) -> Shared Canvas 2D Scene -> Tauri Preview / Interactive / 4K PNG & MP4 Export
 ```
 
 ## 代码地图
 
-- `packages/config-compiler/`：YAML 校验与 IR 编译；单次编译入口是 `compile_yaml`，配置仓库批量校验入口是 `validate_config_files`。
-- `packages/config-repository-contract/`：配置仓库 index、manifest 和包文件清单的纯协议校验；不执行网络、ZIP 或文件系统操作。
-- `cpp/`：Runtime 执行 IR；同层还包含 GSR 编解码、统计、core、analyzer 和 benchmark。
-- `src/main/` 管理桌面应用的文件、原生进程和隐藏导出窗口。按任务定位入口：
-  - `ConfigManager` 管理配置来源与安装。配置 worker 读取文件快照，用同一份输入完成校验与编译。
-  - `SimulationTask` 启动 core，管理模拟、取消和结果提交。`native_process.ts` 提供原生程序定位与进程终止、等待操作。
-  - `ResultEditor` 调用 analyzer，管理当前 GSR 会话、展示字段保存与导出快照。
-  - `ExportTaskCoordinator` 管理导出请求、目录选择与目标文件。`ExportHost` 驱动隐藏窗口截图、FFmpeg 编码和产物提交。
-- `src/preload/` 为桌面窗口和隐藏导出窗口分别提供固定的 IPC 接口。
-- `src/renderer/` 承载工作台。`pages/` 下是各个页面，`App.tsx` 管理导航、主题和导出对话框。当前结果、编辑草稿和保存队列由顶层的 `ResultSessionController` 持有，切换页面后仍可继续编辑。
-- `src/export-renderer/`：只消费 CDF view model 与逐帧消息的隐藏 Electron renderer；不访问桌面 preload API、文件系统或子进程。
-- `src/visualize/`：平台无关的 Analysis/DisplayConfig 校验、CDF 视图模型和共享场景。
-- `test-fixtures/configs/`：主仓库测试与语义 fixture；`benchmark/cases/`：独立 benchmark 配置。
+- `crates/gachasimulate-types/`：共享领域类型、编译程序数据结构、GSR/Analysis 类型与常量。
+- `crates/gachasimulate-config/`：YAML 校验、内存快照编译与配置仓库协议校验（同时供配置仓库打包工具引用）。
+- `crates/gachasimulate-runtime/`：按全局种子与 run 序号派生确定性随机流的模拟执行器与有界窗口分块调度器。
+- `crates/gachasimulate-gsr/`：可顺序写入的分块 GSR 编解码与流式单遍分析器（含 64 MiB 输出下界早停）。
+- `crates/gachasimulate-cli/`：独立命令行入口，支持脱离桌面运行编译、模拟与分析。
+- `crates/gachasimulate-desktop-contract/`：前后端共用的桌面命令、事件、导出协议与共享 JSON fixture。
+- `crates/gachasimulate-config-store/`：官方 HTTPS 目录刷新（Windows Schannel）、ZIP 下载校验、事务日志、跨进程根目录锁（`.store.lock`）与本地目录扫描。
+- `crates/gachasimulate-host/`：独立 `gachasimulate-worker` 子进程宿主、`SimulationHost`、`ResultSessionHost`（两阶段会话确认与原子 sidecar 读写）以及 `ExportHost`（目标身份复核、FFmpeg `rawvideo` 编码、逐文件原子提交与阻塞清理恢复）。
+- `src-tauri/`：最小权限 Tauri v2 壳（30 个 `AppManifest` ACL 命令、严格无 `'unsafe-eval'` CSP、WebView2 `SharedFrameBuffers` 4K RGBA 零拷贝传输、原生对话框与受控关闭流程）。
+- `src/shared/`：TypeScript 桌面契约、导出契约与运行时校验器（与 Rust fixture 双向互验）。
+- `src/visualize/`：平台无关的 Analysis/DisplayConfig 校验、单遍 `BigInt` 曲线数据模型（`data/curve_model.ts`）、共享动画时间轴（`animation/`）与共享 Canvas 2D 场景（`canvas/`）。
+- `src/renderer/`：React 工作台与 Tauri 客户端适配。`pages/` 承载模拟、配置仓库、图表预览、结果可视化和设置页；`TauriExportWorkflow` 与 `TauriExportRunner` 在应用顶层持有独立于页面挂载状态的离屏 Canvas 导出帧泵与 WebView2 共享缓冲区注册表。
+- `test-fixtures/configs/`：主仓库测试与语义 fixture；`benchmark/cases/`：独立性能基准配置。
 - 正式配置由 `GachaSimulate-Configs` 维护，不纳入主仓库运行时目录。
 
 ## 桌面配置与存储
 
-Electron main 在 `app.getPath("userData")` 下管理桌面数据：已安装配置位于 `configs/installed/`，模拟结果位于 `results/`。结果展示字段保存为 GSR 对应的独立 sidecar，格式与保存规则见 [DisplayConfig](<docs/DISPLAY_CONFIG.md>)。
+Tauri 宿主在应用本地数据目录（可通过 `GACHASIMULATE_DATA_DIR` 覆盖）下管理桌面数据：已安装配置位于 `configs/installed/`，模拟结果位于 `results/`，根目录通过 `.store.lock` 防止多实例并发写入同一数据目录。结果展示字段保存为 GSR 对应的独立 sidecar（`<stem>.visualize.json`），格式与保存规则见 [DisplayConfig](<docs/DISPLAY_CONFIG.md>)。
 
-模拟表单的统计物品列表由 Compiler 从当前 `config.yaml` 的 `items` 读取。表单按大小写敏感的完整 ID 选择物品，默认优先选择 `draw_count`，否则选择第一项。
+模拟表单的统计物品列表来自当前配置快照 `config.yaml` 的 `items`，默认优先选择 `draw_count`，否则选择第一项。
 
 ## 边界与不变量
 
-- Config Compiler 校验 YAML 并定义 IR。C++ loader 将临时 IR 文件视为不可信输入，检查后交给配套的 Runtime 执行。模拟语义由 Runtime 实现，analyzer 从保存的 GSR 计算统计量。
-- 每次模拟的随机流由全局种子和该次模拟的序号决定。使用同一实现时，改变线程数、分块方式、执行顺序或总次数，都不影响同一序号的随机流。不同标准库的浮点分布实现可能产生不同结果。
-- Electron renderer 不决定可执行文件和受信任文件路径；这些能力只存在于 main，并通过 preload 暴露固定操作。
-- “查看本次结果”通过无参数 IPC 请求分析当前已成功提交的 GSR。main 从 `SimulationTask` 取得路径，经分析准入后交给 `ResultEditor`；桌面与手动选择文件共用结果会话及可视化流程。
-- 桌面 IPC 的请求、响应和事件类型见 `src/shared/desktop_ipc.ts`。main 核验主窗口、主 frame 和页面 URL 后才接受请求，随后校验参数与任务状态。主窗口限制导航和新窗口，外部链接以预定义 ID 打开。桌面事件仅发往有效主窗口。
-- 本地配置每次查询都重新读取整包文件，内容摘要一致时才复用校验结论。目录或配置变更会使在途的本地查询失效。远程 index 单独刷新和节流，退出取消或被拒绝的刷新不更新时间戳。模拟任务在编译前取得执行权，使用经过校验的同一份快照；取消或退出后不得启动 core。
-- 导出目录由 main 通过主窗口的系统对话框选择。桌面 renderer 用任务标识和文件名确认覆盖，完整目标路径留在 main。main 在确认覆盖和提交每个文件前复核目标身份。隐藏导出窗口使用独立 IPC，`ExportHost` 核验发送方、任务标识和帧号后才截图。
-- 每个导出文件替换成功即提交。此后即使取消任务或备份清理失败，也保留已提交的文件。清理失败的任务保留资源、占用与重试入口。桌面只显示残留文件名，通过任务标识请求打开最近一次合格任务的目录。
-- 窗口关闭与应用退出共用清理流程，所有已启动的停止操作完成后才销毁主窗口。退出失败时先恢复配置 worker，再接受新任务。超时的线程和配置事务保留所有权，避免重启重复线程或并发修改同一配置。已失效的下载响应不能提交。
-- `src/visualize/` 不依赖 Electron、Node.js 或导出宿主；Electron 展示与素材导出复用同一套输入处理和场景。
-- 启动原生进程的一层负责终止、等待和清理；失败任务不得留下临时 IR 或半成品结果。
-- 模拟取消决定一经接受，在该任务内不可撤销；main 停止转发后续进度并丢弃本次输出，即使 core 已写出完整结果或终止尝试失败。renderer 从点击取消起屏蔽已排队的进度和成功消息，保持读数冻结；终止失败时保留任务所有权与重试入口。
-- 修改跨层契约时，必须同时检查生产方、消费方、机器定义、兼容策略和行为测试。
+- 桌面安装、本地选择与启动模拟均依据一次读取的完整内存快照校验，执行期间不再按文件名重读 YAML；同 ID 的 `installed` 与 `local` 来源可独立共存和运行。
+- 每次模拟的随机流由全局种子和该次模拟的序号决定。改变线程数、分块大小或总次数，已有序号的结果保持一致。
+- 前端不决定可执行文件路径或受信任输出目录；这些能力只存在于 Rust 宿主与 `src-tauri`，并通过最小权限 ACL 暴露固定业务命令。
+- “查看本次结果”通过无参数命令 `open_simulation_result` 请求分析当前已提交的 GSR。宿主返回候选会话，前端完成 `BigInt` 曲线建模后调用 `confirm_result_session` 才正式切换会话；建模失败或确认过期时保留当前有效结果。
+- 模拟任务由宿主按 `taskId` 与递增 `seq` 维护唯一状态；前端点击取消后立即冻结当前读数并屏蔽迟到进度，重连时以宿主快照对账，忽略旧任务或过期序号。取消、错误或写盘失败均清理本次临时文件，不破坏已提交产物。
+- 导出前，前端等待当前结果的保存队列完成并冻结已保存的 `CurveViewModel` 快照，后续编辑或切页/页面卸载均不改变已接受的导出任务。导出目录由原生对话框选择，宿主在覆盖确认和逐文件提交前两次复核目标文件身份；每个文件原子替换成功即提交，部分成功时保留已提交文件。
+- 4K 视频导出使用 Windows WebView2 `ICoreWebView2SharedBuffer` 共享帧槽（严格 1 帧在途背压确认），Rust 零拷贝直写随包 `ffmpeg.exe`（`-f rawvideo -pixel_format rgba`）；静态 PNG 导出使用 Tauri 原始二进制请求体，不分配 33 MiB 共享缓冲区。
+- 窗口关闭与应用退出共用宿主 `shutdown()` 流程，先取消并回收所有工作进程、FFmpeg 进程与共享缓冲区后再退出；若残留清理受阻，则通过 `desktop://shutdown-error` 提示并保留重试入口。
+- `src/visualize/` 不依赖 Tauri、Node.js 或导出宿主；图表预览、结果可视化与 4K 素材导出共用同一套 `CurveViewModel`、动画时间轴与 Canvas 2D 场景。
 
 ## 可视化与导出
 
-`src/visualize/` 是平台无关的结果可视化层，将经过校验的 `Analysis + DisplayConfig v2` 转换为 CDF view model，供 Electron 展示与素材导出共享。导航、模拟表单、GSR 对话框、原位编辑交互与任务交互属于桌面宿主，不进入本层；本层不依赖 Electron 或 Node.js API。
-
 ```text
-Analysis -------> validate_analysis -> prepare_cdf_data --+
-                                                         +-> apply_cdf_display
-DisplayConfig -> validate_display_config ----------------+   -> CDF view model
-                                                             -> shared scene
-                                                             -> Electron display or export
+Analysis -------> validate_and_parse_analysis -> prepare_curve_data --+
+                                                                      +-> apply_curve_display
+DisplayConfig -> validate_display_config -----------------------------+   -> CurveViewModel
+                                                                          -> render_visualize_scene / render_cdf_preview
+                                                                          -> Tauri Interactive / Preview / 4K Export
 ```
 
-Analysis 和 DisplayConfig 不能绕过各自校验直接进入视图模型。组件只消费 CDF view model，不承担 schema 校验、数值转换、CDF 计算或展示规则编排。结果编辑和结果可视化共享 main 管理的当前 GSR 会话；数据来源与保存规则见 [DisplayConfig](docs/DISPLAY_CONFIG.md)。
-
-`build_cdf_view_model` 是数值准备与展示字段组合的共享入口；桌面 controller 按会话复用 `prepare_cdf_data` 的曲线点、marker 与范围，再分别组合已保存字段和草稿预览。main 在提交新会话前确认输入可建模，renderer 在载入异步流程中准备模型，失败时保留最后有效结果；页面局部错误边界仍保留重新选择入口。保存 IPC 只返回会话标识与实际保存的 DisplayConfig，完整 Analysis 只随载入传递。
-
-### 共享层职责
-
-- `data/`：Analysis、DisplayConfig 校验和 CDF 基础计算。
-- `view/`：展示模型、统计配置和与画面有关的布局计算；CDF、marker、统计分组与布局计算不得散入组件。
-- `components/`：共享画面与交互组件，保持偏渲染。
-- `animation/`：交互展示和逐帧导出共用的时间轴与进度计算。
-- `styles/`：图表预览、结果画面与导出窗口在 `.visualize-scope` 内加载同一套 `index.css`。交互宿主的适配样式位于 `preview.css`。工作台与结果画布只共享基础样式与字号层级，各自管理主题。
-- `types/`：Analysis、DisplayConfig 和 CDF view model 的静态类型。
-
-定位实现时优先搜索 `Analysis`、`DisplayConfig`、`build_cdf_view_model` 和 `VisualizeScene`。Electron 接入只提供输入并承载共享画面，不复制输入校验、视图模型或导出逻辑。
-
-### 宿主与逐帧语义
-
-Electron 展示与素材导出复用同一套输入处理、视图模型、画面组件和动画进度。`src/export-renderer/` 负责导出页面与逐帧提交，`src/main/export_host.ts` 负责 CDP、FFmpeg 和输出提交；两者均位于平台无关的可视化层之外。
-
-工作台侧栏发起导出。`ExportWorkflow` 管理对话框与键盘焦点，`export_workflow_controller.ts` 协调格式选择、覆盖确认、进度和取消。文件名、目录和任务状态由桌面层处理。
-
-导出前，renderer 等待当前结果的保存队列完成。保存失败、切换会话或取消准备都会终止这次请求。main 等待保存完成后复制一份快照，后续编辑不会改变已接受的导出任务。
-
-`VisualizeScene` 使用 `render_mode` 标记交互与导出宿主，二者共用纯画面，不承载操作按钮。Workbench 侧栏操作组通过 portal 挂载；结果页管理文件选择和导出入口，Visualization 交互宿主管理重播和动画状态。导出模式不使用页面缩放、真实时钟动画或宿主缩放；画布及视觉表现由 [Visualization Design](<docs/VISUALIZATION_DESIGN.md#结果画布>) 维护。
-
-交互展示和逐帧导出调用同一动画进度入口。交互页面传入 elapsed time，逐帧导出把帧号转换为相同的时间输入；动画节奏集中在 `animation/` 维护。
-
-`resolve_export_frame_state` 是逐帧语义的唯一入口，只接受 0–59 的整数帧。动画在 `ANIMATION_COMPLETION_FRAME` 到达终态，当前值为第 57 帧；第 57–59 帧保持相同的 idle 终态，静态 PNG 使用第 57 帧。
+- `src/visualize/canvas/` 维护一套固定 `3840 × 2160`（独立 CDF 预览 `2800 × 1400`）设计坐标的 Canvas 2D 渲染器，等待随包 `SourceHanSansSC` 与 `JetBrains Mono` 字体就绪后再测量字宽、省略号和 marker 标签边界。
+- 编辑模式停在动画终态，画布隐藏可编辑文本并输出设计坐标下的 `EditableFieldRectMap`，由 React 在对应缩放位置叠加原生单行 `<input>` 负责中文输入法、焦点与失焦保存。
+- `resolve_export_frame_state` 是逐帧语义的唯一入口，只接受 `0–59` 的整数帧。动画在第 `57` 帧（`ANIMATION_COMPLETION_FRAME`）到达终态，第 `57–59` 帧保持完全一致的终态画面；单格式 PNG 仅绘制第 57 帧，双格式导出复用同一次第 57 帧绘制同时输出 PNG 与视频帧。
 
 ## 契约索引
 
 | 契约 | 用途与边界 | 版本与兼容性 | 定义权威 | 生产方 | 消费方 | 文档 |
 | --- | --- | --- | --- | --- | --- | --- |
-| YAML Config | 用户配置输入 | schema v2 | Config Compiler validator | 配置作者 | Config Compiler | [`YAML_CONFIG_SYNTAX.md`](docs/YAML_CONFIG_SYNTAX.md) |
-| IR | TS 到 C++ 的临时 JSON 进程契约 | 仅供配套实现使用，不持久化 | Config Compiler；C++ loader 负责不可信输入防御 | Config Compiler | C++ Runtime | [`IR.md`](docs/IR.md) |
-| GSR | 持久化模拟结果 | v2；不读取旧格式 | C++ codec 与固定 fixture | C++ Runtime | C++ analyzer | [`GSR.md`](docs/GSR.md) |
-| Analysis | analyzer 的 JSON 输出 | 严格拒绝未知字段 | JSON Schema 定义结构，semantic validator 定义跨字段不变量 | C++ analyzer | Electron、素材导出 | [`ANALYSIS.md`](docs/ANALYSIS.md) |
-| DisplayConfig | 独立可视化 sidecar | v2；不隐式兼容 v1 或旧字段 | JSON Schema | Electron 结果编辑 | Electron、素材导出 | [`DISPLAY_CONFIG.md`](docs/DISPLAY_CONFIG.md) |
-| Config Repository | 配置仓库 index、manifest 和包文件集合 | v1 | config-repository-contract validator | 配置仓库 | Electron 配置安装 | [`CONFIG_REPOSITORY.md`](docs/CONFIG_REPOSITORY.md) |
-
-JSON 契约按约束范围划分权威：JSON Schema 定义字段、类型、必填项和局部取值约束；semantic validator 定义 Schema 之外的跨字段不变量；TypeScript 类型只是消费方的静态视图。契约测试负责验证这些定义与生产方、消费方保持一致，不另行定义格式。
+| YAML Config | 用户配置输入 | schema v2 | `gachasimulate-config` validator | 配置作者 | Rust Compiler / Config Store | [`YAML_CONFIG_SYNTAX.md`](docs/YAML_CONFIG_SYNTAX.md) |
+| GSR | 持久化模拟结果 | 分块 v3；不读取旧格式 | `gachasimulate-gsr` codec 与固定 fixture | `gachasimulate-runtime` / `worker` | `gachasimulate-gsr` analyzer | [`GSR.md`](docs/GSR.md) |
+| Analysis | analyzer 的 JSON 输出 | 严格拒绝未知字段 | JSON Schema 定义结构，semantic validator 定义跨字段不变量 | `gachasimulate-gsr` analyzer | Tauri 工作台与 Canvas 导出 | [`ANALYSIS.md`](docs/ANALYSIS.md) |
+| DisplayConfig | 独立可视化 sidecar | v2；不隐式兼容 v1 或旧字段 | JSON Schema | Tauri 结果编辑 | Tauri 工作台与 Canvas 导出 | [`DISPLAY_CONFIG.md`](docs/DISPLAY_CONFIG.md) |
+| Config Repository | 配置仓库 index、manifest 和包文件集合 | v1 | `gachasimulate-config` repository validator | 配置仓库 Rust 打包器 | `gachasimulate-config-store` | [`CONFIG_REPOSITORY.md`](docs/CONFIG_REPOSITORY.md) |
+| Desktop / Export IPC | Tauri 命令、事件与 4K 帧传输 | 内部配套契约 | `gachasimulate-desktop-contract` 与共享 fixture | `src-tauri` / `gachasimulate-host` | `src/renderer/` | [`TAURI_RUST_CANVAS_MIGRATION.md`](docs/active/TAURI_RUST_CANVAS_MIGRATION.md) |
 
 ## 专项文档
 

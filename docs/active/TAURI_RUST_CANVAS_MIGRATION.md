@@ -12,9 +12,9 @@
 
 本机已复测 Electron 基线的模拟与结果会话、CDF、两种窗口尺寸的布局和真实 PNG／MP4 导出。导出集成检查通过了帧序、终态、取消及异常退出清理断言，随后已恢复普通生产构建。
 
-## 阶段一与阶段二落地记录（2026-11-28）
+## 迁移落地记录（2026-11-28）
 
-当前集成分支 `refactor/tauri-rust-canvas` 已完成**阶段一（1A–1G）**、**3A 前置随包 FFmpeg `rawvideo` 构建**以及**阶段二（2A–2E）**全部交付与验收，停在阶段二终点；阶段三（3A 4K 帧传输实验与 3B–3E）留待后续推进，旧 Electron/C++ 实现与发布链暂予保留。
+当前集成分支 `refactor/tauri-rust-canvas` 已完成**阶段一（1A–1G）**、**3A 前置随包 FFmpeg `rawvideo` 构建**、**阶段二（2A–2E）**与**阶段三（3A–3E 及旧 Electron/C++ 退场）**全部交付。
 
 ### 已完成里程碑与提交
 
@@ -33,9 +33,22 @@
 - **全新安装与真实 WebView2 UI 验收**：通过 [check_tauri_windows_package.ps1](../../scripts/check_tauri_windows_package.ps1) 与 [verify_tauri_installed_workbench.mjs](../../scripts/verify_tauri_installed_workbench.mjs) 对安装后的 `GachaSimulate.exe` 在隔离 `PATH` 与独立 `GACHASIMULATE_DATA_DIR` 下实测通过：随包字体 `JetBrains Mono` 与 `SourceHanSansSC` 均加载、控制台与 CSP 零报错、真实 GitHub HTTPS 目录刷新并安装 `sanguosha_maniandaji`、同数据目录第二实例被根目录锁以非零码拒绝、进程重启后配置持久化、同 ID 官方与本地配置分别运行、切换 `result_item` 后在结果摘要页精确展示 `9007199254740993`、长任务中途取消且结果目录零残留、发送 `WM_CLOSE` 后以退出码 `0` 退出且无残留 `gachasimulate-worker.exe`。
 - **已知环境边界**：开发机已预装 Edge WebView2 Runtime；NSIS 默认 `downloadBootstrapper` 在无 WebView2 Runtime 环境下的联网引导路径留待阶段三发布前在纯净 Windows 虚拟机中复核。
 
-### 后续阶段三启动入口
+### 阶段三落地记录（2026-11-28）
 
-下一阶段直接基于 `refactor/tauri-rust-canvas` 推进：先在已验证的 Tauri 壳上完成 **3A 4K 帧传输测量**，再按 **3B 共享 Canvas 2D 画面**、**3C Rust 导出宿主**、**3D React 编辑与导出 UI**、**3E 安装包联调及旧 Electron/C++ 退场** 顺序落地。
+**阶段三（3A–3E）与旧 Electron / C++ 退场已全部完成并通过实测验收：**
+
+- **3A · 导出契约冻结与 4K 帧传输对照实测**：
+  - 冻结 Rust 与 TypeScript 导出命令、事件及 3840×2160 RGBA / PNG IHDR 校验契约（`crates/gachasimulate-desktop-contract/src/export.rs`、`src/shared/tauri_export_contract.ts` 与共享 `export-*.json` fixture）。
+  - 在 Windows x64 真实 Tauri Release 壳 + Edge WebView2 + 随包 FFmpeg 9.0.1 上实测 3840×2160 × 60 帧（1.85 GiB）端到端链路，并以外部 FFmpeg 9.0.2 解码核对 0–59 帧号探针与取消清理：
+    - **Tauri `InvokeBody::Raw`（`http://ipc.localhost`）**：总耗时 **105.56 s**（绘制 16.6 ms、读回 939.3 ms、估算纯 IPC **103.34 s**、Rust 写 FFmpeg 436.6 ms、封装收尾 544.1 ms；宿主峰值工作集 334.2 MiB，FFmpeg 峰值 3327.8 MiB）。
+    - **Windows WebView2 `ICoreWebView2SharedBuffer`**：总耗时 **2.52 s**（绘制 18.9 ms、读回 1042.8 ms、写入共享槽 165.6 ms、估算纯 IPC **339.9 ms**、Rust 写 FFmpeg 253.4 ms、封装收尾 434.6 ms；宿主峰值工作集 270.7 MiB，FFmpeg 峰值 3351.2 MiB，输出 68,841 B 与 Raw IPC 逐字节一致），提速 **41.9×**，且复用 `Cargo.lock` 既有 `webview2-com 0.39.1` 与 `windows-core 0.62.2`、零新增第三方 crate、无需放宽 CSP。据此锁定 **WebView2 SharedBuffer 传输 4K 视频帧 + Tauri Raw IPC 传输单帧 PNG**。
+- **3B · 共享 Canvas 2D 画面**：实现 `src/visualize/canvas/`（`3840×2160` 完整画面与 `2800×1400` 独立 CDF 预览、精确 `BigInt` 刻度与防重/边界钳位抽稀、随包字体就绪后的真实字宽/省略号/marker 边界碰撞布局、共享逐帧动画与 6 个可编辑字段设计坐标矩形 `EditableFieldRectMap`），并通过真实字体渲染与单元测试（单点 CDF、长中文截断、`9007199254740993`、`9615384615384615384` 超大整数刻度防裁切、`u64::MAX` 及 57–59 终态一致）。
+- **3C · Rust 生产导出宿主与传输**：实现 `crates/gachasimulate-host/src/export.rs`、`src-tauri/src/shared_buffer.rs` 与 `src-tauri/src/export_commands.rs`，注册 12 个生产导出命令与最小权限 ACL，覆盖 Windows 句柄级文件 ID（`GetFileInformationByHandle` + `FileIdInfo`）二次复核、`ReplaceFileW` 单步原子替换发布与独立 `rollback_capture` 第三方文件防误删回滚、Win32 错误 1177 恢复、PNG 优先逐文件提交、部分成功保留、慢消费者/阻塞写取消、编码崩溃 stderr 尾部保留、启动清理受阻与关闭回收（22 项导出专项测试全绿）。
+- **3D · React 展示、原位编辑与独立导出帧泵**：交付 `CanvasSceneViewport`（含无障碍统计摘要）、`CanvasChartPreview`、`TauriResultVisualizePage`、`TauriChartPreviewPage`、`TauriExportRunner`（应用级离屏 Canvas 帧泵、Strict Mode 可重入 WebView2 `sharedbufferreceived` 生命周期与滞后缓冲回收，脱离页面挂载状态并冻结保存后快照）、`TauriExportWorkflowController`（覆盖启动清理受阻衔接、取消请求失败恢复与交接期取消竞争恢复）与 `TauriExportWorkflow`，恢复「结果可视化」「图表预览」「编辑」「重播动画」「导出素材」全套工作台交互。
+- **3E · 安装包联调、独立审查与旧实现退场**：
+  - 全新安装最终退场后的 `GachaSimulate_0.3.2_x64-setup.exe`（NSIS，42.68 MiB，10 个 npm 生产包 + 255 个 Rust 运行时 crate）并通过 `verify_tauri_installed_workbench.mjs` 全部 **18 项**真实 WebView2 端到端验收：随包字体加载、零 CSP/控制台报错、在线 HTTPS 配置安装、多实例根目录锁、同 ID 官方/本地共存运行、Canvas 2D 展示与图表预览、原位编辑 6 字段原子保存与重启重开恢复、真实 4K PNG / MP4 / 双格式导出（单/双格式 PNG SHA-256 逐字节一致、ffprobe 验证 `h264`/`3840x2160`/`yuv420p`/`60/1`/`60` 帧、H.264 第 57–59 终态帧核对与 PNG 均值色差 `2.298/255`）、覆盖弹窗取消零残留、运行中 MP4 导出取消零残留、双格式真实部分成功（PNG 提交而 MP4 冲突保留原文件）、任务接受后卸载可视化页仍按原冻结快照逐字节完成双格式导出、大整数 `9007199254740993` 图表预览、长模拟取消零残留及 `WM_CLOSE` 零残留进程退出。
+  - 移除旧 `cpp/`、`packages/`（TS 编译器与旧配置协议包）、`src/main/`、`src/preload/`、`src/export-renderer/`、`src/dev/`、Recharts/DOM 可视化旧组件与 Electron 打包/CI 链，将 `docs/IR.md` 归档至 `docs/archived/IR.md`，同步更新 CI（`tauri-package-windows` 显式拉取外部 FFmpeg 解码器并串联 `test:installed:ui` 门禁后上传 `windows-release-assets`）、Release workflow、第三方许可证清单与全部架构/开发文档。
+  - 经独立 Codex 审查（两轮 `REQUEST_CHANGES` 发现并推动修复全部 6 项阻塞问题；最终复核轮次因 ChatGPT Plus 额度 429 耗尽，按降级规则交由独立只读 Pro 审查子代理完成深层核查并全部修复通过）。发布前仍保留两项明确门禁：统一升级正式版本号（避免与指向 Electron 基线的旧 `v0.3.2` tag 冲突）以及在未预装 WebView2 Runtime 的纯净 Windows 虚拟机复核 NSIS `downloadBootstrapper`。
 
 ## 里程碑与交付条件
 
@@ -77,7 +90,7 @@
 
 ### 编译和打包
 
-主仓库维护可脱离 Tauri 构建的配置编译库、配置分发协议和计算核心。编译器从内存中的 YAML 文件集合构造有类型的程序，运行时直接执行。JSON IR、临时 program.json 和按旧 JSON 形状重新校验的 loader 可随 C++ 退出。桌面安装、手动选择和启动模拟均依据读取到的完整快照校验，执行期间不再按文件名重读 YAML。外部文件、下载包和跨进程请求仍在各自入口校验。[当前 IR 边界](../IR.md) · [配置协议](../CONFIG_REPOSITORY.md)
+主仓库维护可脱离 Tauri 构建的配置编译库、配置分发协议和计算核心。编译器从内存中的 YAML 文件集合构造有类型的程序，运行时直接执行。JSON IR、临时 program.json 和按旧 JSON 形状重新校验的 loader 可随 C++ 退出。桌面安装、手动选择和启动模拟均依据读取到的完整快照校验，执行期间不再按文件名重读 YAML。外部文件、下载包和跨进程请求仍在各自入口校验。[归档 IR 边界](../archived/IR.md) · [配置协议](../CONFIG_REPOSITORY.md)
 
 配置仓库拥有轻量 Rust 打包程序，通过 Cargo 的 Git 修订号引用主仓库的编译与协议库，提交自己的 Cargo.lock。打包程序负责读取目录、验证全部 termination、生成 ZIP、计算 SHA-256 和写 index；桌面端负责下载、摘要校验与安装提交。配置仓库不需要构建 Tauri 或安装 Node/pnpm。配置作者继续用 YAML，已有 index 和包布局可直接沿用。[配置仓库现有构建入口](https://github.com/Apprentice-Geo/GachaSimulate-Configs/blob/main/scripts/build_repository.ts)
 
@@ -91,9 +104,9 @@
 
 ### 结果文件与大任务
 
-每个 run 保留期末库存和终止原因，以后改变统计口径时仍可重新分析结果。采用可顺序写入的分块 GSR 布局，提前从编译后的程序确定原因表。每块标明起始 run 序号与条数，记录配对的库存值和原因索引。调度器限制同时计算及等待写出的块总数；若早期块特别慢，窗口满后暂停派发新块，按序写入临时文件。用慢首块测试验证内存上界。当前实现在接近十亿 run 时仅两组结果数组就需要约 12 GB，这是改布局的主要收益。[现有批量分配](../../cpp/src/runtime.cpp) · [现有 GSR 布局](../GSR.md)
+每个 run 保留期末库存和终止原因，以后改变统计口径时仍可重新分析结果。采用可顺序写入的分块 GSR 布局，提前从编译后的程序确定原因表。每块标明起始 run 序号与条数，记录配对的库存值和原因索引。调度器限制同时计算及等待写出的块总数；若早期块特别慢，窗口满后暂停派发新块，按序写入临时文件。用慢首块测试验证内存上界。当前实现在接近十亿 run 时仅两组结果数组就需要约 12 GB，这是改布局的主要收益。（迁移前参考：`cpp/src/runtime.cpp`）· [GSR 布局](../GSR.md)
 
-首个实现先冻结新格式的标识、字节序、计数、长度与总量校验，并保留固定二进制样例。读取时拒绝缺块、重复序号、越界引用、截断和算术溢出。分析器逐块累积频数与原因计数。每遇到新的库存值就更新紧凑 JSON 字节数的保守下界，一旦下界超过 64 MiB 即停止读取，序列化时再检查实际大小。1D 用高基数输入验证超限时提前停止，并用接近上限的合法输出验证不会误拒。GSR 保存原始结果，展示字段单独保存在 sidecar 中。[现有分析器](../../cpp/src/result.cpp) · [展示字段契约](../DISPLAY_CONFIG.md)
+首个实现先冻结新格式的标识、字节序、计数、长度与总量校验，并保留固定二进制样例。读取时拒绝缺块、重复序号、越界引用、截断和算术溢出。分析器逐块累积频数与原因计数。每遇到新的库存值就更新紧凑 JSON 字节数的保守下界，一旦下界超过 64 MiB 即停止读取，序列化时再检查实际大小。1D 用高基数输入验证超限时提前停止，并用接近上限的合法输出验证不会误拒。GSR 保存原始结果，展示字段单独保存在 sidecar 中。（迁移前参考：`cpp/src/result.cpp`）· [展示字段契约](../DISPLAY_CONFIG.md)
 
 ## 阶段二 · Tauri 工作台
 
@@ -107,7 +120,7 @@
 
 ### 宿主与前端的职责
 
-React 工作台通过有限的业务命令请求操作。模拟请求携带配置来源（`installed` 或 `local`）、配置 ID、termination 文件名、result item、run 数、种子和线程数。2C 按来源和 ID 读取一次完整快照，2B 使用这份快照校验所选 termination 和物品并启动工作进程。宿主持有系统对话框、路径、任务标识、当前结果会话和输出提交权，按来源窗口、任务状态和会话 ID 核验请求。工作进程接收选项、配置快照和宿主分配的临时输出，通过独立子命令执行模拟或大型结果分析。宿主按任务标识发送进度，等待进程成功结束并核验输出后提交。[配置选择行为](../../src/main/config_manager.test.ts) · [任务与退出契约](../../ARCHITECTURE.md)
+React 工作台通过有限的业务命令请求操作。模拟请求携带配置来源（`installed` 或 `local`）、配置 ID、termination 文件名、result item、run 数、种子和线程数。2C 按来源和 ID 读取一次完整快照，2B 使用这份快照校验所选 termination 和物品并启动工作进程。宿主持有系统对话框、路径、任务标识、当前结果会话和输出提交权，按来源窗口、任务状态和会话 ID 核验请求。工作进程接收选项、配置快照和宿主分配的临时输出，通过独立子命令执行模拟或大型结果分析。宿主按任务标识发送进度，等待进程成功结束并核验输出后提交。（迁移前参考：`src/main/config_manager.test.ts`）· [任务与退出契约](../../ARCHITECTURE.md)
 
 取消的决定由宿主记录。先请求协作停止，超时后终止进程并等待退出；结束前屏蔽迟到的进度和成功消息。取消、错误和磁盘写满均关闭并清理本次临时输出，已提交文件保留。清理失败时保留任务所有权和可重试入口。配置安装也使用暂存目录与最终提交，避免失败更新破坏当前可用配置。
 
@@ -141,7 +154,7 @@ React 工作台通过有限的业务命令请求操作。模拟请求携带配�
 
 3D 在任务接受时为导出快照持有独立 Canvas，按帧号计算动画时间并调用共享画面入口。单独导出 PNG 时直接绘制第 57 帧并编码位图。视频按顺序读取 RGBA，经 3A 选定的传输方式交给 3C 写入 FFmpeg 标准输入，显式指定像素格式、尺寸与帧率。每次只允许一帧在途，3C 检查任务标识、帧号和字节数，写入完成后确认，3D 收到确认才绘制下一帧。取消或失败时结束等待并释放 Canvas 与编码进程。双格式任务从同一次绘制的第 57 帧取得 PNG 和视频输入，每个文件分别复核覆盖目标并提交，保留已成功提交的文件。[Tauri 原始请求体](https://v2.tauri.app/develop/calling-rust/) · [FFmpeg rawvideo](https://ffmpeg.org/ffmpeg-formats.html#rawvideo)
 
-用 ffprobe 检查画幅、编码、60 FPS 和 60 帧。帧序测试解码带帧号标记的视频，按播放顺序读回标记。终态测试使用无标记的正式画面，在送入编码器前逐像素比较第 57–59 帧，并与解码后的 PNG 对照。H.264 成品另做允许有损色差的画面检查。[现有导出集成检查](../../src/dev/export_host_integration.ts)
+用 ffprobe 检查画幅、编码、60 FPS 和 60 帧。帧序测试解码带帧号标记的视频，按播放顺序读回标记。终态测试使用无标记的正式画面，在送入编码器前逐像素比较第 57–59 帧，并与解码后的 PNG 对照。H.264 成品另做允许有损色差的画面检查。（迁移前参考：`src/dev/export_host_integration.ts`）
 
 ## 发布与旧实现退场
 

@@ -45,7 +45,7 @@ hover 与 selected 明确区分；选中状态同时使用表面和边界表达�
 
 长内容在所属区域内滚动，滚动所有者必须明确；面板标题保留在内容滚动区域之外，避免用户滚动后失去分区上下文。
 
-Electron 桌面不使用整体 `zoom` 填充大屏。Shell 的 Grid 分配 Sidebar 与 Main，页面通过纵向 Flex 让 Header 按内容占高、Workbench 填满剩余空间。Workbench 使用 `fr` 列比例和 `minmax(0, 1fr)` 行，参与收缩的 Grid/Flex item 显式设置最小尺寸。沿用共享 `border-box`，padding 与 border 均计入容器尺寸。页面不设置大屏最大宽度；Workbench 的字号、控件、图标、间距和侧边栏宽度保持固定，侧栏导航按钮为正方形，宽屏只增加内容空间。统计物品列表在宽屏改为双列，官方配置仓库列表在宽屏改为四列。图表预览按摘要下方可用高度和宽度等比适配；固定结果画布适配由 [Visualization Design](VISUALIZATION_DESIGN.md#结果画布) 维护。
+Tauri 桌面不使用整体 `zoom` 填充大屏。Shell 的 Grid 分配 Sidebar 与 Main，页面通过纵向 Flex 让 Header 按内容占高、Workbench 填满剩余空间。Workbench 使用 `fr` 列比例和 `minmax(0, 1fr)` 行，参与收缩的 Grid/Flex item 显式设置最小尺寸。沿用共享 `border-box`，padding 与 border 均计入容器尺寸。页面不设置大屏最大宽度；Workbench 的字号、控件、图标、间距和侧边栏宽度保持固定，侧栏导航按钮为正方形，宽屏只增加内容空间。统计物品列表在宽屏改为双列，官方配置仓库列表在宽屏改为四列。图表预览按摘要下方可用高度和宽度等比适配；固定结果画布适配由 [Visualization Design](VISUALIZATION_DESIGN.md#结果画布) 维护。
 
 最小窗口为 1280×720，模拟页在这个尺寸下使用双栏。子组件按父容器分配的空间布局，避免用视口高度减去固定值估算剩余高度。布局测试使用 1280×720 和 2560×1440，覆盖 1900px 断点两侧的列数变化。
 

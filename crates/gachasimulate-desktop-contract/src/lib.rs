@@ -4,6 +4,7 @@
 //! their published result and sidecar field names.
 
 mod config;
+mod export;
 mod results;
 mod simulation;
 mod state;
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use config::*;
+pub use export::*;
 pub use gachasimulate_types::{Analysis, ConfigItem, ConfigSnapshot, TerminationSource, MAX_RUNS};
 pub use results::*;
 pub use simulation::*;

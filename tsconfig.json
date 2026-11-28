@@ -11,14 +11,6 @@
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "paths": {
-      "@gachasimulate/config-compiler": [
-        "./packages/config-compiler/src/index.ts"
-      ],
-      "@gachasimulate/config-repository-contract": [
-        "./packages/config-repository-contract/src/index.ts"
-      ]
-    },
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
@@ -27,16 +19,12 @@
   },
   "include": [
     "src/**/*.d.ts",
-    "src/dev/**/*.ts",
-    "src/shared/tauri_desktop_contract*.ts",
+    "src/shared/**/*.ts",
     "src/visualize/**/*.ts",
-    "src/visualize/**/*.tsx",
-    "src/main/**/*.ts",
-    "src/preload/**/*.ts",
     "src/renderer/**/*.ts",
     "src/renderer/**/*.tsx",
-    "electron.vite.config.ts",
     "vite.tauri.config.ts",
-    "docs/**/*.json"
+    "src-tauri/tauri.conf.json",
+    "docs/schemas/**/*.json"
   ]
 }

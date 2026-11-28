@@ -5,15 +5,15 @@
 ## 亮点
 
 - 使用 YAML 描述抽卡规则，自由选择需要统计的物品。
-- C++ 模拟核心，支持多线程与固定随机种子。
-- 集成配置安装、模拟运行、结果编辑与分布可视化。
-- 支持导出 4K PNG 图片与 60 FPS MP4 视频。
+- Rust 编译、模拟与流式分块分析核心，支持多线程、按序号确定性随机流与超大累计数值精确统计。
+- Tauri v2 桌面工作台集成配置安装、本地目录加载、模拟运行、原位编辑与 Canvas 2D 分布可视化。
+- 基于 WebView2 SharedBuffer 与随包 FFmpeg，支持高速导出 4K PNG 静帧与 60 FPS H.264 MP4 视频。
 
 ## 快速开始
 
 ### 下载安装
 
-从 [GitHub Releases](<https://github.com/Apprentice-Geo/GachaSimulate/releases>) 下载 Windows x64 安装包，安装后启动应用。
+从 [GitHub Releases](<https://github.com/Apprentice-Geo/GachaSimulate/releases>) 下载 Windows x64 安装包（`GachaSimulate_<version>_x64-setup.exe`），安装后启动应用。
 
 ### 运行第一次模拟
 
@@ -27,16 +27,13 @@
 
 ### 从源码运行
 
-开发基准为 Windows x64。先按 [Development Checks](<docs/DEVELOPMENT_CHECKS.md#前置准备>) 准备 Node.js、pnpm 与 MSYS2 UCRT64 工具链，然后在仓库根目录执行：
+开发基准为 Windows x64。先按 [Development Checks](<docs/DEVELOPMENT_CHECKS.md#前置准备>) 准备 Node.js、pnpm 与 Rust stable 工具链，然后在仓库根目录执行：
 
 ```powershell
-# 安装依赖
+# 安装前端依赖
 pnpm install --frozen-lockfile
 
-# 构建、检查并安装原生模拟与分析程序
-pnpm run check:cpp:release
-
-# 启动桌面应用
+# 启动 Tauri 桌面应用（自动构建并暂存 gachasimulate-worker）
 pnpm run dev
 ```
 

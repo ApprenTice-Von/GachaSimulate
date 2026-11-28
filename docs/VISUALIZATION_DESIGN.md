@@ -19,9 +19,9 @@
 - 分位 marker 的颜色与视觉权重表达阅读层级，不表达好坏或风险。MIN、MAX 为中性端点；MEAN 使用紫色空心菱形区别于分位圆点。
 - 终止原因使用独立分类色组，只表示原因之间的对应关系，不表达好坏。
 
-共享颜色、字体和画布 token 由 [Visualization tokens](../src/visualize/styles/tokens.css) 管理，统一限定在 `.visualize-scope`。三个宿主加载同一 [Visualization 样式入口](../src/visualize/styles/index.css)，Preview 仅按可用空间缩小共享 CDF 设计坐标，不独立维护颜色、字体、刻度、marker 或 compact 样式。正式页面与导出复用 `VisualizeScene`，仅宿主适配和动画驱动不同。
+共享颜色、字体和画布 token 由 [Visualization tokens](../src/visualize/styles/tokens.css) 与 [Canvas 2D theme](../src/visualize/canvas/theme.ts) 维护，CSS 样式统一限定在 `.visualize-scope`。图表预览、正式画面与导出共用同一套 [Canvas 2D 场景](../src/visualize/canvas/scene.ts)，Preview 仅按可用空间缩放共享 CDF 设计坐标，不独立维护颜色、字体、刻度、marker 或 compact 样式。
 
-Workbench 主题与组件规范见 [Workbench Design](WORKBENCH_DESIGN.md)；[Workbench 样式](../src/renderer/styles.css) 的 scope 在 `.visualize-scope` 边界停止匹配。[foundation](../src/styles/foundation.css) 加载共享字号，并提供字体资源、box-sizing、基础 reset 和控件字体继承。CSS import 的组件位置不提供隔离保证。Export HTML 的 body 直接建立 Visualization scope，导出宿主独立负责固定尺寸与无滚动约束，不从 React 子树反向读取变量。具体色值、间距和组件尺寸不在本文维护第二份清单。
+Workbench 主题与组件规范见 [Workbench Design](WORKBENCH_DESIGN.md)；[Workbench 样式](../src/renderer/styles.css) 的 scope 在 `.visualize-scope` 边界停止匹配。[foundation](../src/styles/foundation.css) 加载共享字号，并提供字体资源、box-sizing、基础 reset 和控件字体继承。导出使用独立的 3840×2160 离屏 Canvas 渲染，不经过交互宿主缩放。具体色值、间距和组件尺寸不在本文维护第二份清单。
 
 ### 字体与数值排版
 
@@ -41,7 +41,7 @@ CDF 使用弱边框和四角定位标记，统计栏和达成路径使用顶部�
 
 图表顶部为题签与 marker 标签分别保留空间，二者不得重叠。MIN 标签优先放在端点右上方，MAX 标签优先放在端点左上方；标签按实际字体、基线和描边的完整边界约束在标题下方与图表内部，不以文字锚点或固定字符宽度估算代替边界检查。三个宿主共享相同的标签布局与字体就绪后的测量规则。
 
-结果画布保持固定设计坐标，由 [canvas constants](../src/visualize/constants.ts) 维护画布尺寸，[scene layout](../src/visualize/view/scene_layout.ts) 将尺寸注入共享画面与导出宿主的 CSS 变量，并维护图表设计尺寸。Electron 按宿主可用区域等比缩小并双向居中，窗口变化时重新适配，不放大超过原始尺寸，不提供手动缩放。宿主间距以 [preview styles](../src/visualize/styles/preview.css) 为准。该规则不用于整个桌面工作空间。
+结果画布保持固定设计坐标，由 [canvas constants](../src/visualize/constants.ts) 维护画布尺寸，[scene layout](../src/visualize/view/scene_layout.ts) 与 [Canvas 2D layout](../src/visualize/canvas/layout.ts) 维护共享画面与导出宿主的画布和图表设计尺寸。桌面端按宿主可用区域等比缩小并双向居中，窗口变化时重新适配，不放大超过原始尺寸，不提供手动缩放。宿主间距以 [preview styles](../src/visualize/styles/preview.css) 为准。该规则不用于整个桌面工作空间。
 
 CDF 和下方的达成路径分布占左列，右侧统计面板跨两行，上下边缘与左列对齐。页头与主体共用列边界。标题和元信息位于同一行，副标题与最后一行元信息贴齐下缘。
 

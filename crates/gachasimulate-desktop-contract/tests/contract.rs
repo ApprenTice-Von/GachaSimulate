@@ -12,6 +12,9 @@ const CANDIDATE: &str = include_str!("../fixtures/result-candidate-large-total.j
 const SAVE_REQUEST: &str = include_str!("../fixtures/save-result-fields-request.json");
 const SAVED_FIELDS: &str = include_str!("../fixtures/saved-result-fields.json");
 const ERROR: &str = include_str!("../fixtures/desktop-error.json");
+const EXPORT_REQUEST: &str = include_str!("../fixtures/export-preparation-request.json");
+const EXPORT_EVENTS: &str = include_str!("../fixtures/export-events.json");
+const EXPORT_ACK: &str = include_str!("../fixtures/export-frame-ack.json");
 
 fn round_trip<T: DeserializeOwned + Serialize>(source: &str) -> T {
     let decoded: T = serde_json::from_str(source).unwrap();
@@ -30,6 +33,207 @@ fn assert_unknown_fields_denied<T: DeserializeOwned + Debug>(value: Value, field
         .insert(field.into(), Value::Null);
     let error = serde_json::from_value::<T>(value).unwrap_err();
     assert!(error.to_string().contains("unknown field"), "{error}");
+}
+
+#[test]
+fn export_fixtures_round_trip_and_deny_unknown_fields() {
+    let request: ExportPreparationRequest = round_trip(EXPORT_REQUEST);
+    request.validate().unwrap();
+    assert_eq!(request.formats, [ExportFormat::Mp4, ExportFormat::Png]);
+    assert_unknown_fields_denied::<ExportPreparationRequest>(
+        serde_json::from_str(EXPORT_REQUEST).unwrap(),
+        "outputPath",
+    );
+    assert!(serde_json::from_value::<ExportPreparationRequest>(json!([
+        "session-42",
+        ["png"],
+        "result"
+    ]))
+    .is_err());
+
+    let ack: ExportFrameAck = round_trip(EXPORT_ACK);
+    assert_eq!(ack.frame_index, EXPORT_PNG_FRAME);
+    assert!(ack.accepted);
+    assert_unknown_fields_denied::<ExportFrameAck>(
+        serde_json::from_str(EXPORT_ACK).unwrap(),
+        "bytes",
+    );
+    assert!(serde_json::from_value::<ExportFrameAck>(json!(["export-42", 57, true])).is_err());
+
+    let events: Vec<DesktopExportEvent> = round_trip(EXPORT_EVENTS);
+    for event in &events {
+        assert_unknown_fields_denied::<DesktopExportEvent>(
+            serde_json::to_value(event).unwrap(),
+            "unexpected",
+        );
+    }
+    let details = events
+        .iter()
+        .find_map(|event| match event {
+            DesktopExportEvent::Failed { details, .. } => Some(details),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(details.saved[0].format, ExportFormat::Mp4);
+    assert_eq!(details.failed, [ExportFormat::Png]);
+    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
+
+    for malformed in [
+        json!({"type":"progress","taskId":"export-42","stage":"rendering","completed":null}),
+        json!({"type":"progress","taskId":"export-42","stage":"rendering","total":-1}),
+        json!({"type":"failed","taskId":"export-42","saved":[],"failed":[],"cleanupStatus":"clean","residualFiles":[]}),
+        json!({"type":"completed","taskId":"export-42","saved":[["mp4","result.mp4"]],"failed":[],"cleanupStatus":"clean","residualFiles":[]}),
+    ] {
+        assert!(serde_json::from_value::<DesktopExportEvent>(malformed).is_err());
+    }
+}
+
+#[test]
+fn export_requests_and_reconnect_snapshot_have_exact_wire_shapes() {
+    let _: ExportPreparationAccepted = round_trip(r#"{"reservationId":"reservation-42"}"#);
+    let _: ExportDestinationRequest = round_trip(r#"{"reservationId":"reservation-42"}"#);
+    let _: ExportOverwriteConfirmRequest = round_trip(r#"{"reservationId":"reservation-42"}"#);
+    for json in [
+        r#"{"status":"returned"}"#,
+        r#"{"status":"overwriteRequired","files":["sample.png"]}"#,
+        r#"{"status":"started","taskId":"export-42"}"#,
+    ] {
+        let _: ExportDestinationSelection = round_trip(json);
+    }
+    assert_unknown_fields_denied::<ExportDestinationSelection>(
+        json!({"status":"returned"}),
+        "files",
+    );
+    let _: ExportOverwriteConfirmation = round_trip(r#"{"status":"started","taskId":"export-42"}"#);
+    let video: PushExportVideoFrameRequest =
+        round_trip(r#"{"taskId":"export-42","frameIndex":0,"byteLength":33177600}"#);
+    assert_eq!(video.byte_length as usize, EXPORT_RAW_FRAME_BYTES);
+    assert_unknown_fields_denied::<PushExportVideoFrameRequest>(
+        serde_json::to_value(video).unwrap(),
+        "width",
+    );
+    assert!(
+        serde_json::from_value::<PushExportVideoFrameRequest>(json!([
+            "export-42",
+            0,
+            EXPORT_RAW_FRAME_BYTES
+        ]))
+        .is_err()
+    );
+    let _: ExportFinishRequest = round_trip(r#"{"taskId":"export-42"}"#);
+    let _: ExportFailRequest = round_trip(r#"{"taskId":"export-42","message":"Readback failed"}"#);
+    let _: ExportTaskRequest = round_trip(r#"{"taskId":"export-42"}"#);
+
+    let _: ExportCancelRequest = round_trip(r#"{"taskId":"export-42"}"#);
+    let _: ExportCancelRequest =
+        round_trip(r#"{"reservationId":"reservation-42","reason":"destinationReturned"}"#);
+    for invalid in [
+        json!(["export-42"]),
+        json!({"reservationId":"reservation-42"}),
+        json!({"taskId":"export-42","reason":"cancelled"}),
+        json!({"taskId":"export-42","reservationId":"reservation-42","reason":"cancelled"}),
+        json!({"reservationId":"reservation-42","reason":"destination-returned"}),
+    ] {
+        assert!(serde_json::from_value::<ExportCancelRequest>(invalid).is_err());
+    }
+
+    let idle: ExportTaskSnapshot = round_trip(
+        r#"{
+        "activeReservationId":null,"activeTaskId":null,"status":"idle","stage":null,
+        "progress":null,"cleanupBlocked":false,"residualFiles":[],"recentOpenableTaskId":null
+    }"#,
+    );
+    assert_eq!(idle, ExportTaskSnapshot::default());
+    let active: ExportTaskSnapshot = round_trip(
+        r#"{
+        "activeReservationId":null,"activeTaskId":"export-42","status":"running",
+        "stage":"rendering","progress":{"completed":58,"total":60,"pngWritten":true},
+        "cleanupBlocked":false,"residualFiles":[],"recentOpenableTaskId":"export-41"
+    }"#,
+    );
+    assert_eq!(
+        active.stage,
+        Some(ExportSnapshotStage::Task(ExportStage::Rendering))
+    );
+    let mut missing = serde_json::to_value(active).unwrap();
+    let mut positional_progress = missing.clone();
+    positional_progress["progress"] = json!([58, 60, true]);
+    assert!(serde_json::from_value::<ExportTaskSnapshot>(positional_progress).is_err());
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("activeReservationId");
+    assert!(serde_json::from_value::<ExportTaskSnapshot>(missing).is_err());
+}
+
+#[test]
+fn export_validation_checks_formats_windows_names_and_frame_bytes() {
+    use ExportFormat::{Mp4, Png};
+    for formats in [&[Mp4][..], &[Png, Mp4]] {
+        validate_export_formats(formats).unwrap();
+    }
+    for formats in [&[][..], &[Mp4, Mp4], &[Png, Mp4, Png]] {
+        assert_eq!(
+            validate_export_formats(formats).unwrap_err().code,
+            DesktopErrorCode::InvalidRequest
+        );
+    }
+    for name in [
+        "抽卡模拟",
+        "test.v2",
+        "COM10",
+        &"😀".repeat(125),
+        &"a".repeat(251),
+    ] {
+        validate_export_base_name(name).unwrap();
+    }
+    for name in [
+        "",
+        "..",
+        "a.",
+        "a ",
+        "a\0b",
+        "a\nb",
+        "a/b",
+        "a\\b",
+        "a:b",
+        "a<b",
+        "a>b",
+        "a\"b",
+        "a|b",
+        "a?b",
+        "a*b",
+        "con",
+        "CoNiN$.mp4",
+        "conout$ .png",
+        "COM¹",
+        "LPT².txt",
+        "com³ .x",
+        &"😀".repeat(126),
+        &"a".repeat(252),
+    ] {
+        assert_eq!(
+            validate_export_base_name(name).unwrap_err().code,
+            DesktopErrorCode::InvalidRequest,
+            "{name:?}"
+        );
+    }
+
+    assert_eq!(EXPORT_RAW_FRAME_BYTES, 33_177_600);
+    let rgba = vec![0; EXPORT_RAW_FRAME_BYTES];
+    validate_raw_rgba_frame(EXPORT_WIDTH, EXPORT_HEIGHT, &rgba).unwrap();
+    assert!(validate_raw_rgba_frame(EXPORT_HEIGHT, EXPORT_WIDTH, &rgba).is_err());
+    assert!(validate_raw_rgba_frame(EXPORT_WIDTH, EXPORT_HEIGHT, &rgba[1..]).is_err());
+
+    let mut png = *b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x0f\x00\x00\x00\x08\x70\x08\x06\0\0\0\0\0\0\0";
+    validate_png_dimensions(&png, EXPORT_WIDTH, EXPORT_HEIGHT).unwrap();
+    assert!(validate_png_dimensions(&png[..32], EXPORT_WIDTH, EXPORT_HEIGHT).is_err());
+    assert!(validate_png_dimensions(&png, EXPORT_HEIGHT, EXPORT_WIDTH).is_err());
+    png[11] = 12;
+    assert!(validate_png_dimensions(&png, EXPORT_WIDTH, EXPORT_HEIGHT).is_err());
+    png[11] = 13;
+    png[12] = b'i';
+    assert!(validate_png_dimensions(&png, EXPORT_WIDTH, EXPORT_HEIGHT).is_err());
 }
 
 #[test]

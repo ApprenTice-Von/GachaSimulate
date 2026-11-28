@@ -1,0 +1,206 @@
+import type { MarkerKey } from "../types/cdf";
+import type { ExactCDFMarker } from "../data/curve_model";
+
+/**
+ * Minimal subset of CanvasRenderingContext2D / OffscreenCanvasRenderingContext2D
+ * used by the shared Canvas 2D scene so rendering and layout measurement can run
+ * in both browsers and deterministic Node test harnesses.
+ */
+export interface Canvas2DGradient {
+  addColorStop(offset: number, color: string): void;
+}
+
+export interface Canvas2DTextMetrics {
+  readonly width: number;
+  readonly actualBoundingBoxLeft?: number;
+  readonly actualBoundingBoxRight?: number;
+  readonly actualBoundingBoxAscent?: number;
+  readonly actualBoundingBoxDescent?: number;
+}
+
+export interface Canvas2DContext {
+  fillStyle: string | Canvas2DGradient | CanvasPattern;
+  strokeStyle: string | Canvas2DGradient | CanvasPattern;
+  lineWidth: number;
+  lineCap: CanvasLineCap;
+  lineJoin: CanvasLineJoin;
+  globalAlpha: number;
+  font: string;
+  textAlign: CanvasTextAlign;
+  textBaseline: CanvasTextBaseline;
+  save(): void;
+  restore(): void;
+  scale(x: number, y: number): void;
+  translate(x: number, y: number): void;
+  rotate(angle: number): void;
+  beginPath(): void;
+  closePath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  arc(
+    x: number,
+    y: number,
+    radius: number,
+    startAngle: number,
+    endAngle: number,
+  ): void;
+  rect(x: number, y: number, w: number, h: number): void;
+  clip(): void;
+  fill(): void;
+  stroke(): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  strokeRect(x: number, y: number, w: number, h: number): void;
+  clearRect(x: number, y: number, w: number, h: number): void;
+  setLineDash(segments: number[]): void;
+  createLinearGradient(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): Canvas2DGradient;
+  fillText(text: string, x: number, y: number, maxWidth?: number): void;
+  strokeText(text: string, x: number, y: number, maxWidth?: number): void;
+  measureText(text: string): Canvas2DTextMetrics;
+}
+
+/**
+ * Shared visualization design tokens resolved to concrete Canvas 2D values.
+ * Kept in exact parity with src/visualize/styles/tokens.css and typography.css.
+ */
+export const VISUALIZE_COLORS = {
+  canvas: "#12101b",
+  panel: "#17151f",
+  panel_soft: "#211e2c",
+  hairline: "#373143",
+  hairline_strong: "#514761",
+  text_primary: "#f7f3ff",
+  text_muted: "rgba(247, 243, 255, 0.78)",
+  text_faint: "rgba(247, 243, 255, 0.6)",
+  cyan: "#22d3ee",
+  rarity_gray: "#9ba7b9",
+  rarity_green: "#58d88e",
+  rarity_blue: "#4d9dff",
+  rarity_purple: "#b48aff",
+  rarity_gold: "#f3c45c",
+  rarity_red: "#f87586",
+  /** color-mix(in srgb, #4d9dff 48%, #373143) */
+  cdf_frame: "#42659d",
+  cdf_line: "#22d3ee",
+  cdf_grid: "rgba(241, 238, 232, 0.08)",
+  marker_label_stroke: "rgba(10, 12, 16, 0.72)",
+  pk_segments: [
+    "#4d9dff",
+    "#b48aff",
+    "#f3c45c",
+    "#58d88e",
+    "#9ba7b9",
+    "#f87586",
+    "#22d3ee",
+    "#ed85df",
+  ] as readonly string[],
+} as const;
+
+export const VISUALIZE_MARKER_COLORS: Readonly<Record<MarkerKey, string>> = {
+  MIN: VISUALIZE_COLORS.rarity_gray,
+  P5: VISUALIZE_COLORS.rarity_gray,
+  P25: "#97bbdf",
+  P50: VISUALIZE_COLORS.rarity_gold,
+  MEAN: VISUALIZE_COLORS.rarity_purple,
+  P75: "#97bbdf",
+  P95: "#73b8ff",
+  MAX: VISUALIZE_COLORS.rarity_gray,
+};
+
+/** Fixed 2x design-canvas font scale derived from src/styles/typography.css. */
+export const VISUALIZE_FONT_SIZES = {
+  meta: 30,
+  content: 36,
+  body: 40,
+  heading: 46,
+  title: 64,
+  value: 72,
+  display: 96,
+  reading: 128,
+  hero: 144,
+} as const;
+
+export const VISUALIZE_FONT_FAMILIES = {
+  ui: 'SourceHanSansSC, "Segoe UI", sans-serif',
+  mono: '"JetBrains Mono", SourceHanSansSC, monospace',
+} as const;
+
+export interface CanvasMarkerVisual {
+  readonly opacity: number;
+  readonly stroke_width: number;
+  readonly point_radius: number;
+  readonly label_font_size: number;
+  readonly label_font_weight: number;
+  readonly label_stroke_width: number;
+}
+
+export const CANVAS_MARKER_VISUALS: Readonly<
+  Record<ExactCDFMarker["weight"], CanvasMarkerVisual>
+> = {
+  faint: {
+    opacity: 0.85,
+    stroke_width: 4,
+    point_radius: 11,
+    label_font_size: VISUALIZE_FONT_SIZES.content,
+    label_font_weight: 700,
+    label_stroke_width: 5,
+  },
+  normal: {
+    opacity: 0.9,
+    stroke_width: 4.66,
+    point_radius: 11,
+    label_font_size: VISUALIZE_FONT_SIZES.body,
+    label_font_weight: 700,
+    label_stroke_width: 5.5,
+  },
+  strong: {
+    opacity: 0.95,
+    stroke_width: 5.32,
+    point_radius: 13,
+    label_font_size: VISUALIZE_FONT_SIZES.heading,
+    label_font_weight: 700,
+    label_stroke_width: 6,
+  },
+  primary: {
+    opacity: 0.95,
+    stroke_width: 6,
+    point_radius: 16,
+    label_font_size: VISUALIZE_FONT_SIZES.title,
+    label_font_weight: 800,
+    label_stroke_width: 6,
+  },
+};
+
+export function make_font(
+  weight: number,
+  size_px: number,
+  family: "ui" | "mono",
+): string {
+  return `${weight} ${size_px}px ${VISUALIZE_FONT_FAMILIES[family]}`;
+}
+
+const REQUIRED_FONT_SPECS = [
+  "400 36px SourceHanSansSC",
+  "500 46px SourceHanSansSC",
+  "700 40px SourceHanSansSC",
+  '400 36px "JetBrains Mono"',
+  '600 36px "JetBrains Mono"',
+] as const;
+
+/**
+ * Ensures bundled SourceHanSansSC and JetBrains Mono faces are loaded before
+ * measuring text widths, marker bounds, or rendering export frames.
+ */
+export async function wait_for_canvas_fonts(): Promise<void> {
+  if (typeof document === "undefined" || !("fonts" in document)) {
+    return;
+  }
+  await Promise.allSettled(
+    REQUIRED_FONT_SPECS.map((spec) => document.fonts.load(spec)),
+  );
+  await document.fonts.ready;
+}

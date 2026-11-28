@@ -1,5 +1,6 @@
-//! Simulation and result session entry points for the desktop shell.
+//! Simulation, result session and export entry points for the desktop shell.
 
+pub mod export;
 mod files;
 mod results;
 mod simulation;
@@ -18,6 +19,7 @@ use gachasimulate_desktop_contract::{
     MAX_DESKTOP_THREADS,
 };
 
+use export::{ExportEventSink, ExportHost, ExportHostOptions};
 pub use results::ResultSessionHost;
 pub use simulation::SimulationHost;
 
@@ -42,6 +44,8 @@ pub struct HostConfig {
     pub force_kill_timeout: Duration,
     pub worker_killer: WorkerKiller,
     pub opener: Option<HostOpener>,
+    pub ffmpeg_binary_path: Option<PathBuf>,
+    pub export_event_sink: Option<ExportEventSink>,
 }
 
 impl HostConfig {
@@ -58,13 +62,16 @@ impl HostConfig {
             force_kill_timeout: Duration::from_secs(3),
             worker_killer: Arc::new(Child::kill),
             opener: None,
+            ffmpeg_binary_path: None,
+            export_event_sink: None,
         }
     }
 }
 
 pub struct DesktopHost {
     pub simulation: SimulationHost,
-    pub results: ResultSessionHost,
+    pub results: Arc<ResultSessionHost>,
+    pub export: ExportHost,
     config: Arc<HostConfig>,
     shutdown_gate: Mutex<()>,
 }
@@ -82,10 +89,24 @@ impl DesktopHost {
         let files = Arc::new(Mutex::new(files::ResultFiles::default()));
         let simulation = SimulationHost::new(config.clone(), config_snapshots, files.clone())
             .map_err(|error| desktop_error(DesktopErrorCode::Internal, error))?;
-        let results = ResultSessionHost::new(config.clone(), simulation.clone(), files);
+        let results = Arc::new(ResultSessionHost::new(
+            config.clone(),
+            simulation.clone(),
+            files,
+        ));
+        let export = ExportHost::new(
+            results.clone(),
+            ExportHostOptions {
+                ffmpeg_binary_path: config.ffmpeg_binary_path.clone(),
+                event_sink: config.export_event_sink.clone(),
+                opener: config.opener.clone(),
+                ..ExportHostOptions::default()
+            },
+        )?;
         Ok(Self {
             simulation,
             results,
+            export,
             config,
             shutdown_gate: Mutex::new(()),
         })
@@ -130,22 +151,38 @@ impl DesktopHost {
 
     pub fn shutdown(&self) -> Result<(), DesktopError> {
         let _shutdown = self.shutdown_gate.lock().unwrap();
+        self.export.begin_shutdown();
+        self.shutdown_components(None)
+    }
+
+    pub fn allow_exit_from_cleanup_blocked(&self, task_id: &str) -> Result<(), DesktopError> {
+        let _shutdown = self.shutdown_gate.lock().unwrap();
+        self.export.authorize_blocked_exit(task_id)?;
+        self.shutdown_components(Some(task_id))
+    }
+
+    fn shutdown_components(&self, allow_blocked_export: Option<&str>) -> Result<(), DesktopError> {
         self.results.begin_shutdown();
         self.simulation.begin_shutdown();
-        let results = self.results.finish_shutdown();
-        let simulation = self.simulation.finish_shutdown();
-        let outcome = match (results, simulation) {
-            (Err(results), Err(simulation)) => Err(DesktopError::new(
-                DesktopErrorCode::CleanupBlocked,
-                format!("{results}\n{simulation}"),
-            )),
-            (results, simulation) => results.and(simulation),
-        };
-        if outcome.is_err() {
-            self.simulation.resume_after_shutdown_error();
-            self.results.resume_after_shutdown_error();
+        let errors: Vec<_> = [
+            self.export.finish_shutdown(allow_blocked_export),
+            self.results.finish_shutdown(),
+            self.simulation.finish_shutdown(),
+        ]
+        .into_iter()
+        .filter_map(Result::err)
+        .map(|error| error.message)
+        .collect();
+        if errors.is_empty() {
+            return Ok(());
         }
-        outcome
+        self.simulation.resume_after_shutdown_error();
+        self.results.resume_after_shutdown_error();
+        self.export.resume_after_shutdown_error();
+        Err(DesktopError::new(
+            DesktopErrorCode::CleanupBlocked,
+            errors.join("\n"),
+        ))
     }
 }
 

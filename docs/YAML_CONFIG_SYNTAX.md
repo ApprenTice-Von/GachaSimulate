@@ -2,7 +2,7 @@
 
 本文档定义 `config.yaml` 和 `termination*.yaml` 的配置语法。
 
-配置文件使用 YAML mapping/list 结构，由 `@gachasimulate/config-compiler` 校验并编译为 JSON IR；C++ Runtime 只执行 IR，不解析 YAML。
+配置文件使用 YAML mapping/list 结构，由 Rust `gachasimulate-config` 校验并编译为内存程序，再由 `gachasimulate-runtime` 执行模拟。
 
 ## 词法约定
 
@@ -94,9 +94,9 @@ manifest 或 `result_item`：先完整校验一次 `config.yaml`，失败时返�
 文件名。空 termination 列表仍会校验 config。
 
 仓库分发所需的 manifest 字节长度、命名和文件集合限制由
-`@gachasimulate/config-repository-contract` 在上述 Compiler 语法校验之上施加，不属于模拟
-YAML 语义，详见 [配置仓库协议](CONFIG_REPOSITORY.md)。Compiler 生成的临时进程契约见
-[IR](IR.md)。
+`gachasimulate-config` 仓库协议校验在上述 Compiler 语法校验之上施加，不属于模拟
+YAML 语义，详见 [配置仓库协议](CONFIG_REPOSITORY.md)。旧版 C++/TS 过渡期的 JSON IR
+已归档至 [IR](archived/IR.md)。
 
 ## 基础结构
 

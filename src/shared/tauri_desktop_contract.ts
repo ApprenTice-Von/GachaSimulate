@@ -13,6 +13,23 @@ import type {
 } from "./installed_config";
 import { DISPLAY_FIELD_KEYS, type DisplayFields } from "./result_editor";
 import { MAX_TOTAL_RUNS } from "./simulation";
+import type {
+  DesktopExportEvent,
+  ExportCancelRequest,
+  ExportDestinationRequest,
+  ExportDestinationSelection,
+  ExportFailRequest,
+  ExportFinishRequest,
+  ExportFrameAck,
+  ExportOverwriteConfirmRequest,
+  ExportOverwriteConfirmation,
+  ExportPreparationAccepted,
+  ExportPreparationRequest,
+  ExportTaskRequest,
+  ExportTaskSnapshot,
+  PushExportVideoFrameRequest,
+} from "./tauri_export_contract";
+import { EXPORT_EVENT_NAME } from "./tauri_export_contract";
 
 export type {
   Analysis,
@@ -186,12 +203,63 @@ export type DesktopCommands = {
     args: { request: DiscardResultDraftRequest };
     result: void;
   };
+  prepare_export: {
+    args: { request: ExportPreparationRequest };
+    result: ExportPreparationAccepted;
+  };
+  select_export_destination: {
+    args: { request: ExportDestinationRequest };
+    result: ExportDestinationSelection;
+  };
+  confirm_export_overwrite: {
+    args: { request: ExportOverwriteConfirmRequest };
+    result: ExportOverwriteConfirmation;
+  };
+  push_export_video_frame: {
+    args: { request: PushExportVideoFrameRequest };
+    result: ExportFrameAck;
+  };
+  push_export_png: {
+    args: ArrayBuffer;
+    result: ExportFrameAck;
+  };
+  finish_export_frames: {
+    args: { request: ExportFinishRequest };
+    result: void;
+  };
+  fail_export_task: {
+    args: { request: ExportFailRequest };
+    result: void;
+  };
+  cancel_export: {
+    args: { request: ExportCancelRequest };
+    result: void;
+  };
+  retry_export_cleanup: {
+    args: { request: ExportTaskRequest };
+    result: void;
+  };
+  open_export_directory: {
+    args: { request: ExportTaskRequest };
+    result: void;
+  };
+  get_export_state: {
+    args: undefined;
+    result: ExportTaskSnapshot;
+  };
+  exit_after_export_cleanup: {
+    args: { request: ExportTaskRequest };
+    result: void;
+  };
 };
 export type DesktopCommand = keyof DesktopCommands;
 export type DesktopArgs<C extends DesktopCommand> = DesktopCommands[C]["args"];
 export type DesktopResponse<C extends DesktopCommand> =
   DesktopCommands[C]["result"];
-export type DesktopEvents = { [SIMULATION_EVENT_NAME]: SimulationTaskEvent };
+export type DesktopEvents = {
+  [SIMULATION_EVENT_NAME]: SimulationTaskEvent;
+  [EXPORT_EVENT_NAME]: DesktopExportEvent;
+};
 
 function exactObject(
   value: unknown,
@@ -230,7 +298,7 @@ function windowsDevice(stem: string): boolean {
   );
 }
 
-function safeFilename(value: unknown): value is string {
+export function safeFilename(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.length > 0 &&
