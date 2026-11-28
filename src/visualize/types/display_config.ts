@@ -7,3 +7,5 @@ export interface DisplayConfig {
   subtitle: string;
   result_item_unit: string;
 }
+
+export type DisplayField = Exclude<keyof DisplayConfig, "display_version">;

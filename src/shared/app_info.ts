@@ -1,14 +1,14 @@
 import {
-  build,
   version,
   license,
   homepage,
   bugs,
   repository,
 } from "../../package.json";
+import { productName } from "../../src-tauri/tauri.conf.json";
 
 export const app_info = {
-  name: build.productName,
+  name: productName,
   version,
   license,
 };

@@ -8,59 +8,6 @@ function Read-TestFunction([string]$Script, [string]$Name) {
   return $Definition.Extent.Text
 }
 
-$ReleaseFunction = Read-TestFunction 'check_cpp_win.ps1' 'Invoke-ReleaseCheck'
-foreach ($Scenario in @('success', 'replace-failed', 'cleanup-failed')) {
-  & {
-    param($Scenario, $Definition)
-    Invoke-Expression $Definition
-    $CppRoot = 'D:\maintenance-test\cpp'
-    $ReleaseBuild = 'D:\maintenance-test\release'
-    $NativePrefix = 'D:\maintenance-test\native'
-    $Destination = Join-Path $NativePrefix 'bin'
-    # Filesystem and build commands are simulated; no real install is changed.
-    $script:Files = @{ $Destination = 'old-complete' }
-    $script:Warnings = @()
-    function Push-Location {}
-    function Pop-Location {}
-    function New-Item {}
-    function Invoke-Checked {}
-    function Invoke-IsolatedSmoke {}
-    function Get-ChildItem {
-      [pscustomobject]@{ Name = 'gachasimulate-analyze.exe' }
-      [pscustomobject]@{ Name = 'gachasimulate-core.exe' }
-    }
-    function Test-Path { param($LiteralPath) return $script:Files.ContainsKey($LiteralPath) }
-    function Write-Warning { param($Message) $script:Warnings += $Message }
-    function Move-Item {
-      param($LiteralPath, $Destination)
-      if ($LiteralPath -match '\.install-.*[\\/]bin$') {
-        if ($Scenario -eq 'replace-failed') { throw 'injected replace failure' }
-        $script:Files[$Destination] = 'new-validated'
-      } else {
-        $script:Files[$Destination] = $script:Files[$LiteralPath]
-        $script:Files.Remove($LiteralPath) | Out-Null
-      }
-    }
-    function Remove-Item {
-      param($LiteralPath, [switch]$Recurse, [switch]$Force)
-      if ($Scenario -eq 'cleanup-failed' -and $LiteralPath -match '\.bin-backup-') {
-        $script:Files[$LiteralPath] = 'old-partially-deleted'
-        throw 'injected backup cleanup failure'
-      }
-      $script:Files.Remove($LiteralPath) | Out-Null
-    }
-    $Failure = $null
-    try { Invoke-ReleaseCheck } catch { $Failure = $_ }
-    if ($Scenario -eq 'replace-failed') {
-      if (-not $Failure -or $script:Files[$Destination] -ne 'old-complete') { throw 'Failed replacement did not preserve the old install.' }
-    } else {
-      if ($Failure -or $script:Files[$Destination] -ne 'new-validated') { throw 'A committed install was lost.' }
-      if ($Scenario -eq 'cleanup-failed' -and $script:Warnings.Count -ne 1) { throw 'Cleanup failure was not reported.' }
-    }
-    Write-Output "PASS native install: $Scenario"
-  } $Scenario $ReleaseFunction
-}
-
 $IsolatedFunction = Read-TestFunction 'build_ffmpeg_win.ps1' 'Assert-IsolatedExecution'
 & {
   param($Definition)

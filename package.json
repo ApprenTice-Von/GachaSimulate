@@ -2,50 +2,35 @@
   "name": "gachasimulate",
   "version": "0.3.2",
   "packageManager": "pnpm@11.3.0",
-  "description": "",
-  "main": "out/main/index.js",
+  "description": "GachaSimulate desktop simulator and visualization workbench",
   "private": true,
   "scripts": {
-    "dev": "pnpm run build:packages && electron-vite dev",
+    "dev": "pnpm run tauri:dev",
     "dev:tauri:renderer": "vite --config vite.tauri.config.ts",
+    "build": "pnpm run build:tauri:renderer",
     "build:tauri:renderer": "tsc --noEmit && vite build --config vite.tauri.config.ts",
     "tauri:stage-worker": "pwsh -NoProfile -File scripts/stage_tauri_worker.ps1",
     "tauri:dev": "pnpm run tauri:stage-worker && tauri dev",
     "prepare:tauri-licenses": "node scripts/application_licenses.mjs --include-rust",
+    "package:win": "pnpm run package:tauri:win",
     "package:tauri:win": "pnpm run prepare:tauri-licenses && pnpm run tauri:stage-worker && tauri build --bundles nsis --config src-tauri/tauri.package.conf.json",
+    "test:package:win": "pnpm run test:package:tauri:win",
     "test:package:tauri:win": "pwsh -NoProfile -File scripts/check_tauri_windows_package.ps1",
+    "test:installed:ui": "node scripts/verify_tauri_installed_workbench.mjs",
     "test:markdown:links": "node --test scripts/markdown_links.test.mjs",
-    "check:cpp": "pwsh -NoProfile -File scripts/check_cpp_win.ps1",
-    "check:cpp:format": "pwsh -NoProfile -File scripts/check_cpp_win.ps1 -Task Format",
-    "check:cpp:debug": "pwsh -NoProfile -File scripts/check_cpp_win.ps1 -Task Debug",
-    "check:cpp:tidy": "pwsh -NoProfile -File scripts/check_cpp_win.ps1 -Task Tidy",
-    "check:cpp:release": "pwsh -NoProfile -File scripts/check_cpp_win.ps1 -Task Release",
-    "format": "prettier --write \"src/**/*.{ts,tsx,js,mjs,cjs,css,json}\" \"docs/schemas/**/*.json\" \"*.{ts,js,mjs,cjs,json}\" \"packages/*/{src,test}/**/*.{ts,tsx,js,mjs,cjs,json}\" \"scripts/*.mjs\"",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,js,mjs,cjs,css,json}\" \"docs/schemas/**/*.json\" \"*.{ts,js,mjs,cjs,json}\" \"packages/*/{src,test}/**/*.{ts,tsx,js,mjs,cjs,json}\" \"scripts/*.mjs\"",
-    "lint": "eslint \"src/**/*.{ts,tsx,js,mjs,cjs}\" \"packages/*/{src,test}/**/*.{ts,tsx,js,mjs,cjs}\" \"*.{ts,js,mjs,cjs}\"",
-    "typecheck": "pnpm run build:packages && tsc --noEmit && pnpm --recursive --filter \"./packages/*\" typecheck",
-    "build": "pnpm run build:packages && tsc --noEmit && electron-vite build",
-    "prepare:application-licenses": "node scripts/application_licenses.mjs",
+    "format": "prettier --write \"src/**/*.{ts,tsx,js,mjs,cjs,css,json}\" \"docs/schemas/**/*.json\" \"*.{ts,js,mjs,cjs,json}\" \"scripts/*.mjs\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,js,mjs,cjs,css,json}\" \"docs/schemas/**/*.json\" \"*.{ts,js,mjs,cjs,json}\" \"scripts/*.mjs\"",
+    "lint": "eslint \"src/**/*.{ts,tsx,js,mjs,cjs}\" \"*.{ts,js,mjs,cjs}\"",
+    "typecheck": "tsc --noEmit",
     "test:application-licenses": "node --test --test-isolation=none scripts/application_licenses.test.mjs",
-    "package:win": "pnpm run build && pnpm run prepare:application-licenses && electron-builder --win nsis --publish never",
-    "test:package:win": "pwsh -NoProfile -File scripts/check_windows_package.ps1",
-    "capture:ui": "pnpm run build:packages && electron-vite build && tsx src/dev/capture_ui.ts",
     "setup:ffmpeg:win": "pwsh -NoProfile -File scripts/setup_ffmpeg_win.ps1",
     "build:ffmpeg:win": "pwsh -NoProfile -File scripts/build_ffmpeg_win.ps1",
     "package:ffmpeg:compliance": "pwsh -NoProfile -File scripts/package_ffmpeg_compliance.ps1",
     "test:ffmpeg:compliance": "pwsh -NoProfile -File scripts/package_ffmpeg_compliance.test.ps1",
     "test:build:ffmpeg:win": "node scripts/build_ffmpeg_win.test.mjs",
     "test:maintenance": "pwsh -NoProfile -File scripts/maintenance.test.ps1",
-    "test:electron-export": "tsx --test src/renderer/export_workflow_controller.test.ts src/export-renderer/export_renderer.test.ts src/main/export_host.test.ts src/main/export_task.test.ts src/dev/export_renderer_dev_smoke.test.ts",
-    "test:electron-export:integration": "tsx src/dev/export_host_integration.ts",
-    "test:visualize:cdf": "tsx --test src/visualize/test/cdf.test.ts src/visualize/test/analysis.test.ts src/visualize/test/curve_model.test.ts",
-    "test:electron-layout": "pnpm run build:packages && electron-vite build && tsx --test src/dev/electron_layout.test.ts src/dev/desktop_lifecycle.test.ts src/dev/desktop_ipc.test.ts",
-    "test:simulation": "pnpm run build:packages && tsx --test src/main/config_download.test.ts src/main/config_manager.test.ts src/main/config_snapshot.test.ts src/main/config_worker.test.ts src/main/native_pipeline.test.ts src/main/simulation.test.ts src/main/result_editor.test.ts src/main/shutdown.test.ts src/main/desktop_ipc.test.ts src/renderer/simulation_items.test.ts src/renderer/result_session_controller.test.ts src/shared/tauri_desktop_contract.test.ts src/renderer/tauri_workbench.test.ts",
-    "test:compiler": "pnpm --dir packages/config-compiler test",
-    "test:config-repository-contract": "pnpm --dir packages/config-repository-contract test",
-    "test:packages": "pnpm --dir packages/config-compiler test && pnpm --dir packages/config-repository-contract test",
-    "build:compiler": "pnpm --dir packages/config-compiler build",
-    "build:packages": "pnpm --dir packages/config-repository-contract build"
+    "test:visualize": "tsx --test src/visualize/test/analysis.test.ts src/visualize/test/curve_model.test.ts src/visualize/test/canvas_scene.test.ts",
+    "test:desktop": "tsx --test src/shared/tauri_desktop_contract.test.ts src/shared/tauri_export_contract.test.ts src/renderer/simulation_items.test.ts src/renderer/tauri_workbench.test.ts src/renderer/tauri_export_workflow.test.ts"
   },
   "repository": {
     "type": "git",
@@ -59,41 +44,12 @@
     "url": "https://github.com/Apprentice-Geo/GachaSimulate/issues"
   },
   "homepage": "https://github.com/Apprentice-Geo/GachaSimulate#readme",
-  "build": {
-    "appId": "com.gachasimulate.app",
-    "productName": "GachaSimulate",
-    "files": [
-      "out/**"
-    ],
-    "extraResources": [
-      {
-        "from": "build/native",
-        "to": "native"
-      },
-      {
-        "from": "build/application-licenses",
-        "to": "licenses"
-      },
-      {
-        "from": "build/ffmpeg/win32-x64/bin/ffmpeg.exe",
-        "to": "ffmpeg/bin/ffmpeg.exe"
-      }
-    ],
-    "win": {
-      "target": "nsis"
-    }
-  },
   "dependencies": {
-    "@gachasimulate/config-compiler": "workspace:*",
-    "@gachasimulate/config-repository-contract": "workspace:*",
     "@tauri-apps/api": "2.12.5",
     "ajv": "^8.20.0",
     "lucide-react": "^1.14.0",
     "react": "^19.2.6",
-    "react-dom": "^19.2.6",
-    "recharts": "^3.8.1",
-    "yaml": "^2.9.0",
-    "yauzl": "^3.4.0"
+    "react-dom": "^19.2.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -101,11 +57,7 @@
     "@types/node": "^25.7.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^6.0.1",
-    "electron": "^43.3.0",
-    "electron-builder": "^26.9.0",
-    "electron-vite": "^5.0.0",
     "eslint": "^10.3.0",
     "playwright": "1.61.0",
     "prettier": "^3.8.3",

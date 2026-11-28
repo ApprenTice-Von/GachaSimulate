@@ -2,9 +2,9 @@
 
 > 版本号：v1
 
-配置仓库协议定义 repository index、配置 manifest 和下载包的文件集合。`@gachasimulate/config-repository-contract` 是纯协议 validator，不执行网络请求、ZIP 解压或文件系统操作。
+配置仓库协议定义 repository index、配置 manifest 和下载包的文件集合。`gachasimulate-config-store` 负责纯协议校验与事务性安装，其中协议校验函数不执行网络请求、ZIP 解压或文件系统操作。
 
-模拟 YAML 的结构与语义仍由 Config Compiler 定义，见 [YAML 配置语法](YAML_CONFIG_SYNTAX.md)。仓库协议只在其上增加分发所需的命名、大小、完整性和跨平台安全约束。
+模拟 YAML 的结构与语义仍由 `gachasimulate-config` 编译器定义，见 [YAML 配置语法](YAML_CONFIG_SYNTAX.md)。仓库协议只在其上增加分发所需的命名、大小、完整性和跨平台安全约束。
 
 ## 协议组成
 
@@ -76,19 +76,19 @@ config.yaml
 
 ## 职责边界
 
-contract package 只校验传入的文本和文件清单：
+协议校验层只校验传入的文本和文件清单：
 
-- 相对地址解析、HTTP redirect、最终响应来源、网络访问和 SHA-256 比对属于安装流程；contract validator 只约束 index 中的 `download_url` 文本；
+- 相对地址解析、HTTP redirect、最终响应来源、网络访问和 SHA-256 比对属于安装流程；协议校验只约束 index 中的 `download_url` 文本；
 - ZIP 条目读取、解压和落盘安全属于安装流程；
-- `config.yaml` 与 termination 的模拟语义属于 Config Compiler；
-- index、manifest 和文件集合的协议限制属于 config-repository-contract。
+- `config.yaml` 与 termination 的模拟语义属于 `gachasimulate-config` 编译器；
+- index、manifest 和文件集合的协议限制属于 `gachasimulate-config-store` 协议校验。
 
 ## 修改检查
 
 修改本协议时同步检查：
 
-- `packages/config-repository-contract` 的 validator 与 contract tests；
-- Config Compiler 共享的 manifest 语法；
-- Electron 下载、校验和安装流程及其行为测试；
+- `crates/gachasimulate-config-store` 的协议校验、安装流程与行为测试；
+- `crates/gachasimulate-config` 共享的 manifest 语法；
+- Tauri 桌面配置仓库命令与工作台行为测试；
 - index 与配置仓库 CI 的生成和确定性检查；
 - `format_version`、兼容策略以及正式配置仓库是否需要同步迁移。

@@ -1,0 +1,431 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import example_analysis from "../fixtures/example_analysis.json";
+import example_display from "../fixtures/example_display.json";
+import { ANIMATION_TOTAL_MS } from "../animation/timeline";
+import { resolve_export_frame_state } from "../animation/export_frame";
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
+import { build_curve_view_model } from "../data/curve_model";
+import type { Analysis } from "../types/analysis";
+import type { DisplayConfig } from "../types/display_config";
+import {
+  CDF_CHART_SIZE,
+  compute_bigint_x_ticks,
+  compute_canvas_marker_views,
+  compute_editable_field_rects,
+  fit_text_ellipsis,
+  get_chart_plot_box,
+  quantile_reveal_frames_curve,
+  render_cdf_preview,
+  render_visualize_scene,
+  SCENE_GEOMETRY,
+  type Canvas2DContext,
+} from "../canvas";
+
+interface DrawnTextCall {
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly font: string;
+  readonly alpha: number;
+}
+
+function create_mock_canvas_context(): {
+  ctx: Canvas2DContext;
+  texts: DrawnTextCall[];
+} {
+  const texts: DrawnTextCall[] = [];
+  const state_stack: Array<{
+    font: string;
+    globalAlpha: number;
+    textAlign: CanvasTextAlign;
+    textBaseline: CanvasTextBaseline;
+  }> = [];
+
+  const parse_font_size = (font: string): number => {
+    const match = /(\d+(?:\.\d+)?)px/.exec(font);
+    return match ? Number(match[1]) : 36;
+  };
+
+  const measure_width = (text: string, font: string): number => {
+    const size = parse_font_size(font);
+    let total = 0;
+    for (const ch of text) {
+      total += ch.charCodeAt(0) > 0x7f ? size * 0.95 : size * 0.58;
+    }
+    return total;
+  };
+
+  const ctx: Canvas2DContext = {
+    fillStyle: "#000",
+    strokeStyle: "#000",
+    lineWidth: 1,
+    lineCap: "butt",
+    lineJoin: "miter",
+    globalAlpha: 1,
+    font: "400 36px SourceHanSansSC",
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    save() {
+      state_stack.push({
+        font: this.font,
+        globalAlpha: this.globalAlpha,
+        textAlign: this.textAlign,
+        textBaseline: this.textBaseline,
+      });
+    },
+    restore() {
+      const prev = state_stack.pop();
+      if (prev) {
+        this.font = prev.font;
+        this.globalAlpha = prev.globalAlpha;
+        this.textAlign = prev.textAlign;
+        this.textBaseline = prev.textBaseline;
+      }
+    },
+    scale() {},
+    translate() {},
+    rotate() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    rect() {},
+    clip() {},
+    fill() {},
+    stroke() {},
+    fillRect() {},
+    strokeRect() {},
+    clearRect() {},
+    setLineDash() {},
+    createLinearGradient() {
+      return { addColorStop() {} };
+    },
+    fillText(text, x, y) {
+      texts.push({
+        text,
+        x,
+        y,
+        font: this.font,
+        alpha: this.globalAlpha,
+      });
+    },
+    strokeText() {},
+    measureText(text) {
+      const size = parse_font_size(this.font);
+      const width = measure_width(text, this.font);
+      return {
+        width,
+        actualBoundingBoxAscent: size * 0.78,
+        actualBoundingBoxDescent: size * 0.22,
+      };
+    },
+  };
+
+  return { ctx, texts };
+}
+
+test("3B Canvas scene renders full 3840x2160 fixture with exact editable field rects and constrained markers", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  const { ctx, texts } = create_mock_canvas_context();
+
+  const result = render_visualize_scene(ctx, model, {
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+
+  // Editable field rects cover all 6 DisplayConfig fields inside the 3840x2160 canvas
+  const field_keys = Object.keys(result.editable_rects).sort();
+  assert.deepEqual(field_keys, [
+    "note",
+    "result_item_name",
+    "result_item_unit",
+    "subtitle",
+    "target",
+    "title",
+  ]);
+  for (const rect of Object.values(result.editable_rects)) {
+    assert.ok(rect.x >= 0 && rect.y >= 0);
+    assert.ok(rect.width > 0 && rect.height > 0);
+    assert.ok(rect.x + rect.width <= CANVAS_WIDTH);
+    assert.ok(rect.y + rect.height <= CANVAS_HEIGHT);
+  }
+
+  // All 8 markers are placed and strictly constrained below the chart header and inside the plot box
+  assert.equal(result.marker_views.length, 8);
+  const plot = get_chart_plot_box(
+    SCENE_GEOMETRY.chart.x,
+    SCENE_GEOMETRY.chart.y,
+  );
+  for (const view of result.marker_views) {
+    assert.ok(
+      view.label_rect.top >= plot.marker_label_top - 0.5,
+      `${view.marker.key} label intruded above marker_label_top`,
+    );
+    assert.ok(
+      view.label_rect.bottom <= plot.bottom - 15.5,
+      `${view.marker.key} label fell below plot bottom`,
+    );
+    assert.ok(
+      view.label_rect.left >= plot.left + 7.5,
+      `${view.marker.key} label clipped left edge`,
+    );
+    assert.ok(
+      view.label_rect.right <= plot.right - 7.5,
+      `${view.marker.key} label clipped right edge`,
+    );
+  }
+
+  // Key texts drawn in terminal frame
+  const drawn_strings = texts.map((t) => t.text);
+  assert.ok(drawn_strings.includes("核心模拟结果"));
+  assert.ok(drawn_strings.includes("1000000"));
+  assert.ok(drawn_strings.includes("100000001"));
+  assert.ok(drawn_strings.includes("模拟结果分布"));
+  assert.ok(drawn_strings.includes("达成路径分布"));
+  assert.ok(drawn_strings.includes("关键指标"));
+  assert.ok(drawn_strings.includes("分布索引"));
+});
+
+test("3B Canvas scene handles single-point CDF, overlapping markers, long Chinese text, and 9007199254740993 exact total", () => {
+  const single_point_analysis: Analysis = {
+    result_item: { id: "item_b", name: "超长名称测试物品" },
+    totals: { runs: "3", result: "9007199254740993" },
+    values: ["3002399751580331"],
+    cumulative: [1],
+    statistic: {
+      P5: "3002399751580331",
+      P25: "3002399751580331",
+      P50: "3002399751580331",
+      P75: "3002399751580331",
+      P95: "3002399751580331",
+      MIN: "3002399751580331",
+      MEAN_LEVEL: 1,
+      MEAN: "3002399751580331",
+      MAX: "3002399751580331",
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const long_display: DisplayConfig = {
+    display_version: 2,
+    title: "这是一个非常非常非常长的中文标题用于测试单行省略号截断行为".repeat(
+      4,
+    ),
+    subtitle: "这是一个非常长的副标题用于测试省略号".repeat(5),
+    target: "这是一个超级长的模拟目标说明文案用于验证右栏压缩".repeat(3),
+    result_item_name: "这是一个很长的统计物品名称用于测试累计数值不被挤占",
+    result_item_unit: "个超级长单位",
+    note: "这是一段非常长的底部说明文字，应当在单行可用宽度内优雅截断并以省略号收尾。".repeat(
+      5,
+    ),
+  };
+
+  const model = build_curve_view_model(single_point_analysis, long_display);
+  const { ctx, texts } = create_mock_canvas_context();
+  const result = render_visualize_scene(ctx, model, {
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+
+  // Exact BigInt total and statistic reading are preserved verbatim (no JS rounding to ...992)
+  const drawn = texts.map((t) => t.text);
+  assert.ok(drawn.includes("9007199254740993"));
+  assert.ok(drawn.includes("3002399751580331"));
+
+  // Long title & note were ellipsized
+  assert.ok(
+    drawn.some((s) => s.startsWith("这是一个非常") && s.endsWith("…")),
+    "Long title should truncate with ellipsis",
+  );
+  assert.ok(
+    drawn.some((s) => s.startsWith("这是一段非常长") && s.endsWith("…")),
+    "Long note should truncate with ellipsis",
+  );
+
+  // Every marker on a single-point CDF stays strictly within bounds without NaN
+  const plot = get_chart_plot_box(
+    SCENE_GEOMETRY.chart.x,
+    SCENE_GEOMETRY.chart.y,
+  );
+  for (const view of result.marker_views) {
+    assert.ok(Number.isFinite(view.x) && Number.isFinite(view.y));
+    assert.ok(view.label_rect.top >= plot.marker_label_top - 0.5);
+    assert.ok(view.label_rect.bottom <= plot.bottom - 15.5);
+    assert.ok(view.label_rect.left >= plot.left + 7.5);
+    assert.ok(view.label_rect.right <= plot.right - 7.5);
+  }
+
+  // BigInt ticks work for u64::MAX without overflow or scientific notation
+  const u64_ticks = compute_bigint_x_ticks(18446744073709551615n);
+  assert.ok(u64_ticks.length >= 2);
+  assert.equal(u64_ticks[0].label, "0");
+  assert.ok(u64_ticks.every((t) => /^\d+$/.test(t.label)));
+});
+
+test("3B large exact X-axis ticks stay within plot and canvas bounds in preview and full scene", () => {
+  const huge_analysis: Analysis = {
+    result_item: { id: "draw_count", name: "抽数" },
+    totals: { runs: "1", result: "9615384615384615384" },
+    values: ["9615384615384615384"],
+    cumulative: [1],
+    statistic: {
+      P5: "9615384615384615384",
+      P25: "9615384615384615384",
+      P50: "9615384615384615384",
+      P75: "9615384615384615384",
+      P95: "9615384615384615384",
+      MIN: "9615384615384615384",
+      MEAN_LEVEL: 1,
+      MEAN: "9615384615384615384",
+      MAX: "9615384615384615384",
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const model = build_curve_view_model(
+    huge_analysis,
+    example_display as DisplayConfig,
+  );
+  assert.equal(model.x_domain_max, 10000000000000000000n);
+
+  // Check standalone 2800x1400 preview
+  const preview = create_mock_canvas_context();
+  render_cdf_preview(preview.ctx, model);
+  const preview_plot = get_chart_plot_box(0, 0);
+  const preview_tick_texts = preview.texts.filter(
+    (t) =>
+      /^\d+$/.test(t.text) && Math.abs(t.y - (preview_plot.bottom + 14)) < 1,
+  );
+  assert.ok(preview_tick_texts.length >= 2);
+  let prev_right = -Infinity;
+  for (const t of preview_tick_texts) {
+    preview.ctx.font = t.font;
+    const half = preview.ctx.measureText(t.text).width / 2;
+    const left = t.x - half;
+    const right = t.x + half;
+    assert.ok(
+      left >= preview_plot.left - 0.5 && left >= 0,
+      `Preview tick "${t.text}" left ${left} crossed plot left ${preview_plot.left}`,
+    );
+    assert.ok(
+      right <= preview_plot.right + 0.5 && right <= 2800,
+      `Preview tick "${t.text}" right ${right} crossed plot right ${preview_plot.right}`,
+    );
+    assert.ok(
+      left >= prev_right + 27.5,
+      `Preview tick "${t.text}" overlapped previous tick right ${prev_right}`,
+    );
+    prev_right = right;
+  }
+
+  // Check full 3840x2160 scene
+  const scene = create_mock_canvas_context();
+  render_visualize_scene(scene.ctx, model, { elapsed_ms: ANIMATION_TOTAL_MS });
+  const scene_plot = get_chart_plot_box(
+    SCENE_GEOMETRY.chart.x,
+    SCENE_GEOMETRY.chart.y,
+  );
+  const scene_tick_texts = scene.texts.filter(
+    (t) => /^\d+$/.test(t.text) && Math.abs(t.y - (scene_plot.bottom + 14)) < 1,
+  );
+  assert.ok(scene_tick_texts.length >= 2);
+  for (const t of scene_tick_texts) {
+    scene.ctx.font = t.font;
+    const half = scene.ctx.measureText(t.text).width / 2;
+    assert.ok(t.x - half >= scene_plot.left - 0.5);
+    assert.ok(t.x + half <= scene_plot.right + 0.5);
+  }
+});
+
+test("3B hidden_fields suppresses only edited text while editable rects stay stable", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  const { ctx, texts } = create_mock_canvas_context();
+  const hidden = new Set<
+    | "title"
+    | "subtitle"
+    | "target"
+    | "result_item_name"
+    | "result_item_unit"
+    | "note"
+  >([
+    "title",
+    "subtitle",
+    "target",
+    "result_item_name",
+    "result_item_unit",
+    "note",
+  ]);
+
+  const rects_before = compute_editable_field_rects(ctx, model);
+  const res = render_visualize_scene(ctx, model, {
+    elapsed_ms: ANIMATION_TOTAL_MS,
+    hidden_fields: hidden,
+  });
+
+  assert.deepEqual(res.editable_rects, rects_before);
+  const drawn = texts.map((t) => t.text);
+  assert.ok(!drawn.includes(model.title));
+  assert.ok(!drawn.includes(model.subtitle));
+  assert.ok(!drawn.includes(model.target));
+  assert.ok(!drawn.includes(model.note));
+  // Numeric totals and chart still render in edit mode
+  assert.ok(drawn.includes("100000001"));
+  assert.ok(drawn.includes("模拟结果分布"));
+});
+
+test("3B terminal frames 57, 58, 59 produce identical draw commands and CDF preview uses 2800x1400", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  const snapshots = [57, 58, 59].map((frame) => {
+    const state = resolve_export_frame_state(frame);
+    const { ctx, texts } = create_mock_canvas_context();
+    render_visualize_scene(ctx, model, { elapsed_ms: state.elapsed_ms });
+    return JSON.stringify(texts);
+  });
+  assert.equal(snapshots[0], snapshots[1]);
+  assert.equal(snapshots[1], snapshots[2]);
+
+  // Quantile reveal frames stay monotonic and within curve window [16, 48]
+  const quantiles = quantile_reveal_frames_curve(model);
+  assert.ok(quantiles.P50 >= 16 && quantiles.P50 <= 48);
+  assert.ok(quantiles.P95 >= quantiles.P50 && quantiles.P95 <= 48);
+
+  // Standalone CDF preview renders within 2800x1400 coordinates
+  const preview_mock = create_mock_canvas_context();
+  const preview_markers = render_cdf_preview(preview_mock.ctx, model);
+  assert.equal(preview_markers.length, 8);
+  for (const view of preview_markers) {
+    assert.ok(view.label_rect.right <= CDF_CHART_SIZE.width);
+    assert.ok(view.label_rect.bottom <= CDF_CHART_SIZE.height);
+  }
+
+  // Ellipsis helper never splits surrogate pairs
+  const emoji_fit = fit_text_ellipsis(preview_mock.ctx, "🎯抽卡记录🎉", 100);
+  assert.ok(
+    !/[\uD800-\uDFFF]/.test(
+      emoji_fit.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""),
+    ),
+  );
+});
+
+test("3B compute_canvas_marker_views preserves MIN right-prefer and MAX left-prefer", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  const { ctx } = create_mock_canvas_context();
+  const plot = get_chart_plot_box(0, 0);
+  const views = compute_canvas_marker_views(ctx, model.markers, plot);
+  const min_view = views.find((v) => v.marker.key === "MIN")!;
+  const max_view = views.find((v) => v.marker.key === "MAX")!;
+  assert.equal(min_view.text_align, "left");
+  assert.ok(min_view.label_x >= min_view.x);
+  assert.equal(max_view.text_align, "right");
+  assert.ok(max_view.label_x <= max_view.x);
+});

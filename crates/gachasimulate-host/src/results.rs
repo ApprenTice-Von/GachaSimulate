@@ -84,6 +84,15 @@ struct Session {
 }
 
 impl ResultSessionHost {
+    pub fn active_session_id(&self) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .map(|session| session.id.clone())
+    }
+
     pub(crate) fn new(
         config: Arc<HostConfig>,
         simulation: SimulationHost,

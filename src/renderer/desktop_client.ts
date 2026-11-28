@@ -22,6 +22,31 @@ import {
   type SimulationTaskEvent,
   type SimulationTaskSnapshot,
 } from "../shared/tauri_desktop_contract";
+import {
+  EXPORT_EVENT_NAME,
+  EXPORT_HEADER_FRAME_INDEX,
+  EXPORT_HEADER_TASK_ID,
+  validateDesktopExportEvent,
+  validateExportDestinationSelection,
+  validateExportFrameAck,
+  validateExportOverwriteConfirmation,
+  validateExportPreparationAccepted,
+  validateExportTaskSnapshot,
+  type DesktopExportEvent,
+  type ExportCancelRequest,
+  type ExportDestinationRequest,
+  type ExportDestinationSelection,
+  type ExportFailRequest,
+  type ExportFinishRequest,
+  type ExportFrameAck,
+  type ExportOverwriteConfirmRequest,
+  type ExportOverwriteConfirmation,
+  type ExportPreparationAccepted,
+  type ExportPreparationRequest,
+  type ExportTaskRequest,
+  type ExportTaskSnapshot,
+  type PushExportVideoFrameRequest,
+} from "../shared/tauri_export_contract";
 import { register_wire_parsed_analysis } from "../visualize/data/analysis";
 
 export type TauriUnlisten = () => void;
@@ -30,6 +55,11 @@ export interface TauriTransport {
   invoke<T>(
     command: DesktopCommand,
     args?: Record<string, unknown>,
+  ): Promise<T>;
+  invokeRaw?<T>(
+    command: DesktopCommand,
+    body: ArrayBuffer,
+    headers: Record<string, string>,
   ): Promise<T>;
   listen<T>(
     event: string,
@@ -111,6 +141,33 @@ export interface TauriDesktopClient {
     request: SaveResultFieldsRequest,
   ): Promise<SavedResultFields>;
   discardResultDraft(request: DiscardResultDraftRequest): Promise<void>;
+  prepareExport?(
+    request: ExportPreparationRequest,
+  ): Promise<ExportPreparationAccepted>;
+  selectExportDestination?(
+    request: ExportDestinationRequest,
+  ): Promise<ExportDestinationSelection>;
+  confirmExportOverwrite?(
+    request: ExportOverwriteConfirmRequest,
+  ): Promise<ExportOverwriteConfirmation>;
+  pushExportVideoFrame?(
+    request: PushExportVideoFrameRequest,
+  ): Promise<ExportFrameAck>;
+  pushExportPng?(
+    taskId: string,
+    frameIndex: number,
+    pngBytes: ArrayBuffer,
+  ): Promise<ExportFrameAck>;
+  finishExportFrames?(request: ExportFinishRequest): Promise<void>;
+  failExportTask?(request: ExportFailRequest): Promise<void>;
+  cancelExport?(request: ExportCancelRequest): Promise<void>;
+  retryExportCleanup?(request: ExportTaskRequest): Promise<void>;
+  openExportDirectory?(request: ExportTaskRequest): Promise<void>;
+  getExportState?(): Promise<ExportTaskSnapshot>;
+  exitAfterExportCleanup?(request: ExportTaskRequest): Promise<void>;
+  onExportEvent?(
+    listener: (event: DesktopExportEvent) => void,
+  ): Promise<TauriUnlisten>;
   onSimulationEvent(
     listener: (event: SimulationTaskEvent) => void,
   ): Promise<TauriUnlisten>;
@@ -235,6 +292,65 @@ export function createTauriDesktopClient(
       ),
     discardResultDraft: (request) =>
       call<void>("discard_result_draft", { request }),
+    prepareExport: async (request) =>
+      validateExportPreparationAccepted(
+        await call<unknown>("prepare_export", { request }),
+      ),
+    selectExportDestination: async (request) =>
+      validateExportDestinationSelection(
+        await call<unknown>("select_export_destination", { request }),
+      ),
+    confirmExportOverwrite: async (request) =>
+      validateExportOverwriteConfirmation(
+        await call<unknown>("confirm_export_overwrite", { request }),
+      ),
+    pushExportVideoFrame: async (request) =>
+      validateExportFrameAck(
+        await call<unknown>("push_export_video_frame", { request }),
+      ),
+    pushExportPng: async (taskId, frameIndex, pngBytes) => {
+      if (!transport.invokeRaw) {
+        throw new DesktopCommandError(
+          "notImplemented",
+          "raw binary IPC transport is unavailable",
+        );
+      }
+      try {
+        return validateExportFrameAck(
+          await transport.invokeRaw<unknown>("push_export_png", pngBytes, {
+            [EXPORT_HEADER_TASK_ID]: taskId,
+            [EXPORT_HEADER_FRAME_INDEX]: String(frameIndex),
+          }),
+        );
+      } catch (reason) {
+        throw toDesktopError(reason);
+      }
+    },
+    finishExportFrames: (request) =>
+      call<void>("finish_export_frames", { request }),
+    failExportTask: (request) => call<void>("fail_export_task", { request }),
+    cancelExport: (request) => call<void>("cancel_export", { request }),
+    retryExportCleanup: (request) =>
+      call<void>("retry_export_cleanup", { request }),
+    openExportDirectory: (request) =>
+      call<void>("open_export_directory", { request }),
+    getExportState: async () =>
+      validateExportTaskSnapshot(await call<unknown>("get_export_state")),
+    exitAfterExportCleanup: (request) =>
+      call<void>("exit_after_export_cleanup", { request }),
+    onExportEvent: async (listener) => {
+      try {
+        return await transport.listen<unknown>(EXPORT_EVENT_NAME, (raw) => {
+          try {
+            listener(validateDesktopExportEvent(raw));
+          } catch {
+            // Ignore malformed wire events instead of crashing the UI loop.
+          }
+        });
+      } catch (reason) {
+        throw toDesktopError(reason);
+      }
+    },
     onSimulationEvent: async (listener) => {
       try {
         return await transport.listen<unknown>(SIMULATION_EVENT_NAME, (raw) => {

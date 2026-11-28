@@ -5,12 +5,12 @@ import { FileImage, Film, X } from "lucide-react";
 import type {
   ExportFlow,
   ExportNotice,
-  ExportWorkflowController,
   ExportWorkflowState,
-} from "./export_workflow_controller";
+  TauriExportWorkflowController,
+} from "./tauri_export_workflow_controller";
 
 export type ExportDialogActions = Pick<
-  ExportWorkflowController,
+  TauriExportWorkflowController,
   | "set_base_name"
   | "toggle_format"
   | "cancel_or_return"
@@ -342,7 +342,7 @@ export function ExportDialogContent({
           <>
             <p className="export-stage-copy">
               {flow.progress.stage === "preparing"
-                ? "正在启动导出 renderer"
+                ? "正在准备导出画布"
                 : flow.progress.stage === "rendering"
                   ? flow.progress.completed !== undefined && flow.progress.total
                     ? `正在渲染第 ${flow.progress.completed} / ${flow.progress.total} 帧`

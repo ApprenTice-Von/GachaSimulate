@@ -27,73 +27,8 @@ jobs:
         shell: bash
         run: ./actionlint -color
 
-  native-windows:
-    name: C++ build and quality (Windows UCRT64)
-    runs-on: windows-latest
-    needs: actionlint
-
-    steps:
-      - name: Preserve repository line endings
-        run: git config --global core.autocrlf input
-
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Set up UCRT64 C++ toolchain
-        id: toolchain
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-clang-tools-extra
-
-      - name: Expose UCRT64 tools to Windows
-        shell: pwsh
-        run: |
-          $ucrtBin = Join-Path '${{ steps.toolchain.outputs.msys2-location }}' 'ucrt64\bin'
-          $ucrtBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Record toolchain versions
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path build/native -Force | Out-Null
-          @(
-            & g++ --version | Select-Object -First 1
-            & cmake --version | Select-Object -First 1
-            & ninja --version
-            & clang-format --version
-            & clang-tidy --version | Where-Object { $_ }
-          ) | Set-Content build/native/windows-toolchain-versions.txt
-          Get-Content build/native/windows-toolchain-versions.txt
-
-      - name: Check C++ formatting
-        run: ./scripts/check_cpp_win.ps1 -Task Format
-
-      - name: Build and test Debug
-        run: ./scripts/check_cpp_win.ps1 -Task Debug
-
-      - name: Run clang-tidy with the GCC compile database
-        run: ./scripts/check_cpp_win.ps1 -Task Tidy
-
-      - name: Build, test, install, and smoke Release
-        run: ./scripts/check_cpp_win.ps1 -Task Release
-
-      - name: Upload native binaries and toolchain record
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-windows-x64
-          path: |
-            build/native/bin
-            build/native/windows-toolchain-versions.txt
-          if-no-files-found: error
-
   node-quality:
-    name: Node.js static quality (Windows)
+    name: Frontend quality and tests (Windows)
     runs-on: windows-latest
     needs: actionlint
 
@@ -128,157 +63,20 @@ jobs:
       - name: Check maintenance script failure handling
         run: pnpm run test:maintenance
 
-      - name: Lint Node.js
+      - name: Lint TypeScript and scripts
         run: pnpm run lint
 
-      - name: Typecheck Node.js
+      - name: Typecheck TypeScript
         run: pnpm run typecheck
 
-  node-build-test:
-    name: Node.js build and tests (Windows)
-    runs-on: windows-latest
-    needs: [node-quality, native-windows]
+      - name: Build Tauri frontend
+        run: pnpm run build:tauri:renderer
 
-    steps:
-      - name: Preserve repository line endings
-        run: git config --global core.autocrlf input
+      - name: Run visualize and Canvas 2D tests
+        run: pnpm run test:visualize
 
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Download native binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: native-windows-x64
-          path: build/native
-
-      - name: Build frontend
-        run: pnpm run build
-
-      - name: Run visualize CDF tests
-        run: pnpm run test:visualize:cdf
-
-      - name: Run simulation tests
-        run: pnpm run test:simulation
-
-      - name: Build and test packages
-        run: pnpm run test:packages
-
-  electron-layout:
-    name: Electron renderer layout (Windows)
-    runs-on: windows-latest
-    needs: [node-quality, native-windows]
-
-    steps:
-      - name: Preserve repository line endings
-        run: git config --global core.autocrlf input
-
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Download native binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: native-windows-x64
-          path: build/native
-
-      - name: Install Electron binary
-        run: pnpm exec install-electron
-
-      - name: Run Electron renderer layout tests
-        run: pnpm run test:electron-layout
-
-  package-windows:
-    name: Windows installer
-    runs-on: windows-latest
-    needs: [node-quality, native-windows, ffmpeg-windows]
-
-    steps:
-      - name: Preserve repository line endings
-        run: git config --global core.autocrlf input
-
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Download native binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: native-windows-x64
-          path: build/native
-
-      - name: Download FFmpeg
-        uses: actions/download-artifact@v4
-        with:
-          name: ffmpeg-windows-x64
-          path: build/ffmpeg/win32-x64/bin
-
-      - name: Download FFmpeg build evidence
-        uses: actions/download-artifact@v4
-        with:
-          name: ffmpeg-windows-x64-evidence
-          path: build/ffmpeg/win32-x64/materials
-
-      - name: Build Windows installer
-        run: pnpm run package:win
-
-      - name: Verify unpacked native resources and installer
-        run: pnpm run test:package:win
-
-      - name: Package FFmpeg compliance materials for the verified installer
-        shell: pwsh
-        run: |
-          $installer = Get-ChildItem 'dist/GachaSimulate Setup *.exe' | Select-Object -First 1
-          if (-not $installer) {
-            throw 'Verified Windows installer was not found.'
-          }
-          ./scripts/package_ffmpeg_compliance.ps1 -Installer $installer.FullName
-
-      - name: Upload verified Windows release assets
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-release-assets
-          path: |
-            dist/GachaSimulate Setup *.exe
-            dist/*-ffmpeg-compliance.zip
-            dist/*-ffmpeg-compliance.zip.sha256
-          if-no-files-found: error
+      - name: Run Tauri desktop contract and workbench tests
+        run: pnpm run test:desktop
 
   ffmpeg-windows:
     name: Build FFmpeg from fixed sources (Windows UCRT64)
@@ -351,71 +149,6 @@ jobs:
           name: ffmpeg-windows-x64-evidence
           path: build/ffmpeg/win32-x64/materials
           if-no-files-found: error
-
-  electron-export-windows:
-    name: Electron export host (Windows x64, self-built FFmpeg)
-    runs-on: windows-latest
-    needs: [node-quality, native-windows, ffmpeg-windows]
-
-    steps:
-      - name: Preserve repository line endings
-        run: git config --global core.autocrlf input
-
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Install Node dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Download native binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: native-windows-x64
-          path: build/native
-
-      - name: Download self-built FFmpeg binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: ffmpeg-windows-x64
-          path: build/ffmpeg/win32-x64/bin
-
-      - name: Run shared visualize tests
-        run: pnpm run test:visualize:cdf
-
-      - name: Run export host unit tests
-        run: pnpm run test:electron-export
-
-      - name: Build production Electron renderer
-        run: pnpm run build
-
-      - name: Verify production export renderer excludes the probe
-        shell: pwsh
-        run: |
-          $probeMatches = @(Get-ChildItem out/renderer -Recurse -File | Select-String -SimpleMatch 'data-export-frame-probe')
-          if ($probeMatches.Count -gt 0) {
-            throw 'Production renderer contains the test-only export frame probe.'
-          }
-
-      - name: Build probe-enabled export renderer
-        shell: pwsh
-        run: |
-          $env:GACHASIMULATE_EXPORT_FRAME_PROBE = '1'
-          pnpm run build
-
-      - name: Run ExportHost integration check
-        shell: pwsh
-        run: |
-          $env:GACHASIMULATE_REQUIRE_EXPORT_HOST_INTEGRATION = '1'
-          pnpm run test:electron-export:integration
 
   rust-windows:
     name: Rust workspace quality and tests (Windows)
@@ -491,17 +224,60 @@ jobs:
           path: build/ffmpeg/win32-x64/materials
 
       - name: Build Tauri renderer and check Tauri crate
+        shell: pwsh
         run: |
-          pnpm run prepare:tauri-licenses
-          pnpm run build:tauri:renderer
-          pnpm run tauri:stage-worker
-          cargo clippy -p gachasimulate-tauri --all-targets -- -D warnings
+          $ErrorActionPreference = 'Stop'
+          pnpm run prepare:tauri-licenses; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:tauri:renderer; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run tauri:stage-worker; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy -p gachasimulate-tauri --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p gachasimulate-host --test export_host; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Tauri NSIS installer
         run: pnpm run package:tauri:win
 
       - name: Verify Tauri NSIS fresh install and bundled resources
         run: pnpm run test:package:tauri:win
+
+      - name: Provision external FFmpeg decoder for installed UI export checks
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            'User-Agent' = 'GachaSimulate-CI'
+            'Accept' = 'application/vnd.github+json'
+          }
+          if ($env:GITHUB_TOKEN) {
+            $headers['Authorization'] = "Bearer $($env:GITHUB_TOKEN)"
+          }
+          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest' -Headers $headers -MaximumRetryCount 3 -RetryIntervalSec 5
+          $asset = $release.assets | Where-Object { $_.name -match '^ffmpeg-n\d+.*-win64-gpl\.zip$' } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -like '*-win64-gpl.zip' -and $_.name -notlike '*-shared*' } | Select-Object -First 1
+          }
+          if (-not $asset) {
+            throw 'Unable to locate a win64-gpl.zip FFmpeg asset in BtbN/FFmpeg-Builds latest release.'
+          }
+          $outDir = Join-Path $env:RUNNER_TEMP 'external-ffmpeg'
+          $zipPath = Join-Path $env:RUNNER_TEMP $asset.name
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          Invoke-WebRequest -Uri $asset.browser_download_url -Headers $headers -OutFile $zipPath -MaximumRetryCount 3 -RetryIntervalSec 5
+          Expand-Archive -Path $zipPath -DestinationPath $outDir -Force
+          $ffmpeg = (Get-ChildItem -Path $outDir -Filter 'ffmpeg.exe' -Recurse | Select-Object -First 1).FullName
+          if (-not $ffmpeg) {
+            throw 'Extracted BtbN FFmpeg archive did not contain ffmpeg.exe.'
+          }
+          $versionOut = & $ffmpeg -version
+          if ($LASTEXITCODE -ne 0) {
+            throw "Provisioned FFmpeg failed -version check with exit code $LASTEXITCODE."
+          }
+          $versionOut | Select-Object -First 2
+          "GACHASIMULATE_EXTERNAL_FFMPEG=$ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify installed Tauri workbench UI, Canvas display, and 4K PNG/MP4 export
+        run: pnpm run test:installed:ui
 
       - name: Package FFmpeg compliance materials for the verified Tauri installer
         shell: pwsh
@@ -512,10 +288,11 @@ jobs:
           }
           ./scripts/package_ffmpeg_compliance.ps1 -Installer $installer.FullName -OutputDirectory target/release/bundle/compliance
 
-      - name: Upload verified Tauri preview assets
+      - name: Upload verified Windows release assets
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: tauri-windows-preview-assets
+          name: windows-release-assets
           path: |
             target/release/bundle/nsis/GachaSimulate_*_x64-setup.exe
             target/release/bundle/compliance/*-ffmpeg-compliance.zip

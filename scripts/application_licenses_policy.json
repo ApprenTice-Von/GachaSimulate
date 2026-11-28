@@ -4,8 +4,7 @@
     "Apache-2.0 OR MIT",
     "BSD-3-Clause",
     "ISC",
-    "MIT",
-    "MIT AND ISC"
+    "MIT"
   ],
   "rust_allowed_license_expressions": [
     "(MIT OR Apache-2.0) AND Unicode-3.0",
@@ -53,12 +52,7 @@
       "license_file": "third_party/licenses/webview2-rs-MIT.txt"
     }
   },
-  "reviewed_overrides": {
-    "victory-vendor@37.3.6": {
-      "license_expression": "MIT AND ISC",
-      "license_file": "third_party/licenses/victory-vendor-37.3.6.txt"
-    }
-  },
+  "reviewed_overrides": {},
   "application_files": [
     {
       "source": "third_party/licenses/JetBrainsMono-OFL-1.1.txt",
@@ -73,14 +67,6 @@
     {
       "source": "third_party/licenses/SourceHanSansSC-OFL-1.1.txt",
       "output": "SourceHanSansSC-OFL-1.1.txt"
-    },
-    {
-      "source": "third_party/licenses/nlohmann-json-3.11.3-MIT.txt",
-      "output": "nlohmann-json-3.11.3-MIT.txt"
-    },
-    {
-      "source": "third_party/licenses/victory-vendor-37.3.6.txt",
-      "output": "victory-vendor-37.3.6.txt"
     }
   ]
 }

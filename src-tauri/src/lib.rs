@@ -11,18 +11,26 @@ use gachasimulate_desktop_contract::{
     AppLink, CancelSimulationRequest, ConfigRepositoryState, ConfirmResultSessionRequest,
     ConfirmResultSessionResponse, DesktopError, DesktopErrorCode, DiscardResultDraftRequest,
     InstalledConfig, ResultCandidateSession, SaveResultFieldsRequest, SavedResultFields,
-    SimulationCommandRequest, SimulationStatus, SimulationTaskSnapshot, SIMULATION_EVENT_NAME,
+    SimulationCommandRequest, SimulationStatus, SimulationTaskSnapshot, EXPORT_EVENT_NAME,
+    SIMULATION_EVENT_NAME,
 };
 use gachasimulate_host::{DesktopHost, HostConfig, HostOpenTarget, SimulationHost};
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
+mod export_commands;
+#[cfg(windows)]
+mod shared_buffer;
+
 const SHUTDOWN_ERROR_EVENT_NAME: &str = "desktop://shutdown-error";
 
 pub struct AppState {
     pub config_store: Arc<ConfigStore>,
     pub host: Arc<DesktopHost>,
+    export_picker: tauri::async_runtime::Mutex<()>,
+    #[cfg(windows)]
+    shared_frames: shared_buffer::SharedFrameBuffers,
     mutation_gate: Arc<Mutex<()>>,
     shutdown_in_progress: AtomicBool,
     allow_close: AtomicBool,
@@ -33,6 +41,7 @@ impl AppState {
         app_handle: tauri::AppHandle,
         data_root: PathBuf,
         worker_binary_path: PathBuf,
+        ffmpeg_binary_path: PathBuf,
     ) -> Result<Self, DesktopError> {
         let configs_dir = data_root.join("configs");
         let results_dir = data_root.join("results");
@@ -72,6 +81,11 @@ impl AppState {
                 let _ = emit_handle.emit(SIMULATION_EVENT_NAME, event);
             }),
         );
+        host_config.ffmpeg_binary_path = Some(ffmpeg_binary_path);
+        let export_handle = app_handle.clone();
+        host_config.export_event_sink = Some(Arc::new(move |event| {
+            let _ = export_handle.emit(EXPORT_EVENT_NAME, event);
+        }));
         let open_handle = app_handle.clone();
         host_config.opener = Some(Arc::new(move |target| match target {
             HostOpenTarget::Url(url) => open_handle
@@ -90,6 +104,9 @@ impl AppState {
         Ok(Self {
             config_store,
             host,
+            export_picker: tauri::async_runtime::Mutex::new(()),
+            #[cfg(windows)]
+            shared_frames: shared_buffer::SharedFrameBuffers::default(),
             mutation_gate,
             shutdown_in_progress: AtomicBool::new(false),
             allow_close: AtomicBool::new(false),
@@ -338,6 +355,27 @@ async fn discard_result_draft(
     run_blocking(move || host.results.discard_result_draft(request)).await
 }
 
+fn resolve_ffmpeg_binary(app: &tauri::App) -> PathBuf {
+    if let Ok(explicit) = std::env::var("GACHASIMULATE_FFMPEG_PATH") {
+        if !explicit.trim().is_empty() {
+            return PathBuf::from(explicit);
+        }
+    }
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let bundled = resource_dir.join("ffmpeg").join("bin").join("ffmpeg.exe");
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("build")
+        .join("ffmpeg")
+        .join("win32-x64")
+        .join("bin")
+        .join("ffmpeg.exe")
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -345,7 +383,13 @@ pub fn run() {
         .setup(|app| {
             let data_root = resolve_data_root(app)?;
             let worker_binary = resolve_worker_binary(app);
-            let state = AppState::new(app.handle().clone(), data_root, worker_binary)?;
+            let ffmpeg_binary = resolve_ffmpeg_binary(app);
+            let state = AppState::new(
+                app.handle().clone(),
+                data_root,
+                worker_binary,
+                ffmpeg_binary,
+            )?;
             app.manage(state);
             Ok(())
         })
@@ -365,9 +409,16 @@ pub fn run() {
                 }
                 let host = state.host.clone();
                 let window_handle = window.clone();
-                std::thread::spawn(move || {
+                tauri::async_runtime::spawn(async move {
                     let state = window_handle.state::<AppState>();
-                    match host.shutdown() {
+                    let result = run_blocking(move || host.shutdown()).await;
+                    #[cfg(windows)]
+                    let _ = export_commands::release_inactive_buffers(
+                        window_handle.app_handle(),
+                        &state,
+                    )
+                    .await;
+                    match result {
                         Ok(()) => {
                             state.allow_close.store(true, Ordering::Release);
                             if window_handle.destroy().is_err() {
@@ -401,6 +452,18 @@ pub fn run() {
             confirm_result_session,
             save_result_fields,
             discard_result_draft,
+            export_commands::prepare_export,
+            export_commands::select_export_destination,
+            export_commands::confirm_export_overwrite,
+            export_commands::push_export_video_frame,
+            export_commands::push_export_png,
+            export_commands::finish_export_frames,
+            export_commands::fail_export_task,
+            export_commands::cancel_export,
+            export_commands::retry_export_cleanup,
+            export_commands::open_export_directory,
+            export_commands::get_export_state,
+            export_commands::exit_after_export_cleanup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GachaSimulate Tauri application");

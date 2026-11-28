@@ -137,40 +137,6 @@ test("rejects an external package without license text", async () => {
   });
 });
 
-test("uses only the reviewed victory-vendor version override", async () => {
-  await withFixture(async (root) => {
-    const reviewed = await makeFixturePackage(
-      root,
-      { name: "victory-vendor", version: "37.3.6", license: "MIT AND ISC" },
-      null,
-    );
-    const accepted = await generateApplicationLicenses({
-      inventory: inventoryFor([
-        { directory: reviewed, name: "victory-vendor", version: "37.3.6" },
-      ]),
-      outputDirectory: path.join(root, "accepted"),
-      projectRoot,
-    });
-    assert.match(accepted.aggregate, /victory-vendor@37\.3\.6 reviewed notice/);
-
-    const unreviewed = await makeFixturePackage(
-      root,
-      { name: "victory-vendor", version: "37.3.7", license: "MIT AND ISC" },
-      "new version license",
-    );
-    await assert.rejects(
-      generateApplicationLicenses({
-        inventory: inventoryFor([
-          { directory: unreviewed, name: "victory-vendor", version: "37.3.7" },
-        ]),
-        outputDirectory: path.join(root, "rejected"),
-        projectRoot,
-      }),
-      /Unreviewed version of specially handled package: victory-vendor@37\.3\.7/,
-    );
-  });
-});
-
 test("generates the current production dependency inventory", async () => {
   await withFixture(async (root) => {
     const inventory = readPnpmLicenseInventory(projectRoot);

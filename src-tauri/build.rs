@@ -17,6 +17,18 @@ const APP_COMMANDS: &[&str] = &[
     "confirm_result_session",
     "save_result_fields",
     "discard_result_draft",
+    "prepare_export",
+    "select_export_destination",
+    "confirm_export_overwrite",
+    "push_export_video_frame",
+    "push_export_png",
+    "finish_export_frames",
+    "fail_export_task",
+    "cancel_export",
+    "retry_export_cleanup",
+    "open_export_directory",
+    "get_export_state",
+    "exit_after_export_cleanup",
 ];
 
 fn main() {
