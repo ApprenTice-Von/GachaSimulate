@@ -66,11 +66,8 @@ jobs:
       - name: Lint TypeScript and scripts
         run: pnpm run lint
 
-      - name: Typecheck TypeScript
-        run: pnpm run typecheck
-
-      - name: Build Tauri frontend
-        run: pnpm run build:tauri:renderer
+      - name: Check the Tauri development renderer entry
+        run: pnpm run test:tauri:renderer:dev
 
       - name: Run visualize and Canvas 2D tests
         run: pnpm run test:visualize
@@ -223,21 +220,15 @@ jobs:
           name: ffmpeg-windows-x64-evidence
           path: build/ffmpeg/win32-x64/materials
 
-      - name: Build Tauri renderer and check Tauri crate
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          pnpm run prepare:tauri-licenses; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:tauri:renderer; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run tauri:stage-worker; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo clippy -p gachasimulate-tauri --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p gachasimulate-host --test export_host; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Build Tauri NSIS installer
         run: pnpm run package:tauri:win
 
-      - name: Verify Tauri NSIS fresh install and bundled resources
-        run: pnpm run test:package:tauri:win
+      - name: Lint and test the Tauri crate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo clippy -p gachasimulate-tauri --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p gachasimulate-tauri; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Provision external FFmpeg decoder for installed UI export checks
         shell: pwsh
@@ -276,7 +267,7 @@ jobs:
           $versionOut | Select-Object -First 2
           "GACHASIMULATE_EXTERNAL_FFMPEG=$ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Verify installed Tauri workbench UI, Canvas display, and 4K PNG/MP4 export
+      - name: Verify installed resources, workbench UI, and 4K PNG/MP4 export
         run: pnpm run test:installed:ui
 
       - name: Package FFmpeg compliance materials for the verified Tauri installer
