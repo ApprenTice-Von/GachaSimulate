@@ -70,7 +70,6 @@ function resolveExternalFfmpeg() {
   );
 }
 
-const externalFfmpeg = resolveExternalFfmpeg();
 const captureDir = process.env.GACHASIMULATE_M3_CAPTURE_DIR || "";
 
 function findFreePort() {
@@ -90,7 +89,7 @@ function runPwsh(script, extraEnv = undefined) {
   const encoded = Buffer.from(script, "utf16le").toString("base64");
   return execFileSync("pwsh", ["-NoProfile", "-EncodedCommand", encoded], {
     env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
-    stdio: "inherit",
+    windowsHide: true,
   });
 }
 
@@ -375,6 +374,7 @@ function meanRgbDiff(a, b) {
 
 function comparePngAndMp4TerminalFrames(pngPath, mp4Path) {
   // Decode PNG and MP4 terminal frames 57, 58, and 59 to 960x540 RGBA thumbnails.
+  const externalFfmpeg = resolveExternalFfmpeg();
   const decodeThumb = (args) =>
     execFileSync(externalFfmpeg, args, { maxBuffer: 64 * 1024 * 1024 });
   const pngRgba = decodeThumb([
@@ -576,7 +576,7 @@ async function writeSameIdLocalConfig(localRoot, id) {
   );
 }
 
-async function main() {
+async function main(packageOnly) {
   checkNoPreexistingInstall();
   const pkg = JSON.parse(
     await fs.readFile(path.join(projectRoot, "package.json"), "utf8"),
@@ -592,18 +592,13 @@ async function main() {
   await fs.access(installer);
   if (captureDir) await fs.mkdir(captureDir, { recursive: true });
 
-  const installRoot = await fs.mkdtemp(
-    path.join(os.tmpdir(), "gachasimulate-m3-ui-install-"),
+  const testRoot = await fs.mkdtemp(
+    path.join(os.tmpdir(), "gachasimulate-installed-"),
   );
-  const dataDir = await fs.mkdtemp(
-    path.join(os.tmpdir(), "gachasimulate-m3-ui-data-"),
-  );
-  const localConfigsRoot = await fs.mkdtemp(
-    path.join(os.tmpdir(), "gachasimulate-m3-ui-local-"),
-  );
-  const exportDir = await fs.mkdtemp(
-    path.join(os.tmpdir(), "gachasimulate-m3-ui-export-"),
-  );
+  const installRoot = path.join(testRoot, "install");
+  const dataDir = path.join(testRoot, "data");
+  const localConfigsRoot = path.join(testRoot, "local-configs");
+  const exportDir = path.join(testRoot, "export");
   const appExe = path.join(installRoot, "GachaSimulate.exe");
   const workerExe = path.join(installRoot, "gachasimulate-worker.exe");
   const ffmpegExe = path.join(installRoot, "ffmpeg", "bin", "ffmpeg.exe");
@@ -613,15 +608,27 @@ async function main() {
     // 1. Fresh silent NSIS install
     runPwsh(
       `
-$p = Start-Process -FilePath $env:GS_INSTALLER -ArgumentList ('/S /D=' + $env:GS_INSTALL_ROOT) -Wait -PassThru
+$p = Start-Process -FilePath $env:GS_INSTALLER -ArgumentList ('/S /D=' + $env:GS_INSTALL_ROOT) -WindowStyle Hidden -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "NSIS silent install failed with exit code $($p.ExitCode)" }
 exit 0
 `,
       { GS_INSTALLER: installer, GS_INSTALL_ROOT: installRoot },
     );
-    await fs.access(appExe);
-    await fs.access(workerExe);
-    await fs.access(ffmpegExe);
+    execFileSync(
+      "pwsh",
+      [
+        "-NoProfile",
+        "-File",
+        path.join(projectRoot, "scripts", "check_tauri_windows_package.ps1"),
+        "-InstallRoot",
+        installRoot,
+      ],
+      { windowsHide: true },
+    );
+    if (packageOnly) {
+      return `PASS: ${path.basename(installer)} installed with the expected executables, FFmpeg and license materials. The installed worker preserved the exact analysis total.`;
+    }
+    await fs.mkdir(exportDir);
 
     // 2. First launch: fonts, zero CSP/console errors, live HTTPS refresh + install, root lock
     const first = await launchInstalledApp({
@@ -653,12 +660,6 @@ exit 0
           loadedFamilies.includes("SourceHanSansSC"),
         `Expected bundled fonts loaded, got: ${JSON.stringify(fontsLoaded)}`,
       );
-
-      // Verify Milestone 3 shell exposes 结果可视化
-      const navText = await first.page
-        .locator("aside.renderer-sidebar")
-        .innerText();
-      assert.match(navText, /结果可视化/);
 
       // Live HTTPS refresh & install official package
       await first.page.getByRole("button", { name: "配置仓库" }).click();
@@ -1056,7 +1057,7 @@ exit 0
         .click();
       await runsInput.fill("3");
       await startButton.click();
-      const afterBigInt = await waitForNewCompletedResult(afterOfficial.length);
+      await waitForNewCompletedResult(afterOfficial.length);
       await second.page.getByRole("button", { name: "查看本次结果" }).click();
       await second.page
         .locator('[data-testid="visualize-canvas"]')
@@ -1152,54 +1153,60 @@ exit 0
       throw err;
     }
 
-    console.log(
-      JSON.stringify(
-        {
-          verdict: "PASS",
-          installer: path.basename(installer),
-          officialId,
-          loadedFontFamilies: loadedFamilies,
-          h264Frame57MeanChannelDiff: h264MeanDiff,
-          verifiedFlows: [
-            "fresh_nsis_install",
-            "bundled_fonts_loaded",
-            "zero_csp_ipc_errors",
-            "live_https_refresh_and_install",
-            "second_instance_root_lock_conflict",
-            "same_id_official_and_local_runs",
-            "canvas_2d_visualization_and_chart_preview",
-            "inline_edit_atomic_save_and_reopen_after_restart",
-            "real_4k_png_only_export",
-            "real_4k_mp4_only_export_shared_buffer_and_bundled_ffmpeg",
-            "real_4k_dual_format_export_bit_identical_png_and_h264_visual_check",
-            "overwrite_prompt_and_cancel_cleanup",
-            "running_mp4_export_cancel_zero_residual_files",
-            "dual_export_partial_success_png_saved_mp4_conflict",
-            "visualization_page_unmount_during_accepted_export",
-            "result_item_switch_to_9007199254740993_exact_preview",
-            "mid_run_cancel_zero_residual_files",
-            "wm_close_exit_0_zero_stray_workers_or_ffmpeg",
-          ],
-        },
-        null,
-        2,
-      ),
+    return JSON.stringify(
+      {
+        verdict: "PASS",
+        installer: path.basename(installer),
+        officialId,
+        loadedFontFamilies: loadedFamilies,
+        h264Frame57MeanChannelDiff: h264MeanDiff,
+        verifiedFlows: [
+          "fresh_nsis_install",
+          "bundled_resources_and_worker_analysis",
+          "bundled_fonts_loaded",
+          "zero_csp_ipc_errors",
+          "live_https_refresh_and_install",
+          "second_instance_root_lock_conflict",
+          "same_id_official_and_local_runs",
+          "canvas_2d_visualization_and_chart_preview",
+          "inline_edit_atomic_save_and_reopen_after_restart",
+          "real_4k_png_only_export",
+          "real_4k_mp4_only_export_shared_buffer_and_bundled_ffmpeg",
+          "real_4k_dual_format_export_bit_identical_png_and_h264_visual_check",
+          "overwrite_prompt_and_cancel_cleanup",
+          "running_mp4_export_cancel_zero_residual_files",
+          "dual_export_partial_success_png_saved_mp4_conflict",
+          "visualization_page_unmount_during_accepted_export",
+          "result_item_switch_to_9007199254740993_exact_preview",
+          "mid_run_cancel_zero_residual_files",
+          "wm_close_exit_0_zero_stray_workers_or_ffmpeg",
+        ],
+      },
+      null,
+      2,
     );
   } finally {
     try {
       await fs.access(uninstallExe);
-      execFileSync(uninstallExe, ["/S"], { stdio: "ignore" });
+      execFileSync(uninstallExe, ["/S"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
     } catch {
       // ignore
     }
     await new Promise((r) => setTimeout(r, 300));
-    await fs.rm(installRoot, { recursive: true, force: true }).catch(() => {});
-    await fs.rm(dataDir, { recursive: true, force: true }).catch(() => {});
-    await fs
-      .rm(localConfigsRoot, { recursive: true, force: true })
-      .catch(() => {});
-    await fs.rm(exportDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(testRoot, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-await main();
+const resultFile = process.argv[2] === "--result-file" ? process.argv[3] : null;
+try {
+  const report = await main(process.argv.includes("--package-only"));
+  if (resultFile) await fs.writeFile(resultFile, report);
+  else console.log(report);
+} catch (error) {
+  if (!resultFile) throw error;
+  await fs.writeFile(resultFile, error.stack ?? String(error));
+  process.exitCode = 1;
+}

@@ -55,7 +55,8 @@ pnpm run test:visualize
 # Tauri 桌面命令/导出契约、工作台控制器与独立导出帧泵
 pnpm run test:desktop
 
-# Tauri 前端生产构建
+# Tauri 前端开发入口与生产构建
+pnpm run test:tauri:renderer:dev
 pnpm run build:tauri:renderer
 ```
 
@@ -67,16 +68,18 @@ pnpm run build:tauri:renderer
 # 准备 npm + Rust 许可证材料、暂存 worker 并生成 Tauri NSIS 安装包
 pnpm run package:tauri:win
 
-# 隔离目录静默安装并验证包内主程序、worker、FFmpeg、许可证与 E2E 测试
+# 只验证包内主程序、worker、FFmpeg 和许可证时使用
 pnpm run test:package:tauri:win
 
-# 真实安装版 Edge WebView2 端到端 UI + Canvas 编辑 + 4K PNG/MP4 导出验收
+# 完整验收包含包内资源检查，并在独立 Windows 桌面驱动真实 WebView2 界面
 # （需联网访问官方配置仓库，且不得存在已安装的 HKCU 实例）
 pnpm run test:installed:ui
 
 # 仅在格式检查失败时执行，再重新运行 format:check
 pnpm run format
 ```
+
+需要在当前桌面观察安装版 UI 时，运行 `pwsh -NoProfile -File scripts/test_tauri_installed_ui.ps1 -ShowWindows`。
 
 ## 按影响范围选择
 

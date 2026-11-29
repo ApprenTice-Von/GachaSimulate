@@ -149,7 +149,6 @@ test("generates the current production dependency inventory", async () => {
       ...new Set(
         Object.values(inventory)
           .flat()
-          .filter(({ name }) => !name.startsWith("@gachasimulate/"))
           .flatMap(({ name, versions }) =>
             versions.map((version) => `${name}@${version}`),
           ),

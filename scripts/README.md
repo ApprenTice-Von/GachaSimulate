@@ -17,14 +17,15 @@
 | [application_licenses.test.mjs](application_licenses.test.mjs) | 使用固定 fixture 验证 npm 与 Rust 许可证生成、排序、拒绝路径和版本覆盖，并检查当前真实生产依赖树。 |
 | [application_licenses_policy.json](application_licenses_policy.json) | 应用许可证生成器允许的 npm/Rust 表达式、精确版本人工覆盖和静态材料映射。 |
 | [stage_tauri_worker.ps1](stage_tauri_worker.ps1)             | 构建并将 `gachasimulate-worker` 暂存为 Tauri `externalBin` 所需的 Windows target-triple 侧车文件名。 |
-| [check_tauri_windows_package.ps1](check_tauri_windows_package.ps1) | 拒绝覆盖已有 HKCU 安装后执行 Tauri NSIS 静默全新安装，验证包内主程序启停、FFmpeg SHA-256 与隔离 PATH 运行、`--include-rust` 许可证材料、大整数分析烟测，并直接针对安装后的 `gachasimulate-worker.exe` 运行 `milestone2_e2e`。 |
-| [verify_tauri_installed_workbench.mjs](verify_tauri_installed_workbench.mjs) | 静默安装 Tauri NSIS 包并通过 Playwright CDP 驱动真实安装版 Edge WebView2 界面，验收随包字体加载、零 CSP/控制台报错、在线 HTTPS 配置安装、多实例根目录锁、同 ID 官方/本地运行、Canvas 2D 展示与图表预览、原位编辑原子保存与重启恢复、4K PNG/MP4/双格式导出与覆盖取消、切换物品精确展示 `9007199254740993`、中途取消零残留与 `WM_CLOSE` 正常退出。 |
+| [check_tauri_windows_package.ps1](check_tauri_windows_package.ps1) | 校验安装目录中的主程序、worker、FFmpeg 和许可证。在隔离 `PATH` 下核对 FFmpeg 版本及随包 worker 的大整数分析。 |
+| `test_tauri_installed_ui.ps1` | 在独立 Windows 桌面上运行安装版 UI 验收，保留真实 WebView2 和原生对话框。 |
+| [verify_tauri_installed_workbench.mjs](verify_tauri_installed_workbench.mjs) | 确认当前用户无已有安装后，静默安装一次并检查包内资源。完整模式通过 Playwright CDP 验证真实 WebView2、Canvas 展示与编辑、PNG/MP4 导出、取消和 `WM_CLOSE` 退出。`--package-only` 完成资源校验后卸载。 |
 
-应用许可证的生成和包内验证共用 `application_licenses.mjs` 的材料准备逻辑。`node scripts/application_licenses.mjs --verify <目录>` 按策略及当前实际生产依赖重新计算期望材料，核对完整文件集合和内容，不修改目标目录。原生程序安装在验证后的 `bin` 替换成功时提交；之后旧备份清理失败只报告残留位置，不回滚新版。
+应用许可证的生成和包内验证共用 `application_licenses.mjs` 的材料准备逻辑。`node scripts/application_licenses.mjs --include-rust --verify <目录>` 按策略及当前实际生产依赖重新计算期望材料，核对完整文件集合和内容，不修改目标目录。
 
 #### 发布流程
 
-Windows 安装包包含 core/analyzer 和项目固定源码版本构建的 FFmpeg。`main` 分支的 [CI](<../.github/workflows/ci.yml>) 构建并检查 NSIS 安装包，生成与安装包哈希绑定的 FFmpeg 合规包，将安装包、合规包及校验文件上传为 `windows-release-assets`。
+Windows 安装包包含 Tauri 桌面程序、`gachasimulate-worker` 和从固定源码构建的 FFmpeg。`main` 分支的 [CI](<../.github/workflows/ci.yml>) 构建并检查 NSIS 安装包，生成与安装包哈希绑定的 FFmpeg 合规包，将安装包、合规包及校验文件上传为 `windows-release-assets`。
 
 [Release workflow](<../.github/workflows/release.yml>) 由 `v*` tag 触发，要求 tag 与根目录 `package.json` 的版本一致，并验证该提交最近一次 push CI 已成功。它下载已有产物，创建 draft Release，上传完成后公开发布，不重新构建或重复检查；标签必须指向仍保有发布产物的成功 `main` CI 提交。
 
@@ -55,8 +56,6 @@ pacman -S --needed bash tar xz make git diffutils \
 ```
 
 所需 CRT、头文件和运行库由包依赖提供；以上包名仅用于环境准备，不约束传递依赖的拆包结构。构建按工具能力检查：编译、链接和检查工具必须来自 `/ucrt64/bin`，Bash/MSYS 辅助工具可来自 `/usr/bin`，`gcc -dumpmachine` 必须严格等于 `x86_64-w64-mingw32`。实际构建、链接映射、PE 导入和隔离 PATH 运行检查共同验证工具链可用性。MSYS2 包数据库仅用于记录完整环境快照。构建脚本不安装或升级环境，也不依赖 MSYS2 的 zlib/x264 包。
-
-C++ Runtime 使用同一 UCRT64 环境中的 GCC、CMake、Ninja、clang-format 和 clang-tidy；安装包名与日常命令集中在 [Development Checks](../docs/DEVELOPMENT_CHECKS.md)。FFmpeg 与 Runtime 共用 GCC 基线，但各自保持独立构建目录和脚本职责。
 
 ```powershell
 # 在线准备；默认保存到 tmp/ffmpeg-build-inputs

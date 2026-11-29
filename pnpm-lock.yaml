@@ -11,9 +11,6 @@ importers:
       '@tauri-apps/api':
         specifier: 2.12.5
         version: 2.12.5
-      ajv:
-        specifier: ^8.20.0
-        version: 8.20.0
       lucide-react:
         specifier: ^1.14.0
         version: 1.21.0(react@19.2.7)
@@ -42,6 +39,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.0.1
         version: 6.0.3(vite@8.1.0(@types/node@25.9.4)(esbuild@0.28.1)(tsx@4.22.4))
+      ajv:
+        specifier: ^8.20.0
+        version: 8.20.0
       eslint:
         specifier: ^10.3.0
         version: 10.5.0

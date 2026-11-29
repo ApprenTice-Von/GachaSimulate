@@ -1,12 +1,13 @@
 {
   "name": "gachasimulate",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "packageManager": "pnpm@11.3.0",
   "description": "GachaSimulate desktop simulator and visualization workbench",
   "private": true,
   "scripts": {
     "dev": "pnpm run tauri:dev",
     "dev:tauri:renderer": "vite --config vite.tauri.config.ts",
+    "test:tauri:renderer:dev": "node --test scripts/tauri_renderer_dev.test.mjs",
     "build": "pnpm run build:tauri:renderer",
     "build:tauri:renderer": "tsc --noEmit && vite build --config vite.tauri.config.ts",
     "tauri:stage-worker": "pwsh -NoProfile -File scripts/stage_tauri_worker.ps1",
@@ -15,8 +16,8 @@
     "package:win": "pnpm run package:tauri:win",
     "package:tauri:win": "pnpm run prepare:tauri-licenses && pnpm run tauri:stage-worker && tauri build --bundles nsis --config src-tauri/tauri.package.conf.json",
     "test:package:win": "pnpm run test:package:tauri:win",
-    "test:package:tauri:win": "pwsh -NoProfile -File scripts/check_tauri_windows_package.ps1",
-    "test:installed:ui": "node scripts/verify_tauri_installed_workbench.mjs",
+    "test:package:tauri:win": "node scripts/verify_tauri_installed_workbench.mjs --package-only",
+    "test:installed:ui": "pwsh -NoProfile -File scripts/test_tauri_installed_ui.ps1",
     "test:markdown:links": "node --test scripts/markdown_links.test.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,mjs,cjs,css,json}\" \"docs/schemas/**/*.json\" \"*.{ts,js,mjs,cjs,json}\" \"scripts/*.mjs\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,js,mjs,cjs,css,json}\" \"docs/schemas/**/*.json\" \"*.{ts,js,mjs,cjs,json}\" \"scripts/*.mjs\"",
@@ -46,7 +47,6 @@
   "homepage": "https://github.com/Apprentice-Geo/GachaSimulate#readme",
   "dependencies": {
     "@tauri-apps/api": "2.12.5",
-    "ajv": "^8.20.0",
     "lucide-react": "^1.14.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"
@@ -58,6 +58,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
+    "ajv": "^8.20.0",
     "eslint": "^10.3.0",
     "playwright": "1.61.0",
     "prettier": "^3.8.3",

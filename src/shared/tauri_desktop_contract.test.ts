@@ -415,7 +415,7 @@ test("result candidates reject differences between fields and display", () => {
   );
 });
 
-test("missing sidecars use the v0.3.2 default note", () => {
+test("missing sidecars use the default note", () => {
   assert.equal(
     displayConfigForMissingSidecar("积分").note,
     "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",

@@ -4,7 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const LICENSE_FILE_PATTERN = /^(?:license|licence|copying|notice)(?:[.-].*)?$/i;
-const INTERNAL_PACKAGE_PREFIX = "@gachasimulate/";
 const RUST_TAURI_ROOT_PACKAGES = ["gachasimulate-tauri", "gachasimulate-host"];
 const RUST_TARGET_PLATFORM = "x86_64-pc-windows-msvc";
 
@@ -102,9 +101,6 @@ export async function collectPackages(inventory, policy, projectRoot) {
             `Missing package name or version metadata in ${packageDirectory}.`,
           );
         }
-        if (metadata.name.startsWith(INTERNAL_PACKAGE_PREFIX)) {
-          continue;
-        }
         if (
           metadata.name !== reported.name ||
           !reported.versions.includes(metadata.version)
@@ -190,7 +186,6 @@ export function renderThirdPartyLicenses(packages) {
       "GachaSimulate third-party production dependency licenses",
       "",
       "This file is generated from installed package metadata and license files.",
-      "Internal @gachasimulate workspace packages are covered by the project license.",
       "",
       ...sections,
     ].join("\n"),
