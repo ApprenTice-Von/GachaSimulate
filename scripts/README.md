@@ -5,9 +5,12 @@
 ## 文件职责
 
 ### 维护脚本测试
+
 | 文件 | 职责 |
 | --- | --- |
-| `maintenance.test.ps1` | 使用故障注入验证 FFmpeg 版本检查、一键入口对源码锁的消费及失败传播；通过 `pnpm run test:maintenance` 执行，不编译或下载源码。 |
+| [maintenance.test.ps1](maintenance.test.ps1) | 使用故障注入验证 FFmpeg 版本检查、一键入口对源码锁的消费及失败传播；通过 `pnpm run test:maintenance` 执行，不编译或下载源码。 |
+| [markdown_links.test.mjs](markdown_links.test.mjs) | 校验仓库内已跟踪 Markdown 文件的本地链接全部指向已跟踪文件；通过 `pnpm run test:markdown:links` 执行。 |
+| [tauri_renderer_dev.test.mjs](tauri_renderer_dev.test.mjs) | 通过 Vite 中间件模式验证 Tauri 开发入口页能够解析并加载渲染进程入口模块；通过 `pnpm run test:tauri:renderer:dev` 执行。 |
 
 ### Windows 应用打包
 
@@ -18,7 +21,7 @@
 | [application_licenses_policy.json](application_licenses_policy.json) | 应用许可证生成器允许的 npm/Rust 表达式、精确版本人工覆盖和静态材料映射。 |
 | [stage_tauri_worker.ps1](stage_tauri_worker.ps1)             | 构建并将 `gachasimulate-worker` 暂存为 Tauri `externalBin` 所需的 Windows target-triple 侧车文件名。 |
 | [check_tauri_windows_package.ps1](check_tauri_windows_package.ps1) | 校验安装目录中的主程序、worker、FFmpeg 和许可证。在隔离 `PATH` 下核对 FFmpeg 版本及随包 worker 的大整数分析。 |
-| `test_tauri_installed_ui.ps1` | 在独立 Windows 桌面上运行安装版 UI 验收，保留真实 WebView2 和原生对话框。 |
+| [test_tauri_installed_ui.ps1](test_tauri_installed_ui.ps1) | 在独立 Windows 桌面上运行安装版 UI 验收，保留真实 WebView2 和原生对话框。 |
 | [verify_tauri_installed_workbench.mjs](verify_tauri_installed_workbench.mjs) | 确认当前用户无已有安装后，静默安装一次并检查包内资源。完整模式通过 Playwright CDP 验证真实 WebView2、Canvas 展示与编辑、PNG/MP4 导出、取消和 `WM_CLOSE` 退出。`--package-only` 完成资源校验后卸载。 |
 
 应用许可证的生成和包内验证共用 `application_licenses.mjs` 的材料准备逻辑。`node scripts/application_licenses.mjs --include-rust --verify <目录>` 按策略及当前实际生产依赖重新计算期望材料，核对完整文件集合和内容，不修改目标目录。
@@ -27,7 +30,7 @@
 
 Windows 安装包包含 Tauri 桌面程序、`gachasimulate-worker` 和从固定源码构建的 FFmpeg。`main` 分支的 [CI](<../.github/workflows/ci.yml>) 构建并检查 NSIS 安装包，生成与安装包哈希绑定的 FFmpeg 合规包，将安装包、合规包及校验文件上传为 `windows-release-assets`。
 
-[Release workflow](<../.github/workflows/release.yml>) 由 `v*` tag 触发，要求 tag 与根目录 `package.json` 的版本一致，并验证该提交最近一次 push CI 已成功。它下载已有产物，创建 draft Release，上传完成后公开发布，不重新构建或重复检查；标签必须指向仍保有发布产物的成功 `main` CI 提交。
+[Release workflow](<../.github/workflows/release.yml>) 由 `v*` tag 触发，要求 tag 与根目录 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/Cargo.toml` 的版本一致，并验证该提交最近一次 push CI 已成功。它下载已有产物，创建 draft Release，上传完成后公开发布，不重新构建或重复检查；标签必须指向仍保有发布产物的成功 `main` CI 提交。
 
 ### FFmpeg 处理
 
@@ -81,7 +84,7 @@ pnpm run test:ffmpeg:compliance
 
 zlib 从官方归档构建静态库并运行上游检查；x264 构建静态 8-bit 库，关闭 CLI、OpenCL 和共享库。两者只安装到本次临时私有前缀，不写入 MSYS2。FFmpeg 的 pkg-config 搜索限制到该前缀，链接映射确认使用私有 zlib，并拒绝系统 zlib/x264 静态库。
 
-FFmpeg 从 `--disable-everything --disable-autodetect` 开始裁剪，启用 `rawvideo` 与 PNG 输入、libx264 编码、MP4 封装及回归探测所需组件，使用 `--enable-gpl`，不启用 nonfree。精确参数以 Bash 实现和本次材料为准。configure 会自动带入依赖，例如 MOV/MP4 所需的 AC3 parser 和 ffmpeg 所需的基础过滤器；这些组件不代表启用了音频编码或网络。
+FFmpeg 从 `--disable-everything --disable-autodetect` 开始裁剪，启用 `rawvideo` 输入、libx264 编码、MP4 封装及回归探测所需组件，使用 `--enable-gpl`，不启用 nonfree。精确参数以 Bash 实现和本次材料为准。configure 会自动带入依赖，例如 MOV/MP4 所需的 AC3 parser 和 ffmpeg 所需的基础过滤器；这些组件不代表启用了音频编码或网络。
 
 成功产物安装到 `build/ffmpeg/win32-x64`。在同卷 staging 目录完成能力检查后，PowerShell 验证 `bin/` 只有 `ffmpeg.exe`、`ffprobe.exe`，PE 导入只含允许的 Windows 系统 DLL，并复制到临时目录、清空开发工具 PATH 后运行。通过后再替换安装目录；替换失败时恢复旧产物。整个目录被 Git 忽略。
 

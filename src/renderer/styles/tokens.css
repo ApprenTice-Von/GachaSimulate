@@ -33,8 +33,6 @@
   --workbench-info: var(--workbench-primary);
   --workbench-success: #18733b;
   --workbench-danger: #c62828;
-  --workbench-danger-hover: #a61c1c;
-  --workbench-on-danger: #ffffff;
   --workbench-danger-surface: #fff1f1;
   --workbench-danger-border: #e8aaaa;
   --workbench-warning: #946000;
@@ -46,7 +44,6 @@
   --workbench-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.16);
   --workbench-scrollbar: #b5b5b5;
   --workbench-scrollbar-hover: #858585;
-  --workbench-status-halo: rgba(0, 112, 243, 0.12);
 }
 
 .workbench-host[data-workbench-theme="dark"] {
@@ -80,8 +77,6 @@
   --workbench-info: #70adff;
   --workbench-success: #6ecb8d;
   --workbench-danger: #ff8585;
-  --workbench-danger-hover: #ffa0a0;
-  --workbench-on-danger: #182737;
   --workbench-danger-surface: #351e1e;
   --workbench-danger-border: #854444;
   --workbench-warning: #e5b65c;
@@ -93,7 +88,6 @@
   --workbench-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.4);
   --workbench-scrollbar: #555555;
   --workbench-scrollbar-hover: #888888;
-  --workbench-status-halo: rgba(112, 173, 255, 0.16);
 }
 
 .workbench-host {

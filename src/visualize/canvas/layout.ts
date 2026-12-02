@@ -41,8 +41,7 @@ export type EditableFieldRectMap = Readonly<
 >;
 
 /**
- * Exact 3840x2160 design coordinates matching src/visualize/styles/scene.css
- * and src/visualize/view/scene_layout.ts.
+ * Exact 3840x2160 design coordinates matching src/visualize/view/scene_layout.ts.
  */
 export const SCENE_GEOMETRY = (() => {
   const border = 2;
@@ -211,8 +210,8 @@ export {
 };
 
 /**
- * BigInt-safe equivalent of `quantile_reveal_frames` that computes staircase
- * path progress directly from `x_ratio` in [0, 1].
+ * Computes P50/P95 staircase reveal frames directly from `x_ratio` in [0, 1]
+ * without converting BigInt draws to JS numbers.
  */
 export function quantile_reveal_frames_curve(
   data: Pick<CurveViewModel, "chart_points">,

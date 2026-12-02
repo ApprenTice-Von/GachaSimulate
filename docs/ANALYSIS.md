@@ -1,6 +1,6 @@
 # Analysis JSON
 
-`gachasimulate-analyze --input <file.gsr>` 向 stdout 写出一个 JSON 对象；诊断信息写入 stderr，失败时返回非零退出码。该对象必须满足 [`analysis.schema.json`](schemas/analysis.schema.json)，且不能包含未知字段。
+`gachasimulate-cli analyze --input <file.gsr>`（以及桌面宿主调用的 `gachasimulate-worker analyze --input <file.gsr>`）向 stdout 写出一个 JSON 对象；诊断信息写入 stderr，失败时返回非零退出码。该对象必须满足 [`analysis.schema.json`](schemas/analysis.schema.json)，且不能包含未知字段。
 
 ```json
 {
@@ -35,6 +35,6 @@
 
 紧凑 JSON 正文按 UTF-8 编码最多为 64 MiB。CLI 末尾的一个平台换行（`LF` 或 `CRLF`）不计入上限。
 
-JSON Schema 定义字段、类型和局部取值范围。`validate_analysis` 另外检查两个数组的长度和单调性、最后一个累计占比以及终止原因百分比之和。各统计量由 C++ analyzer 计算，读取端不重新计算。
+JSON Schema（[`analysis.schema.json`](schemas/analysis.schema.json)）定义字段、类型和局部取值范围，并在单元测试中通过 Ajv 交叉验证。运行时校验器 `validate_analysis` 是零 `eval` 的 TypeScript 校验函数，在实现相同结构约束的基础上另外检查两个数组的长度和单调性、最后一个累计占比以及终止原因百分比之和。各统计量由 Rust `gachasimulate-gsr` analyzer 计算，读取端不重新计算。
 
-构建可视化模型时，整数字符串必须能转换为非负的 JavaScript 安全整数。展示字段单独读取，见 [DisplayConfig](DISPLAY_CONFIG.md)。修改格式时同步检查 Schema、校验函数、TypeScript 类型与共享测试数据，验证命令见 [Development Checks](DEVELOPMENT_CHECKS.md)。
+构建可视化模型时，规范无符号整数字符串以 `BigInt` 精确解析（最高支持 `u64::MAX`），避免超过 `Number.MAX_SAFE_INTEGER` 时发生精度损失。展示字段单独读取，见 [DisplayConfig](DISPLAY_CONFIG.md)。修改格式时同步检查 Schema、校验函数、TypeScript 类型与共享测试数据，验证命令见 [Development Checks](DEVELOPMENT_CHECKS.md)。

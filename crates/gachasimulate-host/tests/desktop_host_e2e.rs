@@ -16,7 +16,10 @@ use gachasimulate_desktop_contract::{
 };
 use gachasimulate_host::{DesktopHost, HostConfig};
 use sha2::{Digest, Sha256};
+use tempfile::tempdir;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+const WORKER: &str = env!("CARGO_BIN_EXE_gachasimulate-worker");
 
 struct LocalDistDownloader {
     dist_root: PathBuf,
@@ -52,29 +55,6 @@ impl ConfigDownloader for LocalDistDownloader {
         }
         Ok(bytes)
     }
-}
-
-fn worker_binary() -> PathBuf {
-    if let Ok(explicit) = std::env::var("GACHASIMULATE_INSTALLED_WORKER") {
-        let path = PathBuf::from(explicit);
-        assert!(
-            path.is_file(),
-            "GACHASIMULATE_INSTALLED_WORKER does not exist: {}",
-            path.display()
-        );
-        return path;
-    }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for candidate in [
-        root.join("src-tauri/bin/gachasimulate-worker-x86_64-pc-windows-msvc.exe"),
-        root.join("target/release/gachasimulate-worker.exe"),
-        root.join("target/debug/gachasimulate-worker.exe"),
-    ] {
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    panic!("gachasimulate-worker binary not found; run scripts/stage_tauri_worker.ps1 first");
 }
 
 fn wait_for_status(
@@ -183,22 +163,16 @@ fn build_synthetic_official_dist(dist_root: &Path, id: &str) {
 }
 
 #[test]
-fn milestone2_fresh_install_e2e_covers_same_id_switch_item_cancel_restart_and_large_total() {
-    let temp = std::env::temp_dir().join(format!(
-        "gachasimulate-m2-e2e-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let data_root = temp.join("data");
-    let local_root = temp.join("local-configs");
-    let worker = worker_binary();
+fn desktop_host_fresh_install_e2e_covers_config_store_simulation_and_cancel() {
+    let temp = tempdir().unwrap();
+    let data_root = temp.path().join("data");
+    let local_root = temp.path().join("local-configs");
+    let worker = PathBuf::from(WORKER);
     fs::create_dir_all(&data_root).unwrap();
     fs::create_dir_all(&local_root).unwrap();
 
-    // Use real 1E dist when GACHASIMULATE_CONFIGS_DIST is supplied; otherwise
-    // synthesize a deterministic official dist so CI runs self-contained.
+    // Use a real config repository dist when GACHASIMULATE_CONFIGS_DIST is supplied;
+    // otherwise synthesize a deterministic official dist so CI runs self-contained.
     let dist_root = if let Ok(explicit) = std::env::var("GACHASIMULATE_CONFIGS_DIST") {
         let path = PathBuf::from(explicit);
         assert!(
@@ -208,7 +182,7 @@ fn milestone2_fresh_install_e2e_covers_same_id_switch_item_cancel_restart_and_la
         );
         path
     } else {
-        let synthetic_dist = temp.join("official-dist");
+        let synthetic_dist = temp.path().join("official-dist");
         build_synthetic_official_dist(&synthetic_dist, "demo-official");
         synthetic_dist
     };
@@ -234,7 +208,7 @@ fn milestone2_fresh_install_e2e_covers_same_id_switch_item_cancel_restart_and_la
     )
     .unwrap();
 
-    // 1. Refresh official index & install an official config from 1E dist.
+    // 1. Refresh official index & install an official config from the repository dist.
     let repo_state = store.refresh_config_repository(Some(true)).unwrap();
     assert!(
         !repo_state.official.is_empty(),
@@ -405,7 +379,7 @@ fn milestone2_fresh_install_e2e_covers_same_id_switch_item_cancel_restart_and_la
     drop(store);
 
     // 6. Restart: verify persisted configs, reopen committed local_b result,
-    // and open 1D's large-total-9007199254740993.gsr verifying exact integer reading.
+    // and open large-total-9007199254740993.gsr verifying exact integer reading.
     let (tx2, _rx2) = mpsc::channel();
     let restarted_store = Arc::new(ConfigStore::new(data_root.join("configs")).unwrap());
     let restarted_configs = restarted_store.list_configs().unwrap();
@@ -447,7 +421,7 @@ fn milestone2_fresh_install_e2e_covers_same_id_switch_item_cancel_restart_and_la
     let large_gsr = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("crates/gachasimulate-gsr/fixtures/large-total-9007199254740993.gsr");
+        .join("gachasimulate-gsr/fixtures/large-total-9007199254740993.gsr");
     let large_candidate = restarted_host
         .results
         .select_gsr_result(Some(&large_gsr))
@@ -465,70 +439,4 @@ fn milestone2_fresh_install_e2e_covers_same_id_switch_item_cancel_restart_and_la
     );
 
     restarted_host.shutdown().unwrap();
-    let _ = fs::remove_dir_all(&temp);
-}
-
-#[test]
-#[ignore = "requires live HTTPS access to official GitHub config repository"]
-fn milestone2_live_official_https_download_and_simulation_smoke() {
-    let temp = std::env::temp_dir().join(format!(
-        "gachasimulate-m2-live-https-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let data_root = temp.join("data");
-    let worker = worker_binary();
-    fs::create_dir_all(&data_root).unwrap();
-
-    let (tx, rx) = mpsc::channel();
-    let store = Arc::new(ConfigStore::new(data_root.join("configs")).unwrap());
-    let host = DesktopHost::new(
-        HostConfig::new(
-            data_root.join("results"),
-            worker,
-            Arc::new(move |event| {
-                let _ = tx.send(event);
-            }),
-        ),
-        store.clone(),
-    )
-    .unwrap();
-
-    let repo_state = store.refresh_config_repository(Some(true)).unwrap();
-    assert!(
-        !repo_state.official.is_empty(),
-        "live official index returned no configs"
-    );
-    let official_id = repo_state.official[0].id.clone();
-    store.install_config(&official_id).unwrap();
-
-    let configs = store.list_configs().unwrap();
-    let installed = configs
-        .iter()
-        .find(|c| c.source == ConfigSource::Installed && c.id == official_id)
-        .expect("downloaded official config must be listed");
-    let started = host
-        .simulation
-        .start_simulation(SimulationCommandRequest {
-            config_source: ConfigSource::Installed,
-            config_id: official_id,
-            termination: installed.terminations[0].file.clone(),
-            result_item: installed.items[0].id.clone(),
-            total_runs: 10,
-            seed: 7,
-            threads: 2,
-        })
-        .unwrap();
-    wait_for_status(
-        &rx,
-        |s| s.task_id == started.task_id && s.status == SimulationStatus::Completed,
-        Duration::from_secs(30),
-    );
-    let candidate = host.results.open_simulation_result().unwrap();
-    assert_eq!(candidate.analysis.totals.runs, "10");
-
-    host.shutdown().unwrap();
-    let _ = fs::remove_dir_all(&temp);
 }

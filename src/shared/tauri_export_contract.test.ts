@@ -7,9 +7,7 @@ import {
   EXPORT_FPS,
   EXPORT_FRAME_COUNT,
   EXPORT_HEADER_FRAME_INDEX,
-  EXPORT_HEADER_HEIGHT,
   EXPORT_HEADER_TASK_ID,
-  EXPORT_HEADER_WIDTH,
   EXPORT_HEIGHT,
   EXPORT_PNG_FRAME,
   EXPORT_RAW_FRAME_BYTES,
@@ -200,18 +198,8 @@ test("validates formats and Windows names using UTF-16 component lengths", () =>
 test("validates frame transport constants and 4K RGBA and PNG dimensions", () => {
   assert.equal(EXPORT_EVENT_NAME, "export://event");
   assert.deepEqual(
-    [
-      EXPORT_HEADER_TASK_ID,
-      EXPORT_HEADER_FRAME_INDEX,
-      EXPORT_HEADER_WIDTH,
-      EXPORT_HEADER_HEIGHT,
-    ],
-    [
-      "x-export-task-id",
-      "x-export-frame-index",
-      "x-export-width",
-      "x-export-height",
-    ],
+    [EXPORT_HEADER_TASK_ID, EXPORT_HEADER_FRAME_INDEX],
+    ["x-export-task-id", "x-export-frame-index"],
   );
   assert.deepEqual(
     [

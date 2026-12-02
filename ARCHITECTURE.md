@@ -30,7 +30,7 @@ Analysis + DisplayConfig v2 -> CurveViewModel (BigInt) -> Shared Canvas 2D Scene
 
 ## 桌面配置与存储
 
-Tauri 宿主在应用本地数据目录（可通过 `GACHASIMULATE_DATA_DIR` 覆盖）下管理桌面数据：已安装配置位于 `configs/installed/`，模拟结果位于 `results/`，根目录通过 `.store.lock` 防止多实例并发写入同一数据目录。结果展示字段保存为 GSR 对应的独立 sidecar（`<stem>.visualize.json`），格式与保存规则见 [DisplayConfig](<docs/DISPLAY_CONFIG.md>)。
+Tauri 宿主在应用本地数据目录 `<data_root>`（可通过 `GACHASIMULATE_DATA_DIR` 覆盖）下管理桌面数据：已安装配置位于 `configs/installed/`，模拟结果位于 `results/`，并通过 `<data_root>/configs/.store.lock` 防止多实例并发写入同一数据目录。结果展示字段保存为 GSR 对应的独立 sidecar（`<stem>.visualize.json`），格式与保存规则见 [DisplayConfig](<docs/DISPLAY_CONFIG.md>)。
 
 模拟表单的统计物品列表来自当前配置快照 `config.yaml` 的 `items`，默认优先选择 `draw_count`，否则选择第一项。
 
@@ -69,7 +69,7 @@ DisplayConfig -> validate_display_config -----------------------------+   -> Cur
 | Analysis | analyzer 的 JSON 输出 | 严格拒绝未知字段 | JSON Schema 定义结构，semantic validator 定义跨字段不变量 | `gachasimulate-gsr` analyzer | Tauri 工作台与 Canvas 导出 | [`ANALYSIS.md`](docs/ANALYSIS.md) |
 | DisplayConfig | 独立可视化 sidecar | v2；不隐式兼容 v1 或旧字段 | JSON Schema | Tauri 结果编辑 | Tauri 工作台与 Canvas 导出 | [`DISPLAY_CONFIG.md`](docs/DISPLAY_CONFIG.md) |
 | Config Repository | 配置仓库 index、manifest 和包文件集合 | v1 | `gachasimulate-config` repository validator | 配置仓库 Rust 打包器 | `gachasimulate-config-store` | [`CONFIG_REPOSITORY.md`](docs/CONFIG_REPOSITORY.md) |
-| Desktop / Export IPC | Tauri 命令、事件与 4K 帧传输 | 内部配套契约 | `gachasimulate-desktop-contract` 与共享 fixture | `src-tauri` / `gachasimulate-host` | `src/renderer/` | [`TAURI_RUST_CANVAS_MIGRATION.md`](docs/active/TAURI_RUST_CANVAS_MIGRATION.md) |
+| Desktop / Export IPC | Tauri 命令、事件与 4K 帧传输 | 内部配套契约 | `gachasimulate-desktop-contract` 与共享 fixture | `src-tauri` / `gachasimulate-host` | `src/renderer/` | [`gachasimulate-desktop-contract`](crates/gachasimulate-desktop-contract/src/lib.rs)、[`tauri_desktop_contract.ts`](src/shared/tauri_desktop_contract.ts)、[`tauri_export_contract.ts`](src/shared/tauri_export_contract.ts) |
 
 ## 专项文档
 

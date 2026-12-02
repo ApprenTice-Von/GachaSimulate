@@ -125,4 +125,4 @@
 - **输入场景并非逐字节同一份 GSR**：旧 Electron 阶段 D 与 Phase 0 的测试夹具和临时 harness 已在旧实现退场时移除，本文直接引用 [ELECTRON_EXPORT_EXPERIMENTS.md](ELECTRON_EXPORT_EXPERIMENTS.md) 归档的同机历史测量结果；新 Tauri `v0.4.0` 使用仓库固定基准 `benchmark/cases/weighted_pool`（`100,000 runs`）加完整中文展示字段实测，两端均为 3840×2160、60 FPS、60 帧、CRF 18、`yuv420p` 正式画面。
 - **内存采样粒度差异**：新 Tauri `v0.4.0` 正式测量以 `60 ms` 间隔通过 `Win32_Process.WorkingSetSize` 轮询整个进程树并取峰值；由于 FFmpeg 在部分轮次编码收尾极快，各轮次采样值在 `2,726–3,471 MiB` 间存在采样窗口波动（表内已同时列出中位数与最大值），实测上界应以最大值（应用树 `965.6 MiB`、FFmpeg `3,470.6 MiB`）与 3A 内核 `PeakWorkingSetSize`（宿主 `270.7 MiB`、FFmpeg `3,351.2 MiB`）联合参考。
 - **并发与系统版本差异**：旧基线测于 Windows 11 `26200`、Chromium `150`；新数据测于 Windows 11 `26300`、Edge WebView2 `158`。本轮仅覆盖空闲导出场景；并发模拟/分析叠加载荷未在本报告中重测。
-- **关联文档**：计算与分析链路迁移性能见 [C++ / Rust 模拟—统计链路性能基线](CPP_RUST_PERFORMANCE_BASELINE.md)；整体迁移方案与验收记录见 [Tauri、Rust 与 Canvas 迁移设计](../active/TAURI_RUST_CANVAS_MIGRATION.md)。
+- **关联文档**：计算与分析链路迁移性能见 [C++ / Rust 模拟—统计链路性能基线](CPP_RUST_PERFORMANCE_BASELINE.md)；整体迁移方案与验收记录见 [Tauri、Rust 与 Canvas 迁移设计](TAURI_RUST_CANVAS_MIGRATION.md)。

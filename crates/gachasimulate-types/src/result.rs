@@ -108,8 +108,6 @@ pub enum GsrError {
     LimitExceeded { field: &'static str, limit: u64 },
     #[error("Analysis JSON exceeds {limit} bytes")]
     AnalysisJsonSizeExceeded { limit: usize },
-    #[error("GSR operations are not implemented")]
-    NotImplemented,
 }
 
 /// A sink for a complete stream of non-empty result chunks in run order.

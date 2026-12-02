@@ -65,6 +65,4 @@ pub enum SimulationError {
     HeaderMismatch,
     #[error(transparent)]
     Writer(#[from] GsrError),
-    #[error("simulation is not implemented")]
-    NotImplemented,
 }

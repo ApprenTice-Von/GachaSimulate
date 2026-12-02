@@ -36,9 +36,7 @@ fn rejected<T: std::fmt::Debug>(
     path: &str,
     message: &str,
 ) -> CompileDiagnostic {
-    let CompileError::Diagnostic(error) = result.unwrap_err() else {
-        panic!("expected compiler diagnostic");
-    };
+    let CompileError::Diagnostic(error) = result.unwrap_err();
     assert_eq!(error.path, path, "{error}");
     assert!(error.message.contains(message), "{error}");
     error

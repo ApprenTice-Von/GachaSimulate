@@ -2,11 +2,6 @@
   {
     "type": "preparationStatus",
     "reservationId": "reservation-42",
-    "stage": "savingFields"
-  },
-  {
-    "type": "preparationStatus",
-    "reservationId": "reservation-42",
     "stage": "buildingSnapshot"
   },
   {

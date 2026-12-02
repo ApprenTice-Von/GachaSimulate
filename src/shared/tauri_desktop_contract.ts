@@ -12,7 +12,6 @@ import type {
   InstalledConfig,
 } from "./installed_config";
 import { DISPLAY_FIELD_KEYS, type DisplayFields } from "./result_editor";
-import { MAX_TOTAL_RUNS } from "./simulation";
 import type {
   DesktopExportEvent,
   ExportCancelRequest,
@@ -42,7 +41,7 @@ export type {
 };
 export type { InstalledTermination } from "./installed_config";
 
-export const MAX_RUNS = MAX_TOTAL_RUNS;
+export const MAX_RUNS = 1_000_000_007;
 export const MAX_DESKTOP_THREADS = 256;
 export const DISPLAY_CONFIG_JSON_BYTE_LIMIT = 16 * 1024 * 1024;
 export const SIMULATION_EVENT_NAME = "simulation://event";

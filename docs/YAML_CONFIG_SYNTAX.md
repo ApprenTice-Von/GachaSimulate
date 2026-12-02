@@ -135,7 +135,7 @@ RetainedItemList = [ { ItemId: NonNegativeInteger }, ... ]
 - 所有 item 都是普通可写 item；`draw_count`、`cost_count` 没有特殊语义。
 - 需要统计抽数时，配置必须声明普通 item `draw_count`，并在 `every_draw` 首项使用
   `draw_count += 1`；其他统计 item 也必须由配置 actions 明确维护。
-- 每次模拟请求的 `result_item` 唯一决定 GSR 和 Analysis 保存、汇总的期末 item；Compiler 将其解析为 IR item 索引。
+- 每次模拟请求的 `result_item` 唯一决定 GSR 和 Analysis 保存、汇总的期末 item；Compiler 将其解析为 `CompiledProgram` 中的 item 索引。
 - 所选 result item 的每轮期末库存必须可编码为非负 `u64`；负值或所有 run 汇总溢出时模拟失败。
 - 同一个 pool 内只能统一使用 `probability` 或统一使用 `weight`。
 - 使用 `probability` 时，单个概率必须大于 `0`，同一个 pool 的概率和必须为 `1`。
@@ -258,7 +258,7 @@ rule 的 `mode`：
 
 - `item += n` 或 `item = n` 后，如果该 item 配置了 `item_resolve`，会立即根据库存和 `retain` 执行分解 actions；`item -= n` 不触发。
 - `retain` 表示至少保留的库存数量。
-- `retain`、`retained_items` 数量和分解动作中的减少量必须是不超过 TypeScript safe integer 上限的非负整数；IR Runtime 使用 `i64` 保存这些值。
+- `retain`、`retained_items` 数量和分解动作中的减少量必须是不超过 $2^{53}-1$（`9_007_199_254_740_991`）的非负整数；Rust 运行时使用 `i64` 保存这些值。
 - 分解批次数量由当前库存、`retain` 和 `ResolveActions` 中唯一的 `item -= n` 决定。
 - `termination*.yaml` 的 `retained_items` 会并入 `item_resolve` 的保留数量；同一 item 实际保留值取两者较大值。
 - `ResolveActions` 可以包含 `draw pool_id`，用于把随机礼包、随机皮肤等展开为另一个 pool 的抽取。

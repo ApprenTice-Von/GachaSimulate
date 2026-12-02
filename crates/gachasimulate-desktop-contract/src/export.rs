@@ -15,8 +15,6 @@ pub const EXPORT_EVENT_NAME: &str = "export://event";
 
 pub const EXPORT_HEADER_TASK_ID: &str = "x-export-task-id";
 pub const EXPORT_HEADER_FRAME_INDEX: &str = "x-export-frame-index";
-pub const EXPORT_HEADER_WIDTH: &str = "x-export-width";
-pub const EXPORT_HEADER_HEIGHT: &str = "x-export-height";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,10 +34,8 @@ pub enum ExportStage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExportPreparationStage {
-    SavingFields,
     BuildingSnapshot,
     AwaitingDestination,
-    Cancelling,
 }
 
 // Keep the same object-only deserialization as the simulation commands.

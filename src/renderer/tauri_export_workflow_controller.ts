@@ -19,8 +19,6 @@ export type TauriExportContext = Readonly<{
   default_base_name: string;
 }> | null;
 
-export type ExportContext = TauriExportContext;
-
 export type ExportNotice = Readonly<{
   kind: "success" | "cancelled" | "error";
   message: string;
@@ -224,11 +222,11 @@ export class TauriExportWorkflowController {
   ) {
     this.runner = new TauriExportRunner(
       {
-        pushExportVideoFrame: (req) => this.client.pushExportVideoFrame!(req),
+        pushExportVideoFrame: (req) => this.client.pushExportVideoFrame(req),
         pushExportPng: (taskId, frameIndex, bytes) =>
-          this.client.pushExportPng!(taskId, frameIndex, bytes),
-        finishExportFrames: (req) => this.client.finishExportFrames!(req),
-        failExportTask: (req) => this.client.failExportTask!(req),
+          this.client.pushExportPng(taskId, frameIndex, bytes),
+        finishExportFrames: (req) => this.client.finishExportFrames(req),
+        failExportTask: (req) => this.client.failExportTask(req),
       },
       options.runner_options,
     );
@@ -245,35 +243,31 @@ export class TauriExportWorkflowController {
     let active = true;
     let unlisten: TauriUnlisten | null = null;
     this.runner.attach();
-    if (this.client.onExportEvent) {
-      void this.client
-        .onExportEvent((event) => {
-          if (active) this.on_event(event);
-        })
-        .then((fn) => {
-          if (active) {
-            unlisten = fn;
-          } else {
-            fn();
-          }
-        })
-        .catch(() => undefined);
-    }
-    if (this.client.getExportState) {
-      void this.client
-        .getExportState()
-        .then((snapshot) => {
-          if (
-            active &&
-            snapshot.cleanupBlocked &&
-            snapshot.activeTaskId &&
-            this.state.flow.phase === "closed"
-          ) {
-            this.enter_cleanup_blocked_from_snapshot(snapshot);
-          }
-        })
-        .catch(() => undefined);
-    }
+    void this.client
+      .onExportEvent((event) => {
+        if (active) this.on_event(event);
+      })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => undefined);
+    void this.client
+      .getExportState()
+      .then((snapshot) => {
+        if (
+          active &&
+          snapshot.cleanupBlocked &&
+          snapshot.activeTaskId &&
+          this.state.flow.phase === "closed"
+        ) {
+          this.enter_cleanup_blocked_from_snapshot(snapshot);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
       unlisten?.();
@@ -317,17 +311,15 @@ export class TauriExportWorkflowController {
     run: number,
     fallback_message: string,
   ): Promise<void> {
-    if (this.client.getExportState) {
-      try {
-        const snapshot = await this.client.getExportState();
-        if (run !== this.generation) return;
-        if (snapshot.cleanupBlocked && snapshot.activeTaskId) {
-          this.enter_cleanup_blocked_from_snapshot(snapshot, fallback_message);
-          return;
-        }
-      } catch {
-        // Fall through to error notice when status query also fails.
+    try {
+      const snapshot = await this.client.getExportState();
+      if (run !== this.generation) return;
+      if (snapshot.cleanupBlocked && snapshot.activeTaskId) {
+        this.enter_cleanup_blocked_from_snapshot(snapshot, fallback_message);
+        return;
       }
+    } catch {
+      // Fall through to error notice when status query also fails.
     }
     if (
       run === this.generation &&
@@ -356,7 +348,7 @@ export class TauriExportWorkflowController {
     this.transition({ phase: "closed" }, { notice, live_message: "" });
   }
 
-  open = (context: ExportContext): boolean => {
+  open = (context: TauriExportContext): boolean => {
     if (!context || this.state.flow.phase !== "closed") return false;
     this.generation += 1;
     this.early_events.clear();
@@ -406,7 +398,7 @@ export class TauriExportWorkflowController {
     });
   };
 
-  start_preparation = async (context: ExportContext): Promise<void> => {
+  start_preparation = async (context: TauriExportContext): Promise<void> => {
     if (!context || this.state.flow.phase !== "editing") return;
     const { base_name, formats } = this.state;
     const validation_error = this.validation_error(base_name, formats);
@@ -436,7 +428,7 @@ export class TauriExportWorkflowController {
       }
       this.frozen_snapshot = saved_model;
 
-      const { reservationId } = await this.client.prepareExport!({
+      const { reservationId } = await this.client.prepareExport({
         sessionId: context.session_id,
         baseName: base_name,
         formats: [...formats],
@@ -492,7 +484,7 @@ export class TauriExportWorkflowController {
     const run = this.generation;
     this.transition({ phase: "choosing_destination", reservation_id });
     try {
-      const result = await this.client.selectExportDestination!({
+      const result = await this.client.selectExportDestination({
         reservationId: reservation_id,
       });
       if (run !== this.generation) return;
@@ -538,7 +530,7 @@ export class TauriExportWorkflowController {
     const run = this.generation;
     this.transition({ phase: "handing_off", reservation_id });
     try {
-      const result = await this.client.confirmExportOverwrite!({
+      const result = await this.client.confirmExportOverwrite({
         reservationId: reservation_id,
       });
       if (run === this.generation) {
@@ -558,10 +550,12 @@ export class TauriExportWorkflowController {
     if (this.runner.is_active(task_id)) return;
     const snapshot = this.frozen_snapshot;
     if (!snapshot) {
-      void this.client.failExportTask!({
-        taskId: task_id,
-        message: "导出快照不可用",
-      }).catch(() => undefined);
+      void this.client
+        .failExportTask({
+          taskId: task_id,
+          message: "导出快照不可用",
+        })
+        .catch(() => undefined);
       return;
     }
     void this.runner.start({
@@ -661,13 +655,13 @@ export class TauriExportWorkflowController {
       } else {
         request = { taskId: target.task_id };
       }
-      await this.client.cancelExport!(request);
+      await this.client.cancelExport(request);
       if ("task_id" in target) {
         this.runner.abort(target.task_id);
       }
     } catch (reason) {
       const error_message = message_of(reason);
-      if ("task_id" in target && this.client.getExportState) {
+      if ("task_id" in target) {
         try {
           const snapshot = await this.client.getExportState();
           if (run !== this.generation) return;
@@ -722,7 +716,7 @@ export class TauriExportWorkflowController {
       { live_message: "正在重试清理导出资源" },
     );
     try {
-      await this.client.retryExportCleanup!({ taskId: flow.task_id });
+      await this.client.retryExportCleanup({ taskId: flow.task_id });
     } catch (reason) {
       const current = this.state.flow;
       if (
@@ -748,7 +742,7 @@ export class TauriExportWorkflowController {
     if (flow.phase !== "cleanup_blocked") return;
     const run = this.generation;
     try {
-      await this.client.exitAfterExportCleanup!({ taskId: flow.task_id });
+      await this.client.exitAfterExportCleanup({ taskId: flow.task_id });
     } catch (reason) {
       const current = this.state.flow;
       if (
@@ -769,7 +763,7 @@ export class TauriExportWorkflowController {
     const notice = this.state.notice;
     if (!notice?.task_id || !notice.saved?.length) return;
     try {
-      await this.client.openExportDirectory!({ taskId: notice.task_id });
+      await this.client.openExportDirectory({ taskId: notice.task_id });
     } catch (reason) {
       if (this.state.notice === notice) {
         this.update({
@@ -803,13 +797,11 @@ export class TauriExportWorkflowController {
       } else if (event.type === "preparationStatus") {
         this.update({
           live_message:
-            flow.phase === "cancelling" || event.stage === "cancelling"
+            flow.phase === "cancelling"
               ? "正在取消导出准备"
-              : event.stage === "savingFields"
-                ? "正在保存展示字段"
-                : event.stage === "buildingSnapshot"
-                  ? "正在生成导出快照"
-                  : "导出快照已准备完成",
+              : event.stage === "buildingSnapshot"
+                ? "正在生成导出快照"
+                : "导出快照已准备完成",
         });
       } else if (event.type === "preparationCancelled") {
         if (event.reason === "destinationReturned") {

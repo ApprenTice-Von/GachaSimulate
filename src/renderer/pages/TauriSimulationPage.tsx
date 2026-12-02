@@ -12,10 +12,8 @@ import {
   MAX_RUNS,
   type InstalledConfig,
   type SimulationCommandRequest,
-  type SimulationStage,
   type SimulationStatus,
 } from "../../shared/tauri_desktop_contract";
-import type { SimulationStage as OrbitStage } from "../../shared/simulation";
 import {
   default_result_item,
   filter_result_items,
@@ -34,11 +32,6 @@ const status_labels: Record<SimulationStatus, string> = {
   cancelling: "正在取消",
   cancelled: "已取消",
 };
-
-function to_orbit_stage(stage: SimulationStage | null): OrbitStage | null {
-  if (stage === "loadingConfig") return "loading_config";
-  return stage;
-}
 
 export function TauriSimulationPage({
   active,
@@ -404,7 +397,7 @@ export function TauriSimulationPage({
             )}
             <SimulationOrbit
               status={effective_status}
-              stage={to_orbit_stage(snapshot.stage)}
+              stage={snapshot.stage}
               progress={progress}
               active={active}
             />

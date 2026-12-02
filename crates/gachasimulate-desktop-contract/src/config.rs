@@ -65,10 +65,9 @@ pub struct ResolvedConfigSnapshot {
     pub snapshot: ConfigSnapshot,
 }
 
-/// 2C reads one complete in-memory snapshot for the requested (source, config_id).
-/// 2B validates the selected termination and result item, compiles and runs
-/// entirely from that snapshot. Neither the host nor the worker reopens YAML
-/// during those operations.
+/// The config store reads one complete in-memory snapshot for the requested (source, config_id).
+/// The host and worker validate the selected termination and result item, compile, and run
+/// entirely from that snapshot without reopening YAML files during those operations.
 pub trait ConfigSnapshotProvider: Send + Sync {
     fn resolve_snapshot(
         &self,

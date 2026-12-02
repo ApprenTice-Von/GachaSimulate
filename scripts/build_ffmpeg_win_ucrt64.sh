@@ -177,12 +177,12 @@ ffmpeg_configure=(
   "--enable-ffprobe"
   "--enable-zlib"
   "--enable-libx264"
-  "--enable-decoder=png,h264,rawvideo"
+  "--enable-decoder=h264,rawvideo"
   "--enable-encoder=libx264"
-  "--enable-demuxer=image2pipe,mov,rawvideo"
+  "--enable-demuxer=mov,rawvideo"
   "--enable-muxer=mp4"
   "--enable-protocol=file,pipe"
-  "--enable-parser=png,h264"
+  "--enable-parser=h264"
   "--enable-filter=buffer,buffersink,format,scale"
   "--enable-swscale"
 )
@@ -242,11 +242,9 @@ if [[ "$program" != ffmpeg || "$label" != version || ( "$reported_version" != "$
   printf 'Expected FFmpeg version %s, got %s.\n' "$GS_FFMPEG_VERSION" "$reported_version" >&2
   exit 2
 fi
-grep -Eq '^[[:space:]]*V[^[:space:]]*[[:space:]]+png([[:space:]]|$)' "$materials/decoders.txt"
 grep -Eq '^[[:space:]]*V[^[:space:]]*[[:space:]]+h264([[:space:]]|$)' "$materials/decoders.txt"
 grep -Eq '^[[:space:]]*V[^[:space:]]*[[:space:]]+rawvideo([[:space:]]|$)' "$materials/decoders.txt"
 grep -Eq '^[[:space:]]*V[^[:space:]]*[[:space:]]+libx264([[:space:]]|$)' "$materials/encoders.txt"
-grep -Eq '^[[:space:]]+D[[:space:]]+image2pipe([[:space:]]|$)' "$materials/demuxers.txt"
 grep -Eq '^[[:space:]]+D[[:space:]]+mov,mp4,' "$materials/demuxers.txt"
 grep -Eq '^[[:space:]]+D[[:space:]]+rawvideo([[:space:]]|$)' "$materials/demuxers.txt"
 grep -Eq '^[[:space:]]+E[[:space:]]+mp4([[:space:]]|$)' "$materials/muxers.txt"
@@ -256,9 +254,7 @@ done
 for filter in buffer buffersink format scale; do
   grep -Eq "^[[:space:]]*[.TSC]+[[:space:]]+$filter([[:space:]]|$)" "$materials/filters.txt"
 done
-for parser in png h264; do
-  grep -Eq "^[[:space:]]*$parser([[:space:]]|$)" "$materials/parsers.txt"
-done
+grep -Eq '^[[:space:]]*h264([[:space:]]|$)' "$materials/parsers.txt"
 if grep -Eqi '(^|[[:space:]])(aac|mp3|opus|vorbis)([[:space:]]|$)' "$materials/encoders.txt"; then
   printf 'Unexpected audio encoder survived the component allowlist.\n' >&2
   exit 2

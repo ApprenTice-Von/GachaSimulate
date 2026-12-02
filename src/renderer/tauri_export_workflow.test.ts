@@ -148,6 +148,18 @@ function create_fake_harness() {
     async openExportDirectory(req: { taskId: string }) {
       opened_dirs.push(req.taskId);
     },
+    async getExportState(): Promise<ExportTaskSnapshot> {
+      return {
+        activeReservationId: null,
+        activeTaskId: null,
+        status: "idle",
+        stage: null,
+        progress: null,
+        cleanupBlocked: false,
+        residualFiles: [],
+        recentOpenableTaskId: null,
+      };
+    },
     async exitAfterExportCleanup() {},
     async onExportEvent(listener: (event: DesktopExportEvent) => void) {
       event_listener = listener;

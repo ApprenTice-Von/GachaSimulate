@@ -44,8 +44,8 @@ DisplayConfig sidecar 使用独立的 16 MiB 大小上限。视图模型只在�
 
 ## 校验与兼容边界
 
-JSON Schema 是字段、类型、必填项和局部取值约束的权威。`validate_display_config` 当前只执行对应 Schema，没有额外语义规则；TypeScript 类型是消费方的静态视图，不独立定义格式。
+JSON Schema（[`display_config.schema.json`](schemas/display_config.schema.json)）是字段、类型、必填项和局部取值约束的权威，并在单元测试中通过 Ajv 交叉验证。运行时 `validate_display_config` 是零 `eval` 的 TypeScript 校验函数，按该 Schema 契约逐项校验输入，目前没有额外语义规则；TypeScript 类型是消费方的静态视图，不独立定义格式。
 
 DisplayConfig v1、旧完整 JSON 和旧字段均按非法配置拒绝，不做隐式兼容、迁移或自动改写。需要兼容时，应明确修改契约与迁移策略。
 
-修改输入结构时，同步更新 Schema、TypeScript 类型、共享 fixture 和相关测试；只有新增 Schema 无法表达的语义约束时，才扩展 semantic validator，不重复实现 Schema 约束。结果会话和共享视图模型边界见 [Architecture](../ARCHITECTURE.md#可视化与导出)，检查范围见 [Development Checks](DEVELOPMENT_CHECKS.md)。
+修改输入结构时，同步更新 Schema、零 `eval` 运行时校验函数、TypeScript 类型、共享 fixture 和相关测试。结果会话和共享视图模型边界见 [Architecture](../ARCHITECTURE.md#可视化与导出)，检查范围见 [Development Checks](DEVELOPMENT_CHECKS.md)。

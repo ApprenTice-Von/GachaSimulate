@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import { VIDEO_FPS } from "../constants";
 import type { MarkerKey } from "../types/cdf";
 import {
@@ -321,19 +320,5 @@ export function build_animation_progress(
         ease_out_quad,
       );
     },
-  };
-}
-
-export function fade_style(progress: FadeProgress): CSSProperties {
-  return {
-    opacity: progress.opacity,
-    transform: `translateY(${progress.translate_y}px)`,
-  };
-}
-
-export function metric_style(progress: MetricProgress): CSSProperties {
-  return {
-    opacity: progress.opacity,
-    transform: `translateX(${progress.translate_x}px)`,
   };
 }

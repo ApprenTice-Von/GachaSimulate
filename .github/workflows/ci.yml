@@ -66,6 +66,9 @@ jobs:
       - name: Lint TypeScript and scripts
         run: pnpm run lint
 
+      - name: Run TypeScript typecheck
+        run: pnpm run typecheck
+
       - name: Check the Tauri development renderer entry
         run: pnpm run test:tauri:renderer:dev
 
