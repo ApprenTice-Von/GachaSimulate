@@ -31,6 +31,14 @@ const repository_sources = [
 ] as const;
 type RepositorySource = (typeof repository_sources)[number]["id"];
 type OfficialFilter = "all" | "installed" | "updateAvailable" | "available";
+type OfficialRefreshStatus =
+  | "loading"
+  | "refreshing"
+  | "refreshed"
+  | "offline"
+  | "working"
+  | "completed"
+  | "error";
 
 export function TauriConfigRepositoryPage({
   client,
@@ -54,6 +62,8 @@ export function TauriConfigRepositoryPage({
   const [busy_id, set_busy_id] = useState<string | null>(null);
   const [official_message, set_official_message] =
     useState("正在读取配置状态…");
+  const [official_status, set_official_status] =
+    useState<OfficialRefreshStatus>("loading");
   const [local_message, set_local_message] = useState("");
   const [official_error, set_official_error] = useState<string | null>(null);
   const [local_error, set_local_error] = useState<string | null>(null);
@@ -102,16 +112,31 @@ export function TauriConfigRepositoryPage({
         ? "正在刷新官方目录；若远端限流，最多等待 30 秒后重试一次，应用其他功能不受影响。"
         : `${label}中…`,
     );
+    if (target === "official") {
+      set_official_status(label === "刷新" ? "refreshing" : "working");
+    }
     try {
       const next = await operation();
       if (version_ref.current === version) {
         apply_source_state(target, next);
         set_message(`${label}完成。`);
+        if (target === "official") {
+          set_official_status(
+            label === "刷新"
+              ? next.sourceError
+                ? "offline"
+                : "refreshed"
+              : "completed",
+          );
+        }
       }
     } catch (reason) {
       if (version_ref.current === version) {
         set_error(toDesktopError(reason).message);
         set_message(`${label}失败，请按提示重试。`);
+        if (target === "official") {
+          set_official_status("error");
+        }
       }
     } finally {
       if (version_ref.current === version) {
@@ -133,6 +158,7 @@ export function TauriConfigRepositoryPage({
           set_official_message(
             "正在刷新官方目录；若远端限流，最多等待 30 秒后重试一次，应用其他功能不受影响。",
           );
+          set_official_status("refreshing");
         }
         if (local_version.current === initial_local) {
           apply_source_state("local", initial);
@@ -153,11 +179,13 @@ export function TauriConfigRepositoryPage({
             ? "官方目录离线；已安装和本地配置仍可使用。"
             : "官方目录已刷新。",
         );
+        set_official_status(refreshed.sourceError ? "offline" : "refreshed");
       })
       .catch((reason: unknown) => {
         if (cancelled || official_version.current !== initial_official) return;
         set_official_error(toDesktopError(reason).message);
         set_official_message("配置状态读取失败。");
+        set_official_status("error");
       });
     return () => {
       cancelled = true;
@@ -313,6 +341,8 @@ export function TauriConfigRepositoryPage({
             </label>
             <div
               className="repository-status"
+              data-testid="repository-refresh-status"
+              data-status={official_status}
               role="status"
               title={official_message}
             >
@@ -402,6 +432,8 @@ export function TauriConfigRepositoryPage({
                 return (
                   <article
                     className="repository-card"
+                    data-testid="repository-card"
+                    data-config-id={config.id}
                     data-status={status.cssStatus}
                     key={config.id}
                   >
@@ -412,7 +444,9 @@ export function TauriConfigRepositoryPage({
                           {status.label}
                         </span>
                       </div>
-                      <code title={config.id}>{config.id}</code>
+                      <code data-testid="repository-card-id" title={config.id}>
+                        {config.id}
+                      </code>
                       <p title={config.description || undefined}>
                         {config.description || "暂无说明"}
                       </p>
@@ -421,6 +455,8 @@ export function TauriConfigRepositoryPage({
                       {config.status !== "available" && (
                         <Button
                           className="repository-action repository-action--uninstall"
+                          data-testid="repository-uninstall-button"
+                          data-action="uninstall"
                           variant="ghost"
                           size="compact"
                           type="button"
@@ -440,6 +476,12 @@ export function TauriConfigRepositoryPage({
                       {status.action && (
                         <Button
                           className={`repository-action${is_update ? "" : " repository-action--install"}`}
+                          data-testid={
+                            is_update
+                              ? "repository-update-button"
+                              : "repository-install-button"
+                          }
+                          data-action={is_update ? "update" : "install"}
                           variant={is_update ? "primary" : "secondary"}
                           size="compact"
                           type="button"

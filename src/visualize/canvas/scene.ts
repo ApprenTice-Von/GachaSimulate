@@ -19,7 +19,12 @@ import {
   SCENE_GEOMETRY,
   type EditableFieldRectMap,
 } from "./layout";
-import { fit_number_font_size, fit_text_ellipsis } from "./text";
+import {
+  draw_grouped_number,
+  fit_number_font_size,
+  fit_text_ellipsis,
+  measure_grouped_number_width,
+} from "./text";
 import {
   make_font,
   VISUALIZE_COLORS,
@@ -196,8 +201,14 @@ function draw_top_bar(
 
     ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
     ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.fillText(data.runs_text, row.x + label_w, cy);
-    const num_w = ctx.measureText(data.runs_text).width;
+    const num_w = draw_grouped_number(
+      ctx,
+      data.runs_text,
+      row.x + label_w,
+      cy,
+      VISUALIZE_FONT_SIZES.content,
+      "left",
+    );
 
     ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
     const unit_x = row.x + label_w + num_w;
@@ -241,7 +252,14 @@ function draw_top_bar(
     // Total result number (never truncated)
     ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
     ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.fillText(data.total_result_text, value_x, cy);
+    draw_grouped_number(
+      ctx,
+      data.total_result_text,
+      value_x,
+      cy,
+      VISUALIZE_FONT_SIZES.content,
+      "left",
+    );
 
     if (data.result_item_unit && meta_layout.result_unit_width > 0) {
       ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
@@ -557,8 +575,14 @@ function draw_statistic_panel(
           block_y + top_line_h + 16 + final_num_size * 0.86;
         ctx.font = make_font(600, final_num_size, "mono");
         ctx.fillStyle = color;
-        ctx.fillText(metric.value_text, group_box.x, value_baseline);
-        const num_w = ctx.measureText(metric.value_text).width;
+        const num_w = draw_grouped_number(
+          ctx,
+          metric.value_text,
+          group_box.x,
+          value_baseline,
+          final_num_size,
+          "left",
+        );
 
         if (unit_text) {
           const unit_x = group_box.x + num_w + 8;
@@ -618,7 +642,11 @@ function draw_statistic_panel(
         );
 
         ctx.font = make_font(600, final_num_size, "mono");
-        const num_w = ctx.measureText(metric.value_text).width;
+        const num_w = measure_grouped_number_width(
+          ctx,
+          metric.value_text,
+          final_num_size,
+        );
         const right_edge = group_box.x + group_box.width;
         const baseline_y = cy + final_num_size * 0.34;
 
@@ -637,7 +665,14 @@ function draw_statistic_panel(
         ctx.fillStyle = VISUALIZE_COLORS.text_primary;
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";
-        ctx.fillText(metric.value_text, num_x, baseline_y);
+        draw_grouped_number(
+          ctx,
+          metric.value_text,
+          num_x,
+          baseline_y,
+          final_num_size,
+          "left",
+        );
 
         if (drawn_unit) {
           ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");

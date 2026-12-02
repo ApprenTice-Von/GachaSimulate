@@ -1,5 +1,6 @@
 import { draw_to_plot_ratio } from "../data/curve_model";
-import type { Canvas2DContext } from "./theme";
+import { measure_grouped_number_width } from "./text";
+import { VISUALIZE_FONT_SIZES, type Canvas2DContext } from "./theme";
 
 export interface ExactAxisTick {
   readonly value: bigint;
@@ -88,6 +89,7 @@ export function thin_x_ticks_for_width(
   ticks: readonly ExactAxisTick[],
   plot_width: number,
   min_gap_px = 28,
+  font_size: number = VISUALIZE_FONT_SIZES.content,
 ): PositionedAxisTick[] {
   if (ticks.length === 0) {
     return [];
@@ -95,7 +97,7 @@ export function thin_x_ticks_for_width(
   const safe_width = Math.max(0, plot_width);
   const position_tick = (tick: ExactAxisTick): PositionedAxisTick => {
     const tick_x = tick.ratio * safe_width;
-    const width = ctx.measureText(tick.label).width;
+    const width = measure_grouped_number_width(ctx, tick.label, font_size);
     const half_w = width / 2;
     const label_x =
       safe_width <= 0

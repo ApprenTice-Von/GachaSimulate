@@ -662,16 +662,20 @@ exit 0
       );
 
       // Live HTTPS refresh & install official package
-      await first.page.getByRole("button", { name: "配置仓库" }).click();
+      await first.page.getByTestId("nav-config-repository").click();
       await first.page
-        .getByText("官方目录已刷新。")
+        .locator(
+          '[data-testid="repository-refresh-status"][data-status="refreshed"]',
+        )
         .waitFor({ timeout: 30_000 });
-      const firstCard = first.page.locator(".repository-card").first();
-      officialId = (await firstCard.locator("code").innerText()).trim();
+      const firstCard = first.page.getByTestId("repository-card").first();
+      officialId = (
+        await firstCard.getByTestId("repository-card-id").innerText()
+      ).trim();
       assert.ok(officialId.length > 0);
-      await firstCard.getByRole("button", { name: "安装" }).click();
+      await firstCard.getByTestId("repository-install-button").click();
       await first.page
-        .locator(`.repository-card[data-status="installed"]`)
+        .locator('[data-testid="repository-card"][data-status="installed"]')
         .first()
         .waitFor({ timeout: 30_000 });
 
@@ -728,7 +732,7 @@ exit 0
     let editedGsrPath = "";
     let h264MeanDiff = 0;
     try {
-      const configSelect = second.page.locator("select.field-control").first();
+      const configSelect = second.page.getByTestId("simulation-config-select");
       await configSelect.waitFor({ timeout: 10_000 });
       const optionValues = await configSelect
         .locator("option")
@@ -736,9 +740,9 @@ exit 0
       assert.ok(optionValues.includes(`installed:${officialId}`));
       assert.ok(optionValues.includes(`local:${officialId}`));
 
-      const runsInput = second.page.locator('input[type="number"]').first();
-      const startButton = second.page.getByRole("button", { name: "启动模拟" });
-      const statusBadge = second.page.locator(".panel-status.status-badge");
+      const runsInput = second.page.getByTestId("simulation-runs-input");
+      const startButton = second.page.getByTestId("simulation-start-button");
+      const statusBadge = second.page.getByTestId("simulation-status-badge");
       const resultsDir = path.join(dataDir, "results");
 
       const waitForNewCompletedResult = async (previousCount) => {
@@ -766,9 +770,9 @@ exit 0
         afterOfficial[afterOfficial.length - 1],
       );
 
-      await second.page.getByRole("button", { name: "查看本次结果" }).click();
+      await second.page.getByTestId("simulation-view-result-button").click();
       await second.page
-        .locator('[data-testid="visualize-canvas"]')
+        .getByTestId("visualize-canvas")
         .waitFor({ timeout: 15_000 });
 
       // Wait for animation to reach idle terminal state
@@ -776,28 +780,25 @@ exit 0
         .locator('[data-testid="visualize-root"][data-animation-state="idle"]')
         .waitFor({ timeout: 10_000 });
 
-      // 3b. Inline edit all 6 fields -> explicit save on 完成编辑 -> verify sidecar
-      await second.page.getByRole("button", { name: "编辑" }).click();
-      const titleInput = second.page.getByRole("textbox", {
-        name: "标题",
-        exact: true,
-      });
+      // 3b. Inline edit all 6 fields -> explicit save on finish edit -> verify sidecar
+      await second.page.getByTestId("visualize-edit-button").click();
+      const titleInput = second.page.getByTestId("visualize-field-title");
       await titleInput.waitFor({ timeout: 5_000 });
       await titleInput.fill("阶段三真实安装包中文标题验收与单行布局核对");
       await second.page
-        .getByRole("textbox", { name: "副标题", exact: true })
+        .getByTestId("visualize-field-subtitle")
         .fill("Canvas 2D + WebView2 SharedBuffer + 随包 FFmpeg");
       await second.page
-        .getByRole("textbox", { name: "模拟目标", exact: true })
+        .getByTestId("visualize-field-target")
         .fill("验证编辑保存与 PNG/MP4 导出");
       await second.page
-        .getByRole("textbox", { name: "统计物品名称", exact: true })
+        .getByTestId("visualize-field-result-item-name")
         .fill("抽卡次数");
       await second.page
-        .getByRole("textbox", { name: "单位", exact: true })
+        .getByTestId("visualize-field-result-item-unit")
         .fill("抽");
       await second.page
-        .getByRole("textbox", { name: "说明", exact: true })
+        .getByTestId("visualize-field-note")
         .fill("原位编辑保存并重开恢复验收说明。");
       const sidecarPath = editedGsrPath.replace(/\.gsr$/i, ".visualize.json");
       assert.ok(
@@ -809,9 +810,9 @@ exit 0
           path: path.join(captureDir, "installed-edit.png"),
         });
       }
-      await second.page.getByRole("button", { name: "完成编辑" }).click();
+      await second.page.getByTestId("visualize-finish-edit-button").click();
       await second.page
-        .getByRole("button", { name: "导出素材" })
+        .getByTestId("visualize-export-button")
         .waitFor({ timeout: 10_000 });
 
       // Verify sidecar file persisted on disk
@@ -829,31 +830,27 @@ exit 0
       }
 
       // 3c. Check Chart Preview & return
-      await second.page.getByRole("button", { name: "图表预览" }).click();
+      await second.page.getByTestId("visualize-view-preview").click();
       await second.page
-        .locator('[data-testid="cdf-preview-canvas"]')
+        .getByTestId("cdf-preview-canvas")
         .waitFor({ timeout: 10_000 });
       if (captureDir) {
         await second.page.screenshot({
           path: path.join(captureDir, "installed-preview.png"),
         });
       }
-      await second.page.getByRole("button", { name: "完整画面" }).click();
+      await second.page.getByTestId("visualize-view-scene").click();
       await second.page
-        .locator('[data-testid="visualize-canvas"]')
+        .getByTestId("visualize-canvas")
         .waitFor({ timeout: 10_000 });
 
       // 3d. Export 1: PNG-only
       const runExport = async ({ baseName, formats, expectOverwrite }) => {
-        await second.page.getByRole("button", { name: "导出素材" }).click();
-        const nameInput = second.page.locator(".export-name-input");
+        await second.page.getByTestId("visualize-export-button").click();
+        const nameInput = second.page.getByTestId("export-base-name-input");
         await nameInput.waitFor({ timeout: 5_000 });
-        const mp4Box = second.page
-          .locator(".export-format-option input")
-          .nth(0);
-        const pngBox = second.page
-          .locator(".export-format-option input")
-          .nth(1);
+        const mp4Box = second.page.getByTestId("export-format-mp4");
+        const pngBox = second.page.getByTestId("export-format-png");
         if ((await mp4Box.isChecked()) !== formats.includes("mp4"))
           await mp4Box.click();
         if ((await pngBox.isChecked()) !== formats.includes("png"))
@@ -865,23 +862,23 @@ exit 0
           "选择导出目录",
           exportDir,
         );
-        await second.page
-          .locator('button[data-action="choose-directory"]')
-          .click();
+        await second.page.getByTestId("export-choose-directory-button").click();
         await dlgPromise;
 
         if (expectOverwrite) {
           await second.page
-            .getByRole("heading", { name: "覆盖现有文件？" })
+            .locator(
+              '[data-testid="export-overlay"][data-phase="confirming_overwrite"]',
+            )
             .waitFor({ timeout: 10_000 });
           return;
         }
 
         // Wait for export completion notice
         await second.page
-          .locator('.export-notice[data-kind="success"]')
+          .locator('[data-testid="export-notice"][data-kind="success"]')
           .waitFor({ timeout: 45_000 });
-        await second.page.getByRole("button", { name: "关闭通知" }).click();
+        await second.page.getByTestId("export-notice-dismiss").click();
       };
 
       await runExport({ baseName: "single-png", formats: ["png"] });
@@ -924,14 +921,10 @@ exit 0
         formats: ["png"],
         expectOverwrite: true,
       });
+      await second.page.getByTestId("export-overwrite-back-button").click();
+      await second.page.getByTestId("export-cancel-button").click();
       await second.page
-        .getByRole("button", { name: "返回", exact: true })
-        .click();
-      await second.page
-        .getByRole("button", { name: "取消", exact: true })
-        .click();
-      await second.page
-        .locator(".export-overlay")
+        .getByTestId("export-overlay")
         .waitFor({ state: "detached", timeout: 5_000 });
       assert.ok(
         (await fs.readFile(singlePngPath)).equals(singlePngBytes),
@@ -940,15 +933,11 @@ exit 0
 
       // 3g2. Export 5: Cancel a RUNNING MP4 export -> zero output & zero temp files
       const startExportWithDialog = async ({ baseName, formats }) => {
-        await second.page.getByRole("button", { name: "导出素材" }).click();
-        const nameInput = second.page.locator("input.export-name-input");
+        await second.page.getByTestId("visualize-export-button").click();
+        const nameInput = second.page.getByTestId("export-base-name-input");
         await nameInput.waitFor({ timeout: 5_000 });
-        const mp4Box = second.page
-          .locator(".export-format-option input")
-          .nth(0);
-        const pngBox = second.page
-          .locator(".export-format-option input")
-          .nth(1);
+        const mp4Box = second.page.getByTestId("export-format-mp4");
+        const pngBox = second.page.getByTestId("export-format-png");
         if ((await mp4Box.isChecked()) !== formats.includes("mp4"))
           await mp4Box.click();
         if ((await pngBox.isChecked()) !== formats.includes("png"))
@@ -959,12 +948,10 @@ exit 0
           "选择导出目录",
           exportDir,
         );
-        await second.page
-          .locator('button[data-action="choose-directory"]')
-          .click();
+        await second.page.getByTestId("export-choose-directory-button").click();
         await dlgPromise;
         await second.page
-          .locator('.export-overlay[data-phase="started"]')
+          .locator('[data-testid="export-overlay"][data-phase="started"]')
           .waitFor({ timeout: 15_000 });
       };
 
@@ -972,17 +959,12 @@ exit 0
         baseName: "cancel-running",
         formats: ["mp4"],
       });
+      await second.page.getByTestId("export-running-cancel-button").click();
+      await second.page.getByTestId("export-cancel-confirm-button").click();
       await second.page
-        .locator('.export-overlay[data-phase="started"] button')
-        .first()
-        .click();
-      await second.page
-        .getByRole("button", { name: "确定取消", exact: true })
-        .click();
-      await second.page
-        .locator('.export-notice[data-kind="cancelled"]')
+        .locator('[data-testid="export-notice"][data-kind="cancelled"]')
         .waitFor({ timeout: 30_000 });
-      await second.page.getByRole("button", { name: "关闭通知" }).click();
+      await second.page.getByTestId("export-notice-dismiss").click();
       assert.ok(
         !existsSync(path.join(exportDir, "cancel-running.mp4")),
         "Cancelled running MP4 export should not publish target file",
@@ -996,15 +978,19 @@ exit 0
       const partialSentinelPath = path.join(exportDir, "partial-case.mp4");
       const partialSentinel = Buffer.from("sentinel-blocks-mp4-commit");
       await fs.writeFile(partialSentinelPath, partialSentinel);
-      await second.page
-        .locator('.export-notice[data-kind="error"]')
-        .waitFor({ timeout: 45_000 });
-      const partialNoticeText = await second.page
-        .locator('.export-notice[data-kind="error"]')
-        .innerText();
-      assert.match(partialNoticeText, /已保存：PNG/);
-      assert.match(partialNoticeText, /失败：MP4/);
-      await second.page.getByRole("button", { name: "关闭通知" }).click();
+      const partialNotice = second.page.locator(
+        '[data-testid="export-notice"][data-kind="error"]',
+      );
+      await partialNotice.waitFor({ timeout: 45_000 });
+      assert.equal(
+        await partialNotice.getAttribute("data-saved-formats"),
+        "png",
+      );
+      assert.equal(
+        await partialNotice.getAttribute("data-failed-formats"),
+        "mp4",
+      );
+      await second.page.getByTestId("export-notice-dismiss").click();
       const partialPngBytes = await fs.readFile(
         path.join(exportDir, "partial-case.png"),
       );
@@ -1020,21 +1006,21 @@ exit 0
         formats: ["mp4", "png"],
       });
       await second.page.evaluate(() => {
-        const bg = document.querySelector(".export-background");
+        const bg = document.querySelector('[data-testid="export-background"]');
         if (bg) bg.removeAttribute("inert");
-        const navBtn = Array.from(
-          document.querySelectorAll("button.renderer-nav-button"),
-        ).find((el) => el.getAttribute("aria-label")?.includes("运行模拟"));
-        if (!navBtn) throw new Error("Simulation nav button not found");
+        const navBtn = document.querySelector('[data-testid="nav-simulation"]');
+        if (!(navBtn instanceof HTMLElement)) {
+          throw new Error("Simulation nav button not found");
+        }
         navBtn.click();
       });
       await second.page
-        .locator('[data-testid="visualize-canvas"]')
+        .getByTestId("visualize-canvas")
         .waitFor({ state: "detached", timeout: 5_000 });
       await second.page
-        .locator('.export-notice[data-kind="success"]')
+        .locator('[data-testid="export-notice"][data-kind="success"]')
         .waitFor({ timeout: 45_000 });
-      await second.page.getByRole("button", { name: "关闭通知" }).click();
+      await second.page.getByTestId("export-notice-dismiss").click();
       const unmountPngBytes = await fs.readFile(
         path.join(exportDir, "unmount-export.png"),
       );
@@ -1054,47 +1040,51 @@ exit 0
       );
 
       // 3h. Run same-ID local config item_b (3 runs -> 9007199254740993 exact in Chart Preview!)
-      await second.page.getByRole("button", { name: "运行模拟" }).click();
+      await second.page.getByTestId("nav-simulation").click();
       await configSelect.selectOption(`local:${officialId}`);
       await second.page
-        .locator('label.simulation-item:has(input[value="item_b"])')
+        .locator('[data-testid="simulation-item"][data-item-id="item_b"]')
         .click();
       await runsInput.fill("3");
       await startButton.click();
       await waitForNewCompletedResult(afterOfficial.length);
-      await second.page.getByRole("button", { name: "查看本次结果" }).click();
+      await second.page.getByTestId("simulation-view-result-button").click();
       await second.page
-        .locator('[data-testid="visualize-canvas"]')
+        .getByTestId("visualize-canvas")
         .waitFor({ timeout: 15_000 });
-      await second.page.getByRole("button", { name: "图表预览" }).click();
+      await second.page.getByTestId("visualize-view-preview").click();
       await second.page
-        .locator('[data-testid="preview-total-result"]')
+        .getByTestId("preview-total-result")
         .waitFor({ timeout: 10_000 });
       assert.equal(
         (
-          await second.page
-            .locator('[data-testid="preview-total-result"]')
-            .innerText()
+          await second.page.getByTestId("preview-total-result").innerText()
         ).trim(),
         "9007199254740993",
       );
 
       // 3i. Mid-run simulation cancel -> zero new/temp files in results dir
-      await second.page.getByRole("button", { name: "运行模拟" }).click();
-      const termSelect = second.page.locator("select.field-control").nth(1);
+      await second.page.getByTestId("nav-simulation").click();
+      const termSelect = second.page.getByTestId(
+        "simulation-termination-select",
+      );
       await termSelect.selectOption("slow.yaml");
       await second.page
-        .locator('label.simulation-item:has(input[value="item_a"])')
+        .locator('[data-testid="simulation-item"][data-item-id="item_a"]')
         .click();
       await runsInput.fill("50000000");
       const beforeCancelFiles = (await fs.readdir(resultsDir)).sort();
       await startButton.click();
       await second.page
-        .locator('.panel-status.status-badge[data-status="running"]')
+        .locator(
+          '[data-testid="simulation-status-badge"][data-status="running"]',
+        )
         .waitFor({ timeout: 15_000 });
-      await second.page.getByRole("button", { name: "取消" }).click();
+      await second.page.getByTestId("simulation-cancel-button").click();
       await second.page
-        .locator('.panel-status.status-badge[data-status="cancelled"]')
+        .locator(
+          '[data-testid="simulation-status-badge"][data-status="cancelled"]',
+        )
         .waitFor({ timeout: 15_000 });
       assert.deepEqual(
         (await fs.readdir(resultsDir)).sort(),
@@ -1122,24 +1112,24 @@ exit 0
       ffmpegExe,
     });
     try {
-      await third.page.getByRole("button", { name: "结果可视化" }).click();
+      await third.page.getByTestId("nav-result-visualize").click();
       const openDlg = driveNativeFileDialogAsync(
         third.child.pid,
         "选择 GSR 结果文件",
         editedGsrPath,
       );
-      await third.page.getByRole("button", { name: "选择 GSR" }).click();
+      await third.page.getByTestId("result-select-gsr-button").click();
       await openDlg;
 
       await third.page
-        .locator('[data-testid="visualize-canvas"]')
+        .getByTestId("visualize-canvas")
         .waitFor({ timeout: 15_000 });
-      await third.page.getByRole("button", { name: "编辑" }).click();
+      await third.page.getByTestId("visualize-edit-button").click();
       const restoredTitle = await third.page
-        .getByRole("textbox", { name: "标题", exact: true })
+        .getByTestId("visualize-field-title")
         .inputValue();
       const restoredUnit = await third.page
-        .getByRole("textbox", { name: "单位", exact: true })
+        .getByTestId("visualize-field-result-item-unit")
         .inputValue();
       assert.equal(restoredTitle, "阶段三真实安装包中文标题验收与单行布局核对");
       assert.equal(restoredUnit, "抽");

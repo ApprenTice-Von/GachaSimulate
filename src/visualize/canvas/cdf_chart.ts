@@ -14,7 +14,11 @@ import {
   get_chart_plot_box,
   type ChartPlotBox,
 } from "./layout";
-import { fit_text_ellipsis, measure_text_box } from "./text";
+import {
+  draw_grouped_number,
+  fit_text_ellipsis,
+  measure_text_box,
+} from "./text";
 import {
   CANVAS_MARKER_VISUALS,
   make_font,
@@ -642,7 +646,14 @@ export function draw_cdf_chart(
       ctx.moveTo(tick_x, plot.bottom);
       ctx.lineTo(tick_x, plot.bottom + 8);
       ctx.stroke();
-      ctx.fillText(tick.label, plot.left + tick.label_x, plot.bottom + 14);
+      draw_grouped_number(
+        ctx,
+        tick.label,
+        plot.left + tick.label_x,
+        plot.bottom + 14,
+        VISUALIZE_FONT_SIZES.content,
+        "center",
+      );
     }
 
     // X-axis title with ellipsis truncation

@@ -682,7 +682,8 @@ test("Milestone 3 Tauri shell exposes visualization navigation and ChartPreviewP
       on_return: () => undefined,
     }),
   );
-  assert.match(previewHtml, /9007199254740993/);
+  assert.match(previewHtml, /class="num-group"/);
+  assert.match(previewHtml.replace(/<[^>]+>/g, ""), /9007199254740993/);
   assert.match(previewHtml, /图表预览/);
   assert.match(previewHtml, /cdf-preview-canvas/);
 

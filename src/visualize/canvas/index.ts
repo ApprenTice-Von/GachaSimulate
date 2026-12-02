@@ -12,9 +12,14 @@ export {
   type CanvasMarkerVisual,
 } from "./theme";
 export {
+  draw_grouped_number,
   fit_number_font_size,
   fit_text_ellipsis,
+  measure_grouped_number_width,
   measure_text_box,
+  NUMBER_GROUP_GAP_EM,
+  NUMBER_GROUP_MIN_DIGITS,
+  split_integer_groups,
   type MeasuredTextBox,
 } from "./text";
 export {

@@ -396,4 +396,8 @@
     margin: var(--workbench-space-sm) 0 0;
     text-align: left;
   }
+
+  .num-group {
+    margin-left: 0.22em;
+  }
 }

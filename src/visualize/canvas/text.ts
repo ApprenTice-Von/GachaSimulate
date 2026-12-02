@@ -1,5 +1,91 @@
 import type { Canvas2DContext, Canvas2DTextMetrics } from "./theme";
 
+/** Horizontal gap between 3-digit integer groups, expressed in em of current font size. */
+export const NUMBER_GROUP_GAP_EM = 0.22;
+
+/** Minimum digit count to enable 3-digit thin-gap grouping (4-digit integers stay compact). */
+export const NUMBER_GROUP_MIN_DIGITS = 5;
+
+/**
+ * Splits a canonical unsigned integer string with >= 5 digits into 3-digit groups
+ * from right to left (e.g. "1000000" -> ["1", "000", "000"]). Shorter or non-integer
+ * strings are returned as a single unsplit element.
+ */
+export function split_integer_groups(text: string): readonly string[] {
+  if (text.length < NUMBER_GROUP_MIN_DIGITS || !/^\d+$/.test(text)) {
+    return [text];
+  }
+  const first_len = text.length % 3 || 3;
+  const groups: string[] = [text.slice(0, first_len)];
+  for (let i = first_len; i < text.length; i += 3) {
+    groups.push(text.slice(i, i + 3));
+  }
+  return groups;
+}
+
+/**
+ * Measures the rendered horizontal width of an integer using 3-digit thin-gap
+ * pixel spacing (`font_size * NUMBER_GROUP_GAP_EM` between groups).
+ */
+export function measure_grouped_number_width(
+  ctx: Pick<Canvas2DContext, "measureText">,
+  text: string,
+  font_size: number,
+): number {
+  const groups = split_integer_groups(text);
+  if (groups.length <= 1) {
+    return ctx.measureText(text).width;
+  }
+  const gap = font_size * NUMBER_GROUP_GAP_EM;
+  let total = gap * (groups.length - 1);
+  for (const group of groups) {
+    total += ctx.measureText(group).width;
+  }
+  return total;
+}
+
+/**
+ * Draws a canonical integer string onto Canvas 2D with pixel-level thin-gap
+ * grouping instead of punctuation, avoiding full-width monospace commas.
+ * Returns the exact rendered horizontal width in design pixels.
+ */
+export function draw_grouped_number(
+  ctx: Pick<Canvas2DContext, "fillText" | "measureText" | "textAlign">,
+  text: string,
+  x: number,
+  y: number,
+  font_size: number,
+  align: "left" | "center" | "right" = "left",
+): number {
+  const groups = split_integer_groups(text);
+  const prev_align = ctx.textAlign;
+  if (groups.length <= 1) {
+    ctx.textAlign = align;
+    ctx.fillText(text, x, y);
+    ctx.textAlign = prev_align;
+    return ctx.measureText(text).width;
+  }
+  const gap = font_size * NUMBER_GROUP_GAP_EM;
+  const widths = groups.map((group) => ctx.measureText(group).width);
+  let total = gap * (groups.length - 1);
+  for (const w of widths) {
+    total += w;
+  }
+  let cursor_x = x;
+  if (align === "center") {
+    cursor_x = x - total / 2;
+  } else if (align === "right") {
+    cursor_x = x - total;
+  }
+  ctx.textAlign = "left";
+  for (let i = 0; i < groups.length; i += 1) {
+    ctx.fillText(groups[i], cursor_x, y);
+    cursor_x += widths[i] + gap;
+  }
+  ctx.textAlign = prev_align;
+  return total;
+}
+
 export interface MeasuredTextBox {
   readonly width: number;
   readonly left: number;
@@ -117,14 +203,17 @@ export function fit_number_font_size(
     return base_size;
   }
   ctx.font = build_font(base_size);
-  const measured = ctx.measureText(text).width;
+  const measured = measure_grouped_number_width(ctx, text, base_size);
   if (measured <= max_width || measured <= 0) {
     return base_size;
   }
   const scaled = Math.floor((base_size * max_width) / measured);
   let candidate = Math.max(min_size, Math.min(base_size, scaled));
   ctx.font = build_font(candidate);
-  while (candidate > min_size && ctx.measureText(text).width > max_width) {
+  while (
+    candidate > min_size &&
+    measure_grouped_number_width(ctx, text, candidate) > max_width
+  ) {
     candidate -= 1;
     ctx.font = build_font(candidate);
   }

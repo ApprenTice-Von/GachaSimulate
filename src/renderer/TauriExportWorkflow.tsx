@@ -137,7 +137,11 @@ export function TauriExportWorkflow({
 
   return (
     <>
-      <div className="export-background" inert={active ? true : undefined}>
+      <div
+        className="export-background"
+        data-testid="export-background"
+        inert={active ? true : undefined}
+      >
         {children({ active, open })}
       </div>
       {notice && (
@@ -148,7 +152,11 @@ export function TauriExportWorkflow({
         />
       )}
       {active && (
-        <div className="export-overlay" data-phase={flow.phase}>
+        <div
+          className="export-overlay"
+          data-testid="export-overlay"
+          data-phase={flow.phase}
+        >
           <div
             aria-labelledby="export-dialog-title"
             aria-modal="true"

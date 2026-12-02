@@ -15,10 +15,13 @@ import {
   compute_editable_field_rects,
   fit_text_ellipsis,
   get_chart_plot_box,
+  measure_grouped_number_width,
+  NUMBER_GROUP_GAP_EM,
   quantile_reveal_frames_curve,
   render_cdf_preview,
   render_visualize_scene,
   SCENE_GEOMETRY,
+  split_integer_groups,
   type Canvas2DContext,
 } from "../canvas";
 
@@ -28,6 +31,73 @@ interface DrawnTextCall {
   readonly y: number;
   readonly font: string;
   readonly alpha: number;
+}
+
+interface ReconstructedGroupedNumber {
+  readonly value: string;
+  readonly groups: readonly string[];
+  readonly left: number;
+  readonly right: number;
+  readonly y: number;
+  readonly font: string;
+}
+
+function parse_mock_font_size(font: string): number {
+  const match = /(\d+(?:\.\d+)?)px/.exec(font);
+  return match ? Number(match[1]) : 36;
+}
+
+/**
+ * Reconstructs thin-gap grouped integers emitted by `draw_grouped_number` from
+ * contiguous digit `fillText` calls sharing the same baseline and font.
+ */
+function reconstruct_grouped_numbers(
+  ctx: Canvas2DContext,
+  calls: readonly DrawnTextCall[],
+): ReconstructedGroupedNumber[] {
+  const result: ReconstructedGroupedNumber[] = [];
+  let i = 0;
+  while (i < calls.length) {
+    const first = calls[i];
+    if (!/^\d+$/.test(first.text)) {
+      i += 1;
+      continue;
+    }
+    const font_size = parse_mock_font_size(first.font);
+    const expected_gap = font_size * NUMBER_GROUP_GAP_EM;
+    ctx.font = first.font;
+    const groups: string[] = [first.text];
+    const left = first.x;
+    let right = first.x + ctx.measureText(first.text).width;
+    let j = i + 1;
+    while (j < calls.length) {
+      const next = calls[j];
+      if (
+        !/^\d+$/.test(next.text) ||
+        next.font !== first.font ||
+        Math.abs(next.y - first.y) > 0.5
+      ) {
+        break;
+      }
+      const gap = next.x - right;
+      if (Math.abs(gap - expected_gap) > 1.0) {
+        break;
+      }
+      groups.push(next.text);
+      right = next.x + ctx.measureText(next.text).width;
+      j += 1;
+    }
+    result.push({
+      value: groups.join(""),
+      groups,
+      left,
+      right,
+      y: first.y,
+      font: first.font,
+    });
+    i = j;
+  }
+  return result;
 }
 
 function create_mock_canvas_context(): {
@@ -180,11 +250,21 @@ test("3B Canvas scene renders full 3840x2160 fixture with exact editable field r
     );
   }
 
-  // Key texts drawn in terminal frame
+  // Key texts drawn in terminal frame (large integers use thin-gap 3-digit grouping without commas)
   const drawn_strings = texts.map((t) => t.text);
+  const grouped_numbers = reconstruct_grouped_numbers(ctx, texts);
   assert.ok(drawn_strings.includes("核心模拟结果"));
-  assert.ok(drawn_strings.includes("1000000"));
-  assert.ok(drawn_strings.includes("100000001"));
+  assert.ok(
+    grouped_numbers.some(
+      (n) => n.value === "1000000" && n.groups.join(" ") === "1 000 000",
+    ),
+  );
+  assert.ok(
+    grouped_numbers.some(
+      (n) => n.value === "100000001" && n.groups.join(" ") === "100 000 001",
+    ),
+  );
+  assert.ok(!drawn_strings.some((s) => s.includes(",")));
   assert.ok(drawn_strings.includes("模拟结果分布"));
   assert.ok(drawn_strings.includes("达成路径分布"));
   assert.ok(drawn_strings.includes("关键指标"));
@@ -230,10 +310,23 @@ test("3B Canvas scene handles single-point CDF, overlapping markers, long Chines
     elapsed_ms: ANIMATION_TOTAL_MS,
   });
 
-  // Exact BigInt total and statistic reading are preserved verbatim (no JS rounding to ...992)
+  // Exact BigInt total and statistic reading are preserved verbatim with thin-gap grouping (no JS rounding to ...992)
   const drawn = texts.map((t) => t.text);
-  assert.ok(drawn.includes("9007199254740993"));
-  assert.ok(drawn.includes("3002399751580331"));
+  const grouped_numbers = reconstruct_grouped_numbers(ctx, texts);
+  assert.ok(
+    grouped_numbers.some(
+      (n) =>
+        n.value === "9007199254740993" &&
+        n.groups.join(" ") === "9 007 199 254 740 993",
+    ),
+  );
+  assert.ok(
+    grouped_numbers.some(
+      (n) =>
+        n.value === "3002399751580331" &&
+        n.groups.join(" ") === "3 002 399 751 580 331",
+    ),
+  );
 
   // Long title & note were ellipsized
   assert.ok(
@@ -294,28 +387,38 @@ test("3B large exact X-axis ticks stay within plot and canvas bounds in preview 
   const preview = create_mock_canvas_context();
   render_cdf_preview(preview.ctx, model);
   const preview_plot = get_chart_plot_box(0, 0);
-  const preview_tick_texts = preview.texts.filter(
+  const preview_tick_calls = preview.texts.filter(
     (t) =>
       /^\d+$/.test(t.text) && Math.abs(t.y - (preview_plot.bottom + 14)) < 1,
   );
-  assert.ok(preview_tick_texts.length >= 2);
+  const preview_ticks = reconstruct_grouped_numbers(
+    preview.ctx,
+    preview_tick_calls,
+  );
+  assert.ok(preview_ticks.length >= 2);
+  assert.ok(preview_ticks.some((t) => t.groups.length > 1));
   let prev_right = -Infinity;
-  for (const t of preview_tick_texts) {
+  for (const t of preview_ticks) {
+    // Note: single-group "0" uses center align so x is center; multi-group draws left-aligned from left edge
     preview.ctx.font = t.font;
-    const half = preview.ctx.measureText(t.text).width / 2;
-    const left = t.x - half;
-    const right = t.x + half;
+    const width = measure_grouped_number_width(
+      preview.ctx,
+      t.value,
+      parse_mock_font_size(t.font),
+    );
+    const left = t.groups.length === 1 ? t.left - width / 2 : t.left;
+    const right = t.groups.length === 1 ? t.left + width / 2 : t.right;
     assert.ok(
       left >= preview_plot.left - 0.5 && left >= 0,
-      `Preview tick "${t.text}" left ${left} crossed plot left ${preview_plot.left}`,
+      `Preview tick "${t.value}" left ${left} crossed plot left ${preview_plot.left}`,
     );
     assert.ok(
       right <= preview_plot.right + 0.5 && right <= 2800,
-      `Preview tick "${t.text}" right ${right} crossed plot right ${preview_plot.right}`,
+      `Preview tick "${t.value}" right ${right} crossed plot right ${preview_plot.right}`,
     );
     assert.ok(
       left >= prev_right + 27.5,
-      `Preview tick "${t.text}" overlapped previous tick right ${prev_right}`,
+      `Preview tick "${t.value}" overlapped previous tick right ${prev_right}`,
     );
     prev_right = right;
   }
@@ -327,15 +430,22 @@ test("3B large exact X-axis ticks stay within plot and canvas bounds in preview 
     SCENE_GEOMETRY.chart.x,
     SCENE_GEOMETRY.chart.y,
   );
-  const scene_tick_texts = scene.texts.filter(
+  const scene_tick_calls = scene.texts.filter(
     (t) => /^\d+$/.test(t.text) && Math.abs(t.y - (scene_plot.bottom + 14)) < 1,
   );
-  assert.ok(scene_tick_texts.length >= 2);
-  for (const t of scene_tick_texts) {
+  const scene_ticks = reconstruct_grouped_numbers(scene.ctx, scene_tick_calls);
+  assert.ok(scene_ticks.length >= 2);
+  for (const t of scene_ticks) {
     scene.ctx.font = t.font;
-    const half = scene.ctx.measureText(t.text).width / 2;
-    assert.ok(t.x - half >= scene_plot.left - 0.5);
-    assert.ok(t.x + half <= scene_plot.right + 0.5);
+    const width = measure_grouped_number_width(
+      scene.ctx,
+      t.value,
+      parse_mock_font_size(t.font),
+    );
+    const left = t.groups.length === 1 ? t.left - width / 2 : t.left;
+    const right = t.groups.length === 1 ? t.left + width / 2 : t.right;
+    assert.ok(left >= scene_plot.left - 0.5);
+    assert.ok(right <= scene_plot.right + 0.5);
   }
 });
 
@@ -374,7 +484,8 @@ test("3B hidden_fields suppresses only edited text while editable rects stay sta
   assert.ok(!drawn.includes(model.target));
   assert.ok(!drawn.includes(model.note));
   // Numeric totals and chart still render in edit mode
-  assert.ok(drawn.includes("100000001"));
+  const grouped_numbers = reconstruct_grouped_numbers(ctx, texts);
+  assert.ok(grouped_numbers.some((n) => n.value === "100000001"));
   assert.ok(drawn.includes("模拟结果分布"));
 });
 
@@ -463,4 +574,18 @@ test("3B result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% r
     (t) => t.text === model.metrics.find((m) => m.key === "P50")?.value_text,
   );
   assert.ok(key_p50_text && key_p50_text.font.startsWith("600 "));
+
+  // Thin-gap integer grouping splits >= 5-digit numbers into 3-digit groups while keeping <= 4 digits compact
+  assert.deepEqual(split_integer_groups("0"), ["0"]);
+  assert.deepEqual(split_integer_groups("9999"), ["9999"]);
+  assert.deepEqual(split_integer_groups("10000"), ["10", "000"]);
+  assert.deepEqual(split_integer_groups("1000000"), ["1", "000", "000"]);
+  assert.deepEqual(split_integer_groups("9007199254740993"), [
+    "9",
+    "007",
+    "199",
+    "254",
+    "740",
+    "993",
+  ]);
 });
