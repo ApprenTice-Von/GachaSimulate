@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import type {
   SimulationStage,
   SimulationStatus,
-} from "../../shared/simulation";
+} from "../../shared/tauri_desktop_contract";
 import "./SimulationOrbit.css";
 import { OrbitOctahedron } from "./OrbitOctahedron";
 

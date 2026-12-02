@@ -217,19 +217,10 @@
     color: var(--workbench-link);
   }
 
-  .workbench-button--danger {
-    background: var(--workbench-danger);
-    color: var(--workbench-on-danger);
-  }
-
   .workbench-button--secondary:hover:not(:disabled),
   .workbench-button--link:hover:not(:disabled),
   .workbench-button--ghost:hover:not(:disabled) {
     background: var(--workbench-hover);
-  }
-
-  .workbench-button--danger:hover:not(:disabled) {
-    background: var(--workbench-danger-hover);
   }
 
   .workbench-button--compact {

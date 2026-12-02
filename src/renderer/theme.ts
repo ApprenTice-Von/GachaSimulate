@@ -1,6 +1,6 @@
 export type WorkbenchTheme = "light" | "dark" | "system";
 
-export const theme_storage_key = "gachasimulate.workbench-theme";
+const theme_storage_key = "gachasimulate.workbench-theme";
 
 const dark_scheme = "(prefers-color-scheme: dark)";
 

@@ -19,5 +19,7 @@ sha2.workspace = true
 getrandom = "0.4"
 
 [dev-dependencies]
+gachasimulate-config-store = { path = "../gachasimulate-config-store" }
 tempfile = "3"
 gachasimulate-types = { workspace = true, features = ["fixtures"] }
+zip.workspace = true

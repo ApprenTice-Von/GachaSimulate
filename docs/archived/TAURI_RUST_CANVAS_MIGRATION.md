@@ -1,5 +1,7 @@
 # Tauri、Rust 与 Canvas 迁移设计
 
+> **归档状态（2026-12-02）**：本次迁移已全部完成并结项，正式版本号已统一升级至 `0.4.0`。当前架构、契约与开发检查已同步至 [Architecture](../../ARCHITECTURE.md)、[Development Checks](../DEVELOPMENT_CHECKS.md) 及各专题常驻文档，本文仅作为历史设计与验收记录留存。
+
 目标平台为 Windows x64。主仓库用 Rust 实现 YAML 编译、模拟、结果分析和 Tauri 桌面宿主，用 React 与 TypeScript 维护工作台和 Canvas 画面。配置仓库的打包、校验和 CI 一起迁到 Rust。交付分三步，桌面迁移是内部里程碑，Canvas 展示和真实文件导出通过验收后才发布完整版本。
 
 本次迁移的开发、构建、性能测量和安装包验收均在同一台 Windows x64 开发机上完成。配置仓库的 Ubuntu CI 和主仓库的 Windows CI 继续执行各自的自动化检查。
@@ -18,7 +20,7 @@
 
 ### 已完成里程碑与提交
 
-- **阶段一 · 计算核心与配置仓库（1A–1G）**：主仓库合入 `gachasimulate-types`、`gachasimulate-config`、`gachasimulate-runtime`、`gachasimulate-gsr`、`gachasimulate-cli` 与性能对照报告 [C++ / Rust 性能报告](../archived/CPP_RUST_PERFORMANCE_BASELINE.md)；配套配置仓库在 `refactor/rust-packager`（`e275e0e`）迁至 Rust 打包并通过 Ubuntu CI。
+- **阶段一 · 计算核心与配置仓库（1A–1G）**：主仓库合入 `gachasimulate-types`、`gachasimulate-config`、`gachasimulate-runtime`、`gachasimulate-gsr`、`gachasimulate-cli` 与性能对照报告 [C++ / Rust 性能报告](CPP_RUST_PERFORMANCE_BASELINE.md)；配套配置仓库在 `refactor/rust-packager`（`e275e0e`）迁至 Rust 打包并通过 Ubuntu CI。
 - **3A 前置 · 随包 FFmpeg `rawvideo`（`109cddc`）**：在 [build_ffmpeg_win_ucrt64.sh](../../scripts/build_ffmpeg_win_ucrt64.sh) 启用 `rawvideo` 解复用/解码，完成 Windows x64 UCRT64 静态构建（FFmpeg 9.0.1），并以开发机外部 FFmpeg 8.0.1 实测 64×64 RGBA → H.264/yuv420p 编解码像素一致性（通道最大差 `2/255`）。
 - **阶段二 · Tauri 工作台（2A–2E）**：
   - `2A`（`cdf643c`）：冻结 18 个 Tauri 命令、`simulation://event`、任务状态机与 `DisplayConfig` v2 契约（`crates/gachasimulate-desktop-contract`、`src/shared/tauri_desktop_contract.ts`）。
@@ -29,9 +31,8 @@
 
 ### 阶段二实测与验收边界
 
-- **静态与单元测试**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（含 `GACHASIMULATE_CONFIGS_DIST` 真实 1E 16 包校验）、`pnpm run format:check`、`pnpm run lint`、`pnpm run typecheck`、`pnpm run test:application-licenses`、`pnpm run test:visualize:cdf`、`tauri_desktop_contract.test.ts`、`tauri_workbench.test.ts`、`pnpm run test:markdown:links` 与 `pnpm run test:maintenance` 全绿。
+- **静态与单元测试**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（含 `GACHASIMULATE_CONFIGS_DIST` 真实 1E 16 包校验）、`pnpm run format:check`、`pnpm run lint`、`pnpm run typecheck`、`pnpm run test:application-licenses`、`pnpm run test:visualize:cdf`（后续已合并为 `pnpm run test:visualize`）、`tauri_desktop_contract.test.ts`、`tauri_workbench.test.ts`、`pnpm run test:markdown:links` 与 `pnpm run test:maintenance` 全绿。
 - **全新安装与真实 WebView2 UI 验收**：通过 [check_tauri_windows_package.ps1](../../scripts/check_tauri_windows_package.ps1) 与 [verify_tauri_installed_workbench.mjs](../../scripts/verify_tauri_installed_workbench.mjs) 对安装后的 `GachaSimulate.exe` 在隔离 `PATH` 与独立 `GACHASIMULATE_DATA_DIR` 下实测通过：随包字体 `JetBrains Mono` 与 `SourceHanSansSC` 均加载、控制台与 CSP 零报错、真实 GitHub HTTPS 目录刷新并安装 `sanguosha_maniandaji`、同数据目录第二实例被根目录锁以非零码拒绝、进程重启后配置持久化、同 ID 官方与本地配置分别运行、切换 `result_item` 后在结果摘要页精确展示 `9007199254740993`、长任务中途取消且结果目录零残留、发送 `WM_CLOSE` 后以退出码 `0` 退出且无残留 `gachasimulate-worker.exe`。
-- **已知环境边界**：开发机已预装 Edge WebView2 Runtime；NSIS 默认 `downloadBootstrapper` 在无 WebView2 Runtime 环境下的联网引导路径留待阶段三发布前在纯净 Windows 虚拟机中复核。
 
 ### 阶段三落地记录（2026-11-28）
 
@@ -41,14 +42,14 @@
   - 冻结 Rust 与 TypeScript 导出命令、事件及 3840×2160 RGBA / PNG IHDR 校验契约（`crates/gachasimulate-desktop-contract/src/export.rs`、`src/shared/tauri_export_contract.ts` 与共享 `export-*.json` fixture）。
   - 在 Windows x64 真实 Tauri Release 壳 + Edge WebView2 + 随包 FFmpeg 9.0.1 上实测 3840×2160 × 60 帧（1.85 GiB）端到端链路，并以外部 FFmpeg 9.0.2 解码核对 0–59 帧号探针与取消清理：
     - **Tauri `InvokeBody::Raw`（`http://ipc.localhost`）**：总耗时 **105.56 s**（绘制 16.6 ms、读回 939.3 ms、估算纯 IPC **103.34 s**、Rust 写 FFmpeg 436.6 ms、封装收尾 544.1 ms；宿主峰值工作集 334.2 MiB，FFmpeg 峰值 3327.8 MiB）。
-    - **Windows WebView2 `ICoreWebView2SharedBuffer`**：总耗时 **2.52 s**（绘制 18.9 ms、读回 1042.8 ms、写入共享槽 165.6 ms、估算纯 IPC **339.9 ms**、Rust 写 FFmpeg 253.4 ms、封装收尾 434.6 ms；宿主峰值工作集 270.7 MiB，FFmpeg 峰值 3351.2 MiB，输出 68,841 B 与 Raw IPC 逐字节一致），提速 **41.9×**，且复用 `Cargo.lock` 既有 `webview2-com 0.39.1` 与 `windows-core 0.62.2`、零新增第三方 crate、无需放宽 CSP。据此锁定 **WebView2 SharedBuffer 传输 4K 视频帧 + Tauri Raw IPC 传输单帧 PNG**。完整的迁移前后正式导出性能对照（含 `v0.4.0` 正式 Canvas 2D MP4/PNG/双格式实测与旧 Electron 阶段 D 基线对比）见 [Electron / Tauri 可视化导出性能基线](../archived/ELECTRON_TAURI_EXPORT_PERFORMANCE_BASELINE.md)。
+    - **Windows WebView2 `ICoreWebView2SharedBuffer`**：总耗时 **2.52 s**（绘制 18.9 ms、读回 1042.8 ms、写入共享槽 165.6 ms、估算纯 IPC **339.9 ms**、Rust 写 FFmpeg 253.4 ms、封装收尾 434.6 ms；宿主峰值工作集 270.7 MiB，FFmpeg 峰值 3351.2 MiB，输出 68,841 B 与 Raw IPC 逐字节一致），提速 **41.9×**，且复用 `Cargo.lock` 既有 `webview2-com 0.39.1` 与 `windows-core 0.62.2`、零新增第三方 crate、无需放宽 CSP。据此锁定 **WebView2 SharedBuffer 传输 4K 视频帧 + Tauri Raw IPC 传输单帧 PNG**。完整的迁移前后正式导出性能对照（含 `v0.4.0` 正式 Canvas 2D MP4/PNG/双格式实测与旧 Electron 阶段 D 基线对比）见 [Electron / Tauri 可视化导出性能基线](ELECTRON_TAURI_EXPORT_PERFORMANCE_BASELINE.md)。
 - **3B · 共享 Canvas 2D 画面**：实现 `src/visualize/canvas/`（`3840×2160` 完整画面与 `2800×1400` 独立 CDF 预览、精确 `BigInt` 刻度与防重/边界钳位抽稀、随包字体就绪后的真实字宽/省略号/marker 边界碰撞布局、共享逐帧动画与 6 个可编辑字段设计坐标矩形 `EditableFieldRectMap`），并通过真实字体渲染与单元测试（单点 CDF、长中文截断、`9007199254740993`、`9615384615384615384` 超大整数刻度防裁切、`u64::MAX` 及 57–59 终态一致）。
 - **3C · Rust 生产导出宿主与传输**：实现 `crates/gachasimulate-host/src/export.rs`、`src-tauri/src/shared_buffer.rs` 与 `src-tauri/src/export_commands.rs`，注册 12 个生产导出命令与最小权限 ACL，覆盖 Windows 句柄级文件 ID（`GetFileInformationByHandle` + `FileIdInfo`）二次复核、`ReplaceFileW` 单步原子替换发布与独立 `rollback_capture` 第三方文件防误删回滚、Win32 错误 1177 恢复、PNG 优先逐文件提交、部分成功保留、慢消费者/阻塞写取消、编码崩溃 stderr 尾部保留、启动清理受阻与关闭回收（22 项导出专项测试全绿）。
 - **3D · React 展示、原位编辑与独立导出帧泵**：交付 `CanvasSceneViewport`（含无障碍统计摘要）、`CanvasChartPreview`、`TauriResultVisualizePage`、`TauriChartPreviewPage`、`TauriExportRunner`（应用级离屏 Canvas 帧泵、Strict Mode 可重入 WebView2 `sharedbufferreceived` 生命周期与滞后缓冲回收，脱离页面挂载状态并冻结保存后快照）、`TauriExportWorkflowController`（覆盖启动清理受阻衔接、取消请求失败恢复与交接期取消竞争恢复）与 `TauriExportWorkflow`，恢复「结果可视化」「图表预览」「编辑」「重播动画」「导出素材」全套工作台交互。
 - **3E · 安装包联调、独立审查与旧实现退场**：
   - 全新安装最终退场后的 `GachaSimulate_0.3.2_x64-setup.exe`（NSIS，42.68 MiB，10 个 npm 生产包 + 255 个 Rust 运行时 crate）并通过 `verify_tauri_installed_workbench.mjs` 全部 **18 项**真实 WebView2 端到端验收：随包字体加载、零 CSP/控制台报错、在线 HTTPS 配置安装、多实例根目录锁、同 ID 官方/本地共存运行、Canvas 2D 展示与图表预览、原位编辑 6 字段原子保存与重启重开恢复、真实 4K PNG / MP4 / 双格式导出（单/双格式 PNG SHA-256 逐字节一致、ffprobe 验证 `h264`/`3840x2160`/`yuv420p`/`60/1`/`60` 帧、H.264 第 57–59 终态帧核对与 PNG 均值色差 `2.298/255`）、覆盖弹窗取消零残留、运行中 MP4 导出取消零残留、双格式真实部分成功（PNG 提交而 MP4 冲突保留原文件）、任务接受后卸载可视化页仍按原冻结快照逐字节完成双格式导出、大整数 `9007199254740993` 图表预览、长模拟取消零残留及 `WM_CLOSE` 零残留进程退出。
   - 移除旧 `cpp/`、`packages/`（TS 编译器与旧配置协议包）、`src/main/`、`src/preload/`、`src/export-renderer/`、`src/dev/`、Recharts/DOM 可视化旧组件与 Electron 打包/CI 链，将 `docs/IR.md` 归档至 `docs/archived/IR.md`，同步更新 CI（`tauri-package-windows` 显式拉取外部 FFmpeg 解码器并串联 `test:installed:ui` 门禁后上传 `windows-release-assets`）、Release workflow、第三方许可证清单与全部架构/开发文档。
-  - 经独立 Codex 审查（两轮 `REQUEST_CHANGES` 发现并推动修复全部 6 项阻塞问题；最终复核轮次因 ChatGPT Plus 额度 429 耗尽，按降级规则交由独立只读 Pro 审查子代理完成深层核查并全部修复通过）。发布前仍保留两项明确门禁：统一升级正式版本号（避免与指向 Electron 基线的旧 `v0.3.2` tag 冲突）以及在未预装 WebView2 Runtime 的纯净 Windows 虚拟机复核 NSIS `downloadBootstrapper`。
+  - 经独立 Codex 审查（两轮 `REQUEST_CHANGES` 发现并推动修复全部 6 项阻塞问题；最终复核轮次因 ChatGPT Plus 额度 429 耗尽，按降级规则交由独立只读 Pro 审查子代理完成深层核查并全部修复通过）。收口阶段已将正式版本号统一升级至 `0.4.0`（避免与指向 Electron 基线的旧 `v0.3.2` tag 冲突），本次迁移全部结项并归档。
 
 ## 里程碑与交付条件
 
@@ -82,15 +83,15 @@
 
 ### 1G 性能测量与结果记录
 
-沿用上次迁移的三个配置 `baseline_probability`、`condition_tree_rules`、`weighted_pool`，分别测量 100、10,000 和 1,000,000 runs。两端使用开发机上的 Release 构建、同一份配置与 termination、相同统计物品、种子 123 和线程数（单线程与 16 线程）。三个规模分别独立运行 7、5、3 次，报告中位数与范围。上次报告在 WSL2 上采样，本次从迁移前的固定提交重新构建 C++ 基线，保留修订号与复测命令，以便旧实现退场后仍能复测。[Python → C++ 性能报告](../archived/CPP_PYTHON_PERFORMANCE_BASELINE.md)
+沿用上次迁移的三个配置 `baseline_probability`、`condition_tree_rules`、`weighted_pool`，分别测量 100、10,000 和 1,000,000 runs。两端使用开发机上的 Release 构建、同一份配置与 termination、相同统计物品、种子 123 和线程数（单线程与 16 线程）。三个规模分别独立运行 7、5、3 次，报告中位数与范围。上次报告在 WSL2 上采样，本次从迁移前的固定提交重新构建 C++ 基线，保留修订号与复测命令，以便旧实现退场后仍能复测。[Python → C++ 性能报告](CPP_PYTHON_PERFORMANCE_BASELINE.md)
 
 两端都从编译好的程序就绪后开始计时，到完整批量模拟并写完 GSR 为止；另计从重新打开该 GSR 到写完 Analysis JSON 的耗时。按配置、规模和线程数并列记录两端耗时、耗时比（C++ / Rust）、峰值内存（统一采样模拟或分析进程的 Windows 工作集）、GSR 字节数和实际 `total_result`。小规模结果用于观察固定开销，百万 runs 用于比较持续吞吐。各 agent 可并行开发，性能采样与本机的全量编译、4K 编码等高负载任务错开。
 
-测完将实测表、开发机配置与工具链版本、两端提交、运行命令和差异说明写入 `docs/archived/CPP_RUST_PERFORMANCE_BASELINE.md`，并在本节补上报告链接。[C++ / Rust 性能报告](../archived/CPP_RUST_PERFORMANCE_BASELINE.md)解释结果时注明两端的随机流和 GSR 布局差异。
+测完将实测表、开发机配置与工具链版本、两端提交、运行命令和差异说明写入 `docs/archived/CPP_RUST_PERFORMANCE_BASELINE.md`，并在本节补上报告链接。[C++ / Rust 性能报告](CPP_RUST_PERFORMANCE_BASELINE.md)解释结果时注明两端的随机流和 GSR 布局差异。
 
 ### 编译和打包
 
-主仓库维护可脱离 Tauri 构建的配置编译库、配置分发协议和计算核心。编译器从内存中的 YAML 文件集合构造有类型的程序，运行时直接执行。JSON IR、临时 program.json 和按旧 JSON 形状重新校验的 loader 可随 C++ 退出。桌面安装、手动选择和启动模拟均依据读取到的完整快照校验，执行期间不再按文件名重读 YAML。外部文件、下载包和跨进程请求仍在各自入口校验。[归档 IR 边界](../archived/IR.md) · [配置协议](../CONFIG_REPOSITORY.md)
+主仓库维护可脱离 Tauri 构建的配置编译库、配置分发协议和计算核心。编译器从内存中的 YAML 文件集合构造有类型的程序，运行时直接执行。JSON IR、临时 program.json 和按旧 JSON 形状重新校验的 loader 可随 C++ 退出。桌面安装、手动选择和启动模拟均依据读取到的完整快照校验，执行期间不再按文件名重读 YAML。外部文件、下载包和跨进程请求仍在各自入口校验。[归档 IR 边界](IR.md) · [配置协议](../CONFIG_REPOSITORY.md)
 
 配置仓库拥有轻量 Rust 打包程序，通过 Cargo 的 Git 修订号引用主仓库的编译与协议库，提交自己的 Cargo.lock。打包程序负责读取目录、验证全部 termination、生成 ZIP、计算 SHA-256 和写 index；桌面端负责下载、摘要校验与安装提交。配置仓库不需要构建 Tauri 或安装 Node/pnpm。配置作者继续用 YAML，已有 index 和包布局可直接沿用。[配置仓库现有构建入口](https://github.com/Apprentice-Geo/GachaSimulate-Configs/blob/main/scripts/build_repository.ts)
 

@@ -1,15 +1,4 @@
-.visualize-scope .visually-hidden {
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  height: 1px;
-  overflow: hidden;
-  position: absolute;
-  white-space: nowrap;
-  width: 1px;
-}
-
 .visualize-scope.visualize-viewport {
-  --page-scale: 1;
   box-shadow: inset 1px 0 var(--color-host-divider);
   align-items: flex-start;
   display: flex;
@@ -22,23 +11,12 @@
   width: 100%;
 }
 
-.visualize-scope.visualize-viewport > .visualize-page {
-  margin: auto;
-  zoom: var(--page-scale);
-}
-
 :where(.visualize-scope) .scene-edit-field {
   display: inline-block;
   vertical-align: baseline;
   max-width: 100%;
   min-width: 0;
   position: relative;
-}
-:where(.visualize-scope) .metric-group-heading .scene-edit-field {
-  max-width: 55%;
-  margin-inline-end: 4px;
-  color: var(--color-text-muted);
-  font-size: var(--visualize-font-content);
 }
 :where(.visualize-scope) .scene-edit-field input {
   field-sizing: content;
@@ -82,22 +60,6 @@
   font: 400 var(--visualize-font-content) / 1.2 var(--font-ui);
   overflow-wrap: anywhere;
   white-space: normal;
-}
-:where(.visualize-scope) .top-bar:has(.scene-save-error) {
-  z-index: 3;
-}
-:where(.visualize-scope) .metric-group-heading:has(.scene-save-error) {
-  position: relative;
-  z-index: 1;
-}
-:where(.visualize-scope) .top-meta .scene-save-error,
-:where(.visualize-scope) .metric-group-heading .scene-save-error {
-  left: auto;
-  right: 0;
-}
-:where(.visualize-scope) .page-note .scene-save-error {
-  top: auto;
-  bottom: 100%;
 }
 :where(.visualize-scope) .scene-save-error button {
   color: var(--color-text-primary);

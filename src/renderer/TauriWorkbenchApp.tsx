@@ -88,7 +88,6 @@ export function TauriWorkbenchApp({
   }, [simulation_controller]);
 
   useEffect(() => {
-    if (!client.onShutdownError) return;
     let active = true;
     let unlisten: (() => void) | null = null;
     void client

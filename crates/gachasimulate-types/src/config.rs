@@ -122,8 +122,6 @@ pub struct CompileDiagnostic {
 pub enum CompileError {
     #[error(transparent)]
     Diagnostic(#[from] CompileDiagnostic),
-    #[error("configuration compilation is not implemented")]
-    NotImplemented,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -193,6 +191,4 @@ pub enum RepositoryError {
     Invalid { path: String, message: String },
     #[error(transparent)]
     Compile(#[from] CompileError),
-    #[error("configuration repository validation is not implemented")]
-    NotImplemented,
 }

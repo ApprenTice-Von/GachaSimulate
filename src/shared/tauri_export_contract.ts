@@ -10,17 +10,10 @@ export const EXPORT_EVENT_NAME = "export://event";
 
 export const EXPORT_HEADER_TASK_ID = "x-export-task-id";
 export const EXPORT_HEADER_FRAME_INDEX = "x-export-frame-index";
-export const EXPORT_HEADER_WIDTH = "x-export-width";
-export const EXPORT_HEADER_HEIGHT = "x-export-height";
 
 const EXPORT_FORMATS = ["mp4", "png"] as const;
 const EXPORT_STAGES = ["preparing", "rendering", "finalizing"] as const;
-const PREPARATION_STAGES = [
-  "savingFields",
-  "buildingSnapshot",
-  "awaitingDestination",
-  "cancelling",
-] as const;
+const PREPARATION_STAGES = ["buildingSnapshot", "awaitingDestination"] as const;
 const CANCEL_REASONS = ["cancelled", "destinationReturned"] as const;
 const CLEANUP_STATUSES = ["clean", "blocked"] as const;
 const TASK_STATUSES = [

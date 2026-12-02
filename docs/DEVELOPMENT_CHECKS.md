@@ -20,16 +20,22 @@ Windows NSIS 打包与真实 MP4 导出验证另需按 [scripts README](<../scri
 
 ### Rust 工作区
 
+`gachasimulate-tauri` 编译期需要嵌入 `dist/tauri-renderer`，因此运行全工作区 `cargo clippy --workspace --all-targets -- -D warnings` 或 `cargo test --workspace` 前须先执行 `pnpm run build:tauri:renderer`。在尚未构建前端产物时（与 CI 的 `rust-windows` job 一致），可先用 `--exclude gachasimulate-tauri` 检查核心与宿主 crate。离线 Rust 端到端集成测试（`ConfigStore` + `DesktopHost` + `gachasimulate-worker`）位于 `crates/gachasimulate-host/tests/desktop_host_e2e.rs`，随 `cargo test -p gachasimulate-host` 或 `cargo test --workspace` 直接运行。
+
 ```powershell
-# Rust 格式、静态检查与全工作区测试
+# Rust 格式、静态检查与全工作区测试（需先构建 dist/tauri-renderer）
+pnpm run build:tauri:renderer
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
+# 仅检查核心与宿主 crate（不依赖 dist/tauri-renderer，同 CI 前置步骤）
+cargo clippy --workspace --exclude gachasimulate-tauri --all-targets -- -D warnings
+cargo test --workspace --exclude gachasimulate-tauri
+
 # 可选：针对配置仓库 dist 的全量 1E 配置包实测
 $env:GACHASIMULATE_CONFIGS_DIST = "d:\codes\GachaSimulate-Configs\dist"
 cargo test -p gachasimulate-config-store -- --ignored
-cargo test -p gachasimulate-tauri --test milestone2_e2e
 Remove-Item Env:GACHASIMULATE_CONFIGS_DIST -ErrorAction SilentlyContinue
 ```
 
@@ -72,7 +78,9 @@ pnpm run package:tauri:win
 pnpm run test:package:tauri:win
 
 # 完整验收包含包内资源检查，并在独立 Windows 桌面驱动真实 WebView2 界面
-# （需联网访问官方配置仓库，且不得存在已安装的 HKCU 实例）
+# （需联网访问官方配置仓库、准备用于解码校验 MP4 帧的外部 ffmpeg.exe
+#   —— 通过 GACHASIMULATE_EXTERNAL_FFMPEG 指定或放在 PATH 中，
+#   且不得存在已安装的 HKCU 实例）
 pnpm run test:installed:ui
 
 # 仅在格式检查失败时执行，再重新运行 format:check

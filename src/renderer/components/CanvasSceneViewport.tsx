@@ -4,7 +4,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import { ANIMATION_TOTAL_MS } from "../../visualize/animation/timeline";
@@ -202,7 +201,6 @@ export function CanvasSceneViewport({
       data-load-state="ready"
       data-render-mode="interactive"
       data-animation-state={is_animating ? "playing" : "idle"}
-      style={{ "--page-scale": scale } as CSSProperties}
     >
       <div
         className="canvas-scene-stage"

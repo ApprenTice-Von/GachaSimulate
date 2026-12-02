@@ -1227,7 +1227,6 @@ dependencies = [
  "gachasimulate-config",
  "gachasimulate-gsr",
  "gachasimulate-runtime",
- "gachasimulate-types",
  "serde_json",
  "sha2 0.11.2",
  "zip",
@@ -1281,6 +1280,7 @@ name = "gachasimulate-host"
 version = "0.1.0"
 dependencies = [
  "gachasimulate-config",
+ "gachasimulate-config-store",
  "gachasimulate-desktop-contract",
  "gachasimulate-gsr",
  "gachasimulate-runtime",
@@ -1290,6 +1290,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.2",
  "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -1306,16 +1307,13 @@ dependencies = [
  "gachasimulate-config-store",
  "gachasimulate-desktop-contract",
  "gachasimulate-host",
- "serde",
  "serde_json",
- "sha2 0.11.2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "webview2-com",
  "windows-core",
- "zip",
 ]
 
 [[package]]

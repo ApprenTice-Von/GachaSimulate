@@ -19,9 +19,22 @@ jobs:
       - name: Verify tag version
         shell: pwsh
         run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($env:GITHUB_REF_NAME -ne "v$version") {
-            throw "tag $env:GITHUB_REF_NAME must match package version v$version"
+          $ErrorActionPreference = 'Stop'
+          $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauriConfigVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargoToml = Get-Content src-tauri/Cargo.toml -Raw
+          if ($cargoToml -notmatch '(?ms)^\[package\]\s*(?:(?!^\[).)*?^version\s*=\s*"([^"]+)"') {
+            throw "Cannot find [package] version in src-tauri/Cargo.toml."
+          }
+          $cargoVersion = $Matches[1]
+          foreach ($entry in @(
+            @{ Name = 'package.json'; Version = $packageVersion },
+            @{ Name = 'src-tauri/tauri.conf.json'; Version = $tauriConfigVersion },
+            @{ Name = 'src-tauri/Cargo.toml'; Version = $cargoVersion }
+          )) {
+            if ($env:GITHUB_REF_NAME -ne "v$($entry.Version)") {
+              throw "tag $env:GITHUB_REF_NAME must match $($entry.Name) version v$($entry.Version)"
+            }
           }
 
       - name: Require successful CI for release commit
@@ -65,11 +78,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $installer = Get-ChildItem 'dist/GachaSimulate_*_x64-setup.exe' | Select-Object -First 1
-          $materials = Get-ChildItem "dist/*-ffmpeg-compliance.zip" | Select-Object -First 1
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem -Path 'dist' -Filter 'GachaSimulate_*_x64-setup.exe' -Recurse -File | Select-Object -First 1
+          if (-not $installer) {
+            throw "Release installer matching 'GachaSimulate_*_x64-setup.exe' was not found under dist/."
+          }
+          $materials = Get-ChildItem -Path 'dist' -Filter '*-ffmpeg-compliance.zip' -Recurse -File | Select-Object -First 1
+          if (-not $materials) {
+            throw "FFmpeg compliance archive matching '*-ffmpeg-compliance.zip' was not found under dist/."
+          }
+          $materialsSha256 = "$($materials.FullName).sha256"
+          if (-not (Test-Path -LiteralPath $materialsSha256 -PathType Leaf)) {
+            throw "FFmpeg compliance checksum file was not found at '$materialsSha256'."
+          }
           gh release create $env:GITHUB_REF_NAME --draft --verify-tag --generate-notes
           if ($LASTEXITCODE -ne 0) { throw "Cannot create draft release." }
-          gh release upload $env:GITHUB_REF_NAME $installer.FullName $materials.FullName "$($materials.FullName).sha256"
+          gh release upload $env:GITHUB_REF_NAME $installer.FullName $materials.FullName $materialsSha256
           if ($LASTEXITCODE -ne 0) { throw "Release upload failed; leaving draft unpublished." }
           gh release edit $env:GITHUB_REF_NAME --draft=false
           if ($LASTEXITCODE -ne 0) { throw "Cannot publish release." }

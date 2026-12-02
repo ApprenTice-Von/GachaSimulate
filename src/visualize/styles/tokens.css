@@ -1,64 +1,20 @@
 .visualize-scope {
   color-scheme: dark;
-  --page-margin: 128px;
-  --page-top-margin: 80px;
-  --top-height: 240px;
-  --footer-height: 280px;
   --color-cyan: #22d3ee;
-  --color-rarity-gray: #9ba7b9;
-  --color-rarity-green: #58d88e;
-  --color-rarity-blue: #4d9dff;
-  --color-rarity-purple: #b48aff;
-  --color-rarity-gold: #f3c45c;
   --color-rarity-red: #f87586;
-  --color-cdf-frame: color-mix(
-    in srgb,
-    var(--color-rarity-blue) 48%,
-    var(--color-hairline)
-  );
-  --color-canvas: #12101b;
   --color-host-divider: #555555;
   --color-panel: #17151f;
   --color-panel-soft: #211e2c;
   --color-hairline: #373143;
   --color-hairline-strong: #514761;
   --color-text-primary: #f7f3ff;
-  --color-text-muted: rgba(247, 243, 255, 0.78);
   --color-text-faint: rgba(247, 243, 255, 0.6);
-  --color-pk-a: var(--color-rarity-blue);
-  --color-pk-b: var(--color-rarity-purple);
-  --color-pk-c: var(--color-rarity-gold);
-  --color-pk-d: var(--color-rarity-green);
-  --color-pk-e: var(--color-rarity-gray);
-  --color-pk-f: var(--color-rarity-red);
-  --color-pk-g: var(--color-cyan);
-  --color-pk-h: #ed85df;
-  --color-danger: #e52020;
   --color-cdf-line: var(--color-cyan);
-  --color-cdf-grid: rgba(241, 238, 232, 0.08);
-  --color-cdf-marker-min: var(--color-rarity-gray);
-  --color-cdf-marker-p5: var(--color-rarity-gray);
-  --color-cdf-marker-p25: #97bbdf;
-  --color-cdf-marker-p50: var(--color-rarity-gold);
-  --color-cdf-marker-mean: var(--color-rarity-purple);
-  --color-cdf-marker-p75: #97bbdf;
-  --color-cdf-marker-p95: #73b8ff;
-  --color-cdf-marker-max: var(--color-rarity-gray);
 
   --font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", SourceHanSansSC, monospace;
   /* Fixed 3840 x 2160 design-canvas font scale; decoupled from Workbench desktop tokens. */
-  --visualize-font-meta: 30px;
   --visualize-font-content: 36px;
   --visualize-font-body: 40px;
-  --visualize-font-heading: 46px;
-  --visualize-font-title: 64px;
-  --visualize-font-value: 72px;
-  --visualize-font-display: 96px;
-  --visualize-font-reading: 128px;
-  --visualize-font-hero: 144px;
-  --radius-card: 0px;
-  --radius-button: 2px;
 }
 
 .visualize-scope {

@@ -1,7 +1,6 @@
 import type { Analysis } from "../types/analysis";
 import type { StatisticKey } from "../types/cdf";
 
-export const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 const MAX_U64_TEXT = "18446744073709551615";
 
 const ANALYSIS_KEYS = [

@@ -5,7 +5,7 @@ import {
 } from "./analysis";
 import { validate_display_config } from "./validate_display_config";
 import type { Analysis, TerminationReason } from "../types/analysis";
-import type { MarkerKey, StatisticKey } from "../types/cdf";
+import type { MarkerKey, MarkerWeight, StatisticKey } from "../types/cdf";
 import type { DisplayConfig } from "../types/display_config";
 import { CDF_MARKER_VIEW_CONFIG } from "../view/cdf_view_config";
 import {
@@ -63,8 +63,7 @@ export interface ExactCDFMarker {
   readonly draw_text: string;
   readonly x_ratio: number;
   readonly level: number;
-  readonly color: string;
-  readonly weight: "faint" | "normal" | "strong" | "primary";
+  readonly weight: MarkerWeight;
 }
 
 export interface ExactStatisticMetric {
@@ -73,7 +72,6 @@ export interface ExactStatisticMetric {
   readonly value: bigint;
   readonly value_text: string;
   readonly display_value: string;
-  readonly color: string;
 }
 
 export interface PreparedCurveData {
@@ -199,7 +197,6 @@ export function prepare_curve_data(input: Analysis): PreparedCurveData {
         key === "MEAN"
           ? statistic.MEAN_LEVEL
           : get_cdf_level_at_exact_draw(chart_points, reading.value),
-      color: config.color,
       weight: config.weight,
     };
   });
@@ -258,7 +255,6 @@ export function apply_curve_display(
       value: data.statistic[key].value,
       value_text: data.statistic[key].text,
       display_value: format_value(data.statistic[key].text),
-      color: CDF_MARKER_VIEW_CONFIG[key].color,
     })),
     markers: data.markers,
   };

@@ -141,37 +141,37 @@ export interface TauriDesktopClient {
     request: SaveResultFieldsRequest,
   ): Promise<SavedResultFields>;
   discardResultDraft(request: DiscardResultDraftRequest): Promise<void>;
-  prepareExport?(
+  prepareExport(
     request: ExportPreparationRequest,
   ): Promise<ExportPreparationAccepted>;
-  selectExportDestination?(
+  selectExportDestination(
     request: ExportDestinationRequest,
   ): Promise<ExportDestinationSelection>;
-  confirmExportOverwrite?(
+  confirmExportOverwrite(
     request: ExportOverwriteConfirmRequest,
   ): Promise<ExportOverwriteConfirmation>;
-  pushExportVideoFrame?(
+  pushExportVideoFrame(
     request: PushExportVideoFrameRequest,
   ): Promise<ExportFrameAck>;
-  pushExportPng?(
+  pushExportPng(
     taskId: string,
     frameIndex: number,
     pngBytes: ArrayBuffer,
   ): Promise<ExportFrameAck>;
-  finishExportFrames?(request: ExportFinishRequest): Promise<void>;
-  failExportTask?(request: ExportFailRequest): Promise<void>;
-  cancelExport?(request: ExportCancelRequest): Promise<void>;
-  retryExportCleanup?(request: ExportTaskRequest): Promise<void>;
-  openExportDirectory?(request: ExportTaskRequest): Promise<void>;
-  getExportState?(): Promise<ExportTaskSnapshot>;
-  exitAfterExportCleanup?(request: ExportTaskRequest): Promise<void>;
-  onExportEvent?(
+  finishExportFrames(request: ExportFinishRequest): Promise<void>;
+  failExportTask(request: ExportFailRequest): Promise<void>;
+  cancelExport(request: ExportCancelRequest): Promise<void>;
+  retryExportCleanup(request: ExportTaskRequest): Promise<void>;
+  openExportDirectory(request: ExportTaskRequest): Promise<void>;
+  getExportState(): Promise<ExportTaskSnapshot>;
+  exitAfterExportCleanup(request: ExportTaskRequest): Promise<void>;
+  onExportEvent(
     listener: (event: DesktopExportEvent) => void,
   ): Promise<TauriUnlisten>;
   onSimulationEvent(
     listener: (event: SimulationTaskEvent) => void,
   ): Promise<TauriUnlisten>;
-  onShutdownError?(
+  onShutdownError(
     listener: (error: DesktopCommandError) => void,
   ): Promise<TauriUnlisten>;
 }

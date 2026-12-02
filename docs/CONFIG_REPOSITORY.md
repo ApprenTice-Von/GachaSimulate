@@ -2,7 +2,7 @@
 
 > 版本号：v1
 
-配置仓库协议定义 repository index、配置 manifest 和下载包的文件集合。`gachasimulate-config-store` 负责纯协议校验与事务性安装，其中协议校验函数不执行网络请求、ZIP 解压或文件系统操作。
+配置仓库协议定义 repository index、配置 manifest 和下载包的文件集合。纯协议校验（`read_repository_index`、`read_repository_manifest`、`validate_config_package`）由 `gachasimulate-config` 提供，不执行网络请求、ZIP 解压或文件系统操作；`gachasimulate-config-store` 负责 HTTPS 下载、ZIP 解压、事务性安装、跨进程根目录锁（`.store.lock`）与本地目录扫描。
 
 模拟 YAML 的结构与语义仍由 `gachasimulate-config` 编译器定义，见 [YAML 配置语法](YAML_CONFIG_SYNTAX.md)。仓库协议只在其上增加分发所需的命名、大小、完整性和跨平台安全约束。
 
@@ -80,15 +80,15 @@ config.yaml
 
 - 相对地址解析、HTTP redirect、最终响应来源、网络访问和 SHA-256 比对属于安装流程；协议校验只约束 index 中的 `download_url` 文本；
 - ZIP 条目读取、解压和落盘安全属于安装流程；
-- `config.yaml` 与 termination 的模拟语义属于 `gachasimulate-config` 编译器；
-- index、manifest 和文件集合的协议限制属于 `gachasimulate-config-store` 协议校验。
+- `config.yaml` 与 termination 的模拟语义，以及 index、manifest 和文件集合的纯协议校验（`read_repository_index`、`read_repository_manifest`、`validate_config_package`）属于 `gachasimulate-config`；
+- HTTPS 下载、ZIP 解压、事务性安装、`.store.lock` 根目录锁与本地目录扫描属于 `gachasimulate-config-store`。
 
 ## 修改检查
 
 修改本协议时同步检查：
 
-- `crates/gachasimulate-config-store` 的协议校验、安装流程与行为测试；
-- `crates/gachasimulate-config` 共享的 manifest 语法；
+- `crates/gachasimulate-config` 的 manifest 语法、纯协议校验（`read_repository_index`、`read_repository_manifest`、`validate_config_package`）与行为测试；
+- `crates/gachasimulate-config-store` 的 HTTPS 下载、ZIP 解压、事务性安装、`.store.lock` 与本地扫描测试；
 - Tauri 桌面配置仓库命令与工作台行为测试；
 - index 与配置仓库 CI 的生成和确定性检查；
 - `format_version`、兼容策略以及正式配置仓库是否需要同步迁移。
