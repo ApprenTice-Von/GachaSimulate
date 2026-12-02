@@ -1,10 +1,13 @@
-import { WorkbenchIcon } from "../components/WorkbenchIcon";
 import { ExternalLink, Monitor, Moon, Settings, Sun } from "lucide-react";
 import { useState } from "react";
 import { app_info, type AppLink } from "../../shared/app_info";
+import { AlertBanner } from "../components/AlertBanner";
 import { Button } from "../components/Button";
-import type { WorkbenchTheme } from "../theme";
+import { PageHeader } from "../components/PageHeader";
+import { Panel } from "../components/Panel";
+import { WorkbenchIcon } from "../components/WorkbenchIcon";
 import type { TauriDesktopClient } from "../desktop_client";
+import type { WorkbenchTheme } from "../theme";
 
 const links: Array<{ id: AppLink; label: string }> = [
   { id: "project", label: "项目主页" },
@@ -39,30 +42,20 @@ export function TauriSettingsPage({
       className="renderer-placeholder settings-page"
       aria-labelledby="settings-title"
     >
-      <header className="page-heading">
-        <div className="renderer-placeholder-mark">
-          <WorkbenchIcon icon={Settings} aria-hidden="true" size={24} />
-        </div>
-        <div>
-          <p className="renderer-eyebrow">PREFERENCES</p>
-          <h1 className="page-title" id="settings-title">
-            设置
-          </h1>
-        </div>
-      </header>
+      <PageHeader
+        icon={Settings}
+        eyebrow="PREFERENCES"
+        title="设置"
+        title_id="settings-title"
+      />
       <div className="settings-body">
-        <section
-          className="instrument-panel settings-panel"
+        <Panel
+          className="settings-panel"
           aria-labelledby="appearance-title"
+          kicker="APPEARANCE"
+          title="外观"
+          title_id="appearance-title"
         >
-          <header className="panel-heading">
-            <div>
-              <p className="panel-kicker">APPEARANCE</p>
-              <h2 className="panel-title" id="appearance-title">
-                外观
-              </h2>
-            </div>
-          </header>
           <div className="settings-appearance">
             <div>
               <h3 className="settings-label">工作台主题</h3>
@@ -84,7 +77,7 @@ export function TauriSettingsPage({
                     checked={theme === value}
                     onChange={() => on_theme(value)}
                   />
-                  <WorkbenchIcon icon={Icon} aria-hidden="true" size={18} />
+                  <WorkbenchIcon icon={Icon} aria-hidden="true" size={15} />
                   <span>{label}</span>
                 </label>
               ))}
@@ -93,24 +86,15 @@ export function TauriSettingsPage({
           <p className="settings-description settings-theme-note">
             主题仅用于工作台。结果图表与导出素材始终使用深色。
           </p>
-          {theme_error && (
-            <p role="alert" className="simulation-error">
-              {theme_error}
-            </p>
-          )}
-        </section>
-        <section
-          className="instrument-panel settings-panel"
+          {theme_error && <AlertBanner>{theme_error}</AlertBanner>}
+        </Panel>
+        <Panel
+          className="settings-panel"
           aria-labelledby="software-title"
+          kicker="APPLICATION"
+          title="软件信息"
+          title_id="software-title"
         >
-          <header className="panel-heading">
-            <div>
-              <p className="panel-kicker">APPLICATION</p>
-              <h2 className="panel-title" id="software-title">
-                软件信息
-              </h2>
-            </div>
-          </header>
           <h3 className="settings-app-name">{app_info.name}</h3>
           <p className="settings-description">
             可配置的 Monte Carlo
@@ -138,17 +122,13 @@ export function TauriSettingsPage({
                 <WorkbenchIcon
                   icon={ExternalLink}
                   aria-hidden="true"
-                  size={15}
+                  size={13}
                 />
               </Button>
             ))}
           </div>
-          {link_error && (
-            <p role="alert" className="simulation-error">
-              {link_error}
-            </p>
-          )}
-        </section>
+          {link_error && <AlertBanner>{link_error}</AlertBanner>}
+        </Panel>
       </div>
     </section>
   );

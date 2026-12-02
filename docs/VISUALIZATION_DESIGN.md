@@ -21,11 +21,11 @@
 
 共享颜色、字体和画布 token 由 [Visualization tokens](../src/visualize/styles/tokens.css) 与 [Canvas 2D theme](../src/visualize/canvas/theme.ts) 维护，CSS 样式统一限定在 `.visualize-scope`。图表预览、正式画面与导出共用同一套 [Canvas 2D 场景](../src/visualize/canvas/scene.ts)，Preview 仅按可用空间缩放共享 CDF 设计坐标，不独立维护颜色、字体、刻度、marker 或 compact 样式。
 
-Workbench 主题与组件规范见 [Workbench Design](WORKBENCH_DESIGN.md)；[Workbench 样式](../src/renderer/styles.css) 的 scope 在 `.visualize-scope` 边界停止匹配。[foundation](../src/styles/foundation.css) 加载共享字号，并提供字体资源、box-sizing、基础 reset 和控件字体继承。导出使用独立的 3840×2160 离屏 Canvas 渲染，不经过交互宿主缩放。具体色值、间距和组件尺寸不在本文维护第二份清单。
+Workbench 主题与组件规范见 [Workbench Design](WORKBENCH_DESIGN.md)；[Workbench 样式入口](../src/renderer/styles/index.css) 的 scope 在 `.visualize-scope` 边界停止匹配。[foundation](../src/styles/foundation.css) 提供字体资源、box-sizing、基础 reset 和控件字体继承。导出使用独立的 3840×2160 离屏 Canvas 渲染，不经过交互宿主缩放。具体色值、间距和组件尺寸不在本文维护第二份清单。
 
 ### 字体与数值排版
 
-图表预览、结果画面和导出使用相同的字体。中文使用思源黑体 Regular、Medium、Bold，数字与标识符使用 JetBrains Mono Regular、SemiBold，并关闭编程连字。标题、正文、刻度和标记引用工作台共用的[字号层级](../src/styles/typography.css)，大数字使用其中的 `value`、`reading` 和 `hero`。所有字号按固定倍率换算为画布坐标。
+图表预览、结果画面和导出使用相同的字体。中文使用思源黑体 Regular、Medium、Bold，数字与标识符使用 JetBrains Mono Regular、SemiBold，并关闭编程连字。标题、正文、刻度和标记使用可视化独立的 3840×2160 设计字号层级（由 [Visualization tokens](../src/visualize/styles/tokens.css) 与 [Canvas 2D theme](../src/visualize/canvas/theme.ts) 维护，大数字使用其中的 `value`、`reading` 和 `hero`），与工作台桌面字号解耦。
 
 累计模拟次数、累计结果、统计读数和 CDF 横轴刻度显示完整整数，省略千位分隔符。单位使用思源黑体，字号和字重均低于旁边的数值。
 

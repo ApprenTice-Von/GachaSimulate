@@ -1,4 +1,4 @@
-/* Default Light; settings selects an explicit Workbench theme. */
+/* Workbench design tokens: colors (Light/Dark), typography, spacing, layout geometry. */
 .workbench-host {
   color-scheme: light;
   --workbench-bg: #edf1f5;
@@ -9,6 +9,7 @@
   --workbench-text: #182737;
   --workbench-text-muted: #526477;
   --workbench-text-faint: #687b8e;
+
   /* Card quality and brand accents; separate from action and status roles. */
   --workbench-card-blue: #4583d6;
   --workbench-card-purple: #965fca;
@@ -19,6 +20,7 @@
   --workbench-card-purple-surface: #dec6f5;
   --workbench-card-gold-surface: #f4dfa1;
   --workbench-orbit-track: #9aafc5;
+
   --workbench-primary: #1766d4;
   --workbench-primary-hover: #1052b0;
   --workbench-on-primary: #ffffff;
@@ -97,20 +99,27 @@
 .workbench-host {
   --workbench-font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
   --workbench-font-mono: "JetBrains Mono", SourceHanSansSC, monospace;
+
+  /* Single-scale desktop geometry (logical CSS pixels for 1280x720 baseline). */
   --workbench-radius-button: 6px;
   --workbench-radius-panel: 0px;
   --workbench-radius-scrollbar: 8px;
-  --workbench-selection-stripe: 4px;
+  --workbench-selection-stripe: 3px;
   --workbench-card-stripe-inset: 2px;
-  --desktop-font: var(--font-size-body);
-  --desktop-unit: 1.15px;
 
-  /* Common Workbench spacing; specialized layout geometry stays local. */
-  --workbench-space-xs: calc(var(--desktop-unit) * 7);
-  --workbench-space-sm: calc(var(--desktop-unit) * 10);
-  --workbench-space-md: calc(var(--desktop-unit) * 14);
-  --workbench-space-lg: calc(var(--desktop-unit) * 24);
-  --workbench-control-height: calc(var(--desktop-unit) * 38);
+  --workbench-space-2xs: 4px;
+  --workbench-space-xs: 6px;
+  --workbench-space-sm: 10px;
+  --workbench-space-md: 14px;
+  --workbench-space-lg: 20px;
+
+  --workbench-sidebar-width: 92px;
+  --workbench-page-pad-x: 24px;
+  --workbench-page-pad-y: 20px;
+  --workbench-panel-pad: 16px;
+  --workbench-mark-size: 40px;
+  --workbench-control-height: 32px;
+  --workbench-item-row-height: 34px;
 
   --workbench-font-meta: var(--font-size-meta);
   --workbench-font-content: var(--font-size-content);

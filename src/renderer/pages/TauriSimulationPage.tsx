@@ -1,9 +1,12 @@
-import { WorkbenchIcon } from "../components/WorkbenchIcon";
-import { SimulationOrbit } from "../components/SimulationOrbit";
 import { ChartColumn, FolderOpen, Play, Search } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { AlertBanner } from "../components/AlertBanner";
 import { Button } from "../components/Button";
 import { Field } from "../components/Field";
+import { PageHeader } from "../components/PageHeader";
+import { Panel } from "../components/Panel";
+import { SimulationOrbit } from "../components/SimulationOrbit";
+import { WorkbenchIcon } from "../components/WorkbenchIcon";
 import {
   MAX_DESKTOP_THREADS,
   MAX_RUNS,
@@ -205,35 +208,24 @@ export function TauriSimulationPage({
       className="renderer-placeholder simulation-page"
       aria-labelledby="simulation-title"
     >
-      <header className="page-heading">
-        <div className="renderer-placeholder-mark" aria-hidden="true">
-          <WorkbenchIcon icon={Play} size={20} />
-        </div>
-        <div>
-          <p className="renderer-eyebrow">SIMULATION CONSOLE</p>
-          <h1 className="page-title" id="simulation-title">
-            运行模拟
-          </h1>
-        </div>
-      </header>
+      <PageHeader
+        icon={Play}
+        eyebrow="SIMULATION CONSOLE"
+        title="运行模拟"
+        title_id="simulation-title"
+      />
       <div className="simulation-workbench">
-        <section
-          className="instrument-panel simulation-selection"
+        <Panel
+          className="simulation-selection"
           data-testid="simulation-selection"
+          kicker="输入 / INPUT"
+          title="配置与统计物品"
+          header_extra={<code className="panel-id">{selected?.id ?? "—"}</code>}
         >
-          <div className="panel-heading">
-            <div>
-              <p className="panel-kicker">输入 / INPUT</p>
-              <h2 className="panel-title">配置与统计物品</h2>
-            </div>
-            <code className="panel-id">{selected?.id ?? "—"}</code>
-          </div>
           {loading ? (
             <p>正在扫描配置…</p>
           ) : config_error ? (
-            <p className="simulation-error" role="alert">
-              {config_error}
-            </p>
+            <AlertBanner>{config_error}</AlertBanner>
           ) : configs.length === 0 ? (
             <p>暂无可用配置，请先安装官方配置或选择本地配置目录。</p>
           ) : (
@@ -282,7 +274,7 @@ export function TauriSimulationPage({
                   </small>
                 </div>
                 <label className="item-search">
-                  <WorkbenchIcon icon={Search} aria-hidden="true" size={15} />
+                  <WorkbenchIcon icon={Search} aria-hidden="true" size={14} />
                   <span className="sr-only">搜索统计物品</span>
                   <input
                     autoComplete="off"
@@ -322,21 +314,21 @@ export function TauriSimulationPage({
               </div>
             </>
           )}
-        </section>
+        </Panel>
 
-        <section className="instrument-panel simulation-control">
-          <div className="panel-heading">
-            <div>
-              <p className="panel-kicker">执行 / EXECUTE</p>
-              <h2 className="panel-title">运行控制</h2>
-            </div>
+        <Panel
+          className="simulation-control"
+          kicker="执行 / EXECUTE"
+          title="运行控制"
+          header_extra={
             <span
               className="panel-status status-badge"
               data-status={effective_status}
             >
               {status_labels[effective_status]}
             </span>
-          </div>
+          }
+        >
           <div className="simulation-control-body workbench-scroll-region">
             <div className="simulation-fields">
               <Field className="target-field">
@@ -393,7 +385,7 @@ export function TauriSimulationPage({
                 disabled={!can_start}
                 onClick={() => void start()}
               >
-                <WorkbenchIcon icon={Play} size={16} aria-hidden="true" />
+                <WorkbenchIcon icon={Play} size={14} aria-hidden="true" />
                 {sim.startingLocally ? "正在启动…" : "启动模拟"}
               </Button>
               <Button
@@ -408,9 +400,7 @@ export function TauriSimulationPage({
               </Button>
             </div>
             {displayed_error && (
-              <div className="simulation-error" role="alert">
-                错误：{displayed_error}
-              </div>
+              <AlertBanner>错误：{displayed_error}</AlertBanner>
             )}
             <SimulationOrbit
               status={effective_status}
@@ -432,7 +422,7 @@ export function TauriSimulationPage({
                   >
                     <WorkbenchIcon
                       icon={ChartColumn}
-                      size={16}
+                      size={14}
                       aria-hidden="true"
                     />
                     {result_loading ? "正在载入…" : "查看本次结果"}
@@ -447,7 +437,7 @@ export function TauriSimulationPage({
                   >
                     <WorkbenchIcon
                       icon={FolderOpen}
-                      size={16}
+                      size={14}
                       aria-hidden="true"
                     />
                     打开结果目录
@@ -456,7 +446,7 @@ export function TauriSimulationPage({
               )}
             </div>
           </div>
-        </section>
+        </Panel>
       </div>
     </section>
   );

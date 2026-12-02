@@ -2,7 +2,8 @@ import { ChartColumn } from "lucide-react";
 import type { CurveViewModel } from "../../visualize/data/curve_model";
 import { Button } from "../components/Button";
 import { CanvasChartPreview } from "../components/CanvasChartPreview";
-import { WorkbenchIcon } from "../components/WorkbenchIcon";
+import { PageHeader } from "../components/PageHeader";
+import { Panel } from "../components/Panel";
 
 export function TauriChartPreviewPage({
   data,
@@ -13,25 +14,21 @@ export function TauriChartPreviewPage({
 }) {
   return (
     <section className="renderer-placeholder chart-preview-page">
-      <header className="page-heading chart-preview-header">
-        <div className="renderer-placeholder-mark" aria-hidden="true">
-          <WorkbenchIcon icon={ChartColumn} size={20} />
-        </div>
-        <h1 className="page-title">图表预览</h1>
-        <Button variant="secondary" onClick={on_return}>
-          返回完整画面
-        </Button>
-      </header>
-      <section
-        className="instrument-panel result-cdf-preview"
+      <PageHeader
+        icon={ChartColumn}
+        title="图表预览"
+        actions={
+          <Button variant="secondary" onClick={on_return}>
+            返回完整画面
+          </Button>
+        }
+      />
+      <Panel
+        className="result-cdf-preview"
         data-testid="result-cdf-preview"
+        kicker="CDF"
+        title="模拟结果分布"
       >
-        <div className="panel-heading">
-          <div>
-            <p className="panel-kicker">CDF</p>
-            <h2 className="panel-title">模拟结果分布</h2>
-          </div>
-        </div>
         <dl className="preview-summary">
           <div>
             <dt>结果指标</dt>
@@ -58,7 +55,7 @@ export function TauriChartPreviewPage({
         <div className="result-cdf-chart workbench-scroll-region">
           <CanvasChartPreview data={data} />
         </div>
-      </section>
+      </Panel>
     </section>
   );
 }

@@ -1,7 +1,8 @@
-import { WorkbenchIcon } from "../components/WorkbenchIcon";
 import { Store } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { AlertBanner } from "../components/AlertBanner";
 import { Button } from "../components/Button";
+import { PageHeader } from "../components/PageHeader";
 import type {
   ConfigRepositoryState,
   RepositoryConfig,
@@ -193,17 +194,12 @@ export function TauriConfigRepositoryPage({
       className="renderer-placeholder repository-page"
       aria-labelledby="config-repository-title"
     >
-      <header className="page-heading repository-header">
-        <div className="renderer-placeholder-mark" aria-hidden="true">
-          <WorkbenchIcon icon={Store} size={20} />
-        </div>
-        <div>
-          <p className="renderer-eyebrow">CONFIGURATION CATALOG</p>
-          <h1 className="page-title" id="config-repository-title">
-            配置仓库
-          </h1>
-        </div>
-      </header>
+      <PageHeader
+        icon={Store}
+        eyebrow="CONFIGURATION CATALOG"
+        title="配置仓库"
+        title_id="config-repository-title"
+      />
 
       <div
         className="repository-source-switch"
@@ -282,14 +278,12 @@ export function TauriConfigRepositoryPage({
         )}
       </div>
       {source === "official" && (official_error || state?.sourceError) && (
-        <div className="simulation-error" role="alert">
+        <AlertBanner>
           {official_error ?? `官方目录：${state?.sourceError}`}
-        </div>
+        </AlertBanner>
       )}
       {source === "local" && local_error && (
-        <div className="simulation-error" role="alert">
-          {local_error}
-        </div>
+        <AlertBanner>{local_error}</AlertBanner>
       )}
 
       {source === "official" ? (
@@ -374,11 +368,7 @@ export function TauriConfigRepositoryPage({
             </div>
             <span>{state?.localConfigs.length ?? 0} 项</span>
           </div>
-          {state?.localError && (
-            <div className="simulation-error" role="alert">
-              {state.localError}
-            </div>
-          )}
+          {state?.localError && <AlertBanner>{state.localError}</AlertBanner>}
           <div className="local-config-list workbench-scroll-region">
             {state?.localConfigs.map((config) => (
               <span key={config.id}>

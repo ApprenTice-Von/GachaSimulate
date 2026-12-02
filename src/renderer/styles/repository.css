@@ -1,0 +1,263 @@
+@scope (.workbench-host) to (.visualize-scope) {
+  .repository-page {
+    gap: var(--workbench-space-sm);
+    justify-content: flex-start;
+    margin-inline: auto;
+  }
+
+  .repository-page .page-heading {
+    margin-bottom: var(--workbench-space-2xs);
+  }
+
+  .repository-source-switch {
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--workbench-space-xs);
+  }
+
+  .repository-overview {
+    align-items: center;
+    background: var(--workbench-surface);
+    border: 1px solid var(--workbench-border);
+    display: grid;
+    flex-shrink: 0;
+    gap: var(--workbench-space-md);
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: var(--workbench-space-xs) var(--workbench-space-md);
+  }
+
+  .repository-overview--local {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .repository-overview dl {
+    display: flex;
+    margin: 0;
+  }
+
+  .repository-overview dl > div {
+    align-items: baseline;
+    border-right: 1px solid var(--workbench-border);
+    display: flex;
+    gap: var(--workbench-space-xs);
+    padding: 0 var(--workbench-space-md);
+  }
+
+  .repository-overview dl > div:first-child {
+    padding-left: 0;
+  }
+
+  .repository-overview dt {
+    color: var(--workbench-text-faint);
+    font-size: var(--workbench-font-meta);
+  }
+
+  .repository-overview dd {
+    color: var(--workbench-text);
+    font-family: var(--workbench-font-mono);
+    font-size: var(--workbench-font-heading);
+    margin: 0;
+  }
+
+  .repository-status {
+    color: var(--workbench-text-muted);
+    font-size: var(--workbench-font-meta);
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .repository-overview-directory {
+    color: var(--workbench-text-muted);
+    font-family: var(--workbench-font-mono);
+    font-size: var(--workbench-font-meta);
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .repository-source {
+    background: var(--workbench-surface);
+    border: 1px solid var(--workbench-border);
+    border-radius: var(--workbench-radius-panel);
+    box-sizing: border-box;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: var(--workbench-space-sm);
+    min-height: 0;
+    padding: var(--workbench-space-md);
+    width: 100%;
+  }
+
+  .repository-source-heading,
+  .repository-card-title,
+  .repository-card-actions {
+    align-items: center;
+    display: flex;
+  }
+
+  .repository-source-heading {
+    flex-shrink: 0;
+    justify-content: space-between;
+  }
+
+  .repository-source-heading > div {
+    align-items: center;
+    display: flex;
+    gap: var(--workbench-space-sm);
+  }
+
+  .repository-source-heading > span {
+    color: var(--workbench-text-muted);
+    font-size: var(--workbench-font-meta);
+  }
+
+  .repository-source h2 {
+    color: var(--workbench-text);
+    font-size: var(--workbench-font-heading);
+    font-weight: 500;
+    margin: 0;
+  }
+
+  .source-badge {
+    border-left: 3px solid var(--workbench-border-strong);
+    color: var(--workbench-text-muted);
+    font-size: var(--workbench-font-meta);
+    letter-spacing: 0.08em;
+    padding-left: var(--workbench-space-xs);
+  }
+
+  /* Single-scale layout: always four columns for official and local lists. */
+  .repository-list {
+    align-content: start;
+    display: grid;
+    flex: 1;
+    gap: var(--workbench-space-sm);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .repository-card {
+    --workbench-card-status: var(--workbench-text-faint);
+    background: var(--workbench-surface-muted);
+    border: 1px solid var(--workbench-border);
+    border-left: 3px solid var(--workbench-card-status);
+    border-radius: var(--workbench-radius-panel);
+    box-shadow: inset var(--workbench-card-stripe-inset) 0
+      var(--workbench-card-status);
+    display: grid;
+    gap: var(--workbench-space-sm);
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 86px;
+    min-width: 0;
+    padding: var(--workbench-space-sm) 12px;
+  }
+
+  .repository-card > div:first-child {
+    min-width: 0;
+  }
+
+  .repository-card[data-status="available"] {
+    --workbench-card-status: var(--workbench-primary);
+  }
+
+  .repository-card[data-status="installed"] {
+    --workbench-card-status: var(--workbench-success);
+  }
+
+  .repository-card[data-status="update_available"] {
+    --workbench-card-status: var(--workbench-warning);
+  }
+
+  .repository-card-title {
+    flex-wrap: wrap;
+    gap: var(--workbench-space-xs);
+  }
+
+  .repository-card h3 {
+    color: var(--workbench-text);
+    font-size: var(--workbench-font-body);
+    font-weight: 500;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .repository-card-title span {
+    border: 1px solid var(--workbench-card-status);
+    color: var(--workbench-card-status);
+    font-size: 11px;
+    line-height: 1.2;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+
+  .repository-card code,
+  .local-config-list code {
+    color: var(--workbench-text-faint);
+    display: block;
+    font-size: var(--workbench-font-meta);
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .repository-card p,
+  .repository-empty {
+    color: var(--workbench-text-muted);
+    font-size: var(--workbench-font-meta);
+    line-height: 1.45;
+    margin: var(--workbench-space-xs) 0 0;
+    overflow-wrap: anywhere;
+  }
+
+  .repository-empty {
+    grid-column: 1 / -1;
+  }
+
+  .repository-card-actions {
+    align-self: center;
+    flex-direction: column;
+    gap: var(--workbench-space-2xs);
+  }
+
+  .repository-action {
+    min-height: 28px;
+    min-width: 48px;
+    padding: 4px 8px;
+  }
+
+  .local-config-list {
+    align-content: start;
+    display: grid;
+    flex: 1;
+    gap: var(--workbench-space-xs);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .local-config-list > span {
+    background: var(--workbench-surface);
+    border: 1px solid var(--workbench-border);
+    border-radius: var(--workbench-radius-panel);
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    padding: var(--workbench-space-xs) var(--workbench-space-sm);
+  }
+
+  .local-config-list strong {
+    color: var(--workbench-text);
+    font-size: var(--workbench-font-content);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

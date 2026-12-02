@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { EditableFieldRectMap } from "../../visualize/canvas";
 import type { DisplayField } from "../../visualize/types/display_config";
+import { AlertBanner } from "../components/AlertBanner";
 import { Button } from "../components/Button";
 import { CanvasSceneViewport } from "../components/CanvasSceneViewport";
 import { ResultLoadPanel } from "../components/ResultLoadPanel";
@@ -266,11 +267,7 @@ export function TauriResultVisualizePage({
         {!editing && (status || error) && (
           <div className="result-visualize-feedback">
             {status && <p role="status">{status}</p>}
-            {error && (
-              <p className="simulation-error" role="alert">
-                错误：{error}
-              </p>
-            )}
+            {error && <AlertBanner>错误：{error}</AlertBanner>}
           </div>
         )}
       </section>

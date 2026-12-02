@@ -47,35 +47,16 @@
 
   --font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", SourceHanSansSC, monospace;
-  /* Convert the shared desktop scale to the fixed 3840 x 2160 design canvas. */
-  --visualize-type-scale: 2;
-  --visualize-font-meta: calc(
-    var(--font-size-meta) * var(--visualize-type-scale)
-  );
-  --visualize-font-content: calc(
-    var(--font-size-content) * var(--visualize-type-scale)
-  );
-  --visualize-font-body: calc(
-    var(--font-size-body) * var(--visualize-type-scale)
-  );
-  --visualize-font-heading: calc(
-    var(--font-size-heading) * var(--visualize-type-scale)
-  );
-  --visualize-font-title: calc(
-    var(--font-size-title) * var(--visualize-type-scale)
-  );
-  --visualize-font-value: calc(
-    var(--font-size-value) * var(--visualize-type-scale)
-  );
-  --visualize-font-display: calc(
-    var(--font-size-display) * var(--visualize-type-scale)
-  );
-  --visualize-font-reading: calc(
-    var(--font-size-reading) * var(--visualize-type-scale)
-  );
-  --visualize-font-hero: calc(
-    var(--font-size-hero) * var(--visualize-type-scale)
-  );
+  /* Fixed 3840 x 2160 design-canvas font scale; decoupled from Workbench desktop tokens. */
+  --visualize-font-meta: 30px;
+  --visualize-font-content: 36px;
+  --visualize-font-body: 40px;
+  --visualize-font-heading: 46px;
+  --visualize-font-title: 64px;
+  --visualize-font-value: 72px;
+  --visualize-font-display: 96px;
+  --visualize-font-reading: 128px;
+  --visualize-font-hero: 144px;
   --radius-card: 0px;
   --radius-button: 2px;
 }

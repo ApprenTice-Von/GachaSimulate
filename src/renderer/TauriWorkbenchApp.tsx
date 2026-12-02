@@ -7,6 +7,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { AlertBanner } from "./components/AlertBanner";
+import { Button } from "./components/Button";
 import { ResultErrorBoundary } from "./components/ResultErrorBoundary";
 import { WorkbenchIcon } from "./components/WorkbenchIcon";
 import type { TauriDesktopClient } from "./desktop_client";
@@ -35,17 +37,17 @@ const nav_pages: Array<{
   {
     id: "simulation",
     label: "运行模拟",
-    icon: <WorkbenchIcon icon={Play} aria-hidden="true" size={18} />,
+    icon: <WorkbenchIcon icon={Play} aria-hidden="true" size={16} />,
   },
   {
     id: "config-repository",
     label: "配置仓库",
-    icon: <WorkbenchIcon icon={Store} aria-hidden="true" size={18} />,
+    icon: <WorkbenchIcon icon={Store} aria-hidden="true" size={16} />,
   },
   {
     id: "result-visualize",
     label: "结果可视化",
-    icon: <WorkbenchIcon icon={BarChart3} aria-hidden="true" size={18} />,
+    icon: <WorkbenchIcon icon={BarChart3} aria-hidden="true" size={16} />,
   },
 ];
 
@@ -140,7 +142,7 @@ export function TauriWorkbenchApp({
                 <WorkbenchIcon
                   icon={PanelsTopLeft}
                   aria-hidden="true"
-                  size={24}
+                  size={20}
                 />
                 <span>工作台</span>
               </p>
@@ -175,7 +177,7 @@ export function TauriWorkbenchApp({
                 type="button"
                 onClick={() => set_active_page("settings")}
               >
-                <WorkbenchIcon icon={Settings} aria-hidden="true" size={18} />
+                <WorkbenchIcon icon={Settings} aria-hidden="true" size={16} />
                 <span className="renderer-nav-copy">
                   <strong>设置</strong>
                 </span>
@@ -184,16 +186,17 @@ export function TauriWorkbenchApp({
           </aside>
           <main className="renderer-main">
             {shutdown_error && (
-              <div className="simulation-error" role="alert">
+              <AlertBanner className="shell-shutdown-alert">
                 <span>无法关闭应用：{shutdown_error}</span>
-                <button
+                <Button
                   type="button"
-                  className="button button-ghost"
+                  variant="ghost"
+                  size="compact"
                   onClick={() => set_shutdown_error(null)}
                 >
                   知道了
-                </button>
-              </div>
+                </Button>
+              </AlertBanner>
             )}
             <div className="renderer-content">
               <TauriSimulationPage

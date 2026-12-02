@@ -11,7 +11,7 @@ export function WorkbenchIcon({
   style,
   ...props
 }: WorkbenchIconProps) {
-  const length = `calc(var(--desktop-unit) * ${size})`;
+  const length = `${size}px`;
   return (
     <Icon {...props} style={{ ...style, width: length, height: length }} />
   );

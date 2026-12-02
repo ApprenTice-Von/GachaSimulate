@@ -1,6 +1,7 @@
-import { WorkbenchIcon } from "./WorkbenchIcon";
 import { FolderOpen } from "lucide-react";
+import { AlertBanner } from "./AlertBanner";
 import { Button } from "./Button";
+import { WorkbenchIcon } from "./WorkbenchIcon";
 
 export function ResultLoadPanel({
   description,
@@ -22,7 +23,7 @@ export function ResultLoadPanel({
         <h1>载入模拟结果</h1>
         <p>{description}</p>
         <Button type="button" disabled={loading} onClick={on_select}>
-          <WorkbenchIcon icon={FolderOpen} size={16} aria-hidden="true" />
+          <WorkbenchIcon icon={FolderOpen} size={14} aria-hidden="true" />
           {loading ? "正在载入…" : "选择 GSR"}
         </Button>
         {status && (
@@ -31,9 +32,7 @@ export function ResultLoadPanel({
           </p>
         )}
         {error && (
-          <p className="simulation-error result-load-error" role="alert">
-            错误：{error}
-          </p>
+          <AlertBanner className="result-load-error">错误：{error}</AlertBanner>
         )}
       </div>
     </div>
