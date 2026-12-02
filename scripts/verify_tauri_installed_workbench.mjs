@@ -776,7 +776,7 @@ exit 0
         .locator('[data-testid="visualize-root"][data-animation-state="idle"]')
         .waitFor({ timeout: 10_000 });
 
-      // 3b. Inline edit all 6 fields -> blur saves atomically -> verify sidecar
+      // 3b. Inline edit all 6 fields -> explicit save on 完成编辑 -> verify sidecar
       await second.page.getByRole("button", { name: "编辑" }).click();
       const titleInput = second.page.getByRole("textbox", {
         name: "标题",
@@ -799,6 +799,11 @@ exit 0
       await second.page
         .getByRole("textbox", { name: "说明", exact: true })
         .fill("原位编辑保存并重开恢复验收说明。");
+      const sidecarPath = editedGsrPath.replace(/\.gsr$/i, ".visualize.json");
+      assert.ok(
+        !existsSync(sidecarPath),
+        "Sidecar must not be written before explicit Save / 完成编辑",
+      );
       if (captureDir) {
         await second.page.screenshot({
           path: path.join(captureDir, "installed-edit.png"),
@@ -810,7 +815,6 @@ exit 0
         .waitFor({ timeout: 10_000 });
 
       // Verify sidecar file persisted on disk
-      const sidecarPath = editedGsrPath.replace(/\.gsr$/i, ".visualize.json");
       const savedSidecar = JSON.parse(await fs.readFile(sidecarPath, "utf8"));
       assert.equal(
         savedSidecar.title,
@@ -834,7 +838,7 @@ exit 0
           path: path.join(captureDir, "installed-preview.png"),
         });
       }
-      await second.page.getByRole("button", { name: "返回完整画面" }).click();
+      await second.page.getByRole("button", { name: "完整画面" }).click();
       await second.page
         .locator('[data-testid="visualize-canvas"]')
         .waitFor({ timeout: 10_000 });
@@ -1020,7 +1024,7 @@ exit 0
         if (bg) bg.removeAttribute("inert");
         const navBtn = Array.from(
           document.querySelectorAll("button.renderer-nav-button"),
-        ).find((el) => el.textContent?.includes("运行模拟"));
+        ).find((el) => el.getAttribute("aria-label")?.includes("运行模拟"));
         if (!navBtn) throw new Error("Simulation nav button not found");
         navBtn.click();
       });

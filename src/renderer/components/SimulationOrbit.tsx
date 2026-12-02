@@ -56,14 +56,15 @@ export function SimulationOrbit({
     : status === "running" && current === 0
       ? labels.starting
       : labels[status];
+  const show_stage_text = status !== "idle" && status !== "completed";
   const star = "M0 -24 Q5 -5 22 0 Q5 5 0 26 Q-5 5 -22 0 Q-5 -5 0 -24Z";
   const orbit = (front: boolean) => (
     <g clipPath={`url(#${id}-${front ? "front" : "back"})`}>
       <ellipse
         cx="220"
-        cy="211"
+        cy="192"
         rx="107"
-        ry="31"
+        ry="30"
         fill="none"
         stroke="var(--workbench-orbit-track)"
         strokeWidth="3"
@@ -88,7 +89,7 @@ export function SimulationOrbit({
         aria-valuenow={percent}
         aria-valuetext={`${text}，${progress?.completed ?? 0} / ${progress?.total ?? 0} 次`}
       />
-      <svg viewBox="0 0 440 420" aria-hidden="true" focusable="false">
+      <svg viewBox="0 0 440 426" aria-hidden="true" focusable="false">
         <defs>
           <OrbitOctahedron id={`${id}-octahedron`} moving={moving} />
           <linearGradient id={`${id}-foil`} x1="0" y1="0" x2="1" y2="0.8">
@@ -128,10 +129,10 @@ export function SimulationOrbit({
             </linearGradient>
           ))}
           <clipPath id={`${id}-back`}>
-            <rect width="440" height="211" />
+            <rect width="440" height="192" />
           </clipPath>
           <clipPath id={`${id}-front`}>
-            <rect y="211" width="440" height="209" />
+            <rect y="192" width="440" height="234" />
           </clipPath>
         </defs>
         <circle className="orbit-ring-track" cx="220" cy="200" r="148" />
@@ -160,7 +161,7 @@ export function SimulationOrbit({
           key={status === "starting" ? "starting" : "rest"}
         >
           {cards.map(({ color, angle }) => (
-            <g key={color} transform={`rotate(${angle} 220 264)`}>
+            <g key={color} transform={`rotate(${angle} 220 240)`}>
               <g
                 className={
                   status === "starting" ? "orbit-card-enter" : undefined
@@ -168,25 +169,25 @@ export function SimulationOrbit({
               >
                 <rect
                   x="177"
-                  y="125"
+                  y="108"
                   width="86"
-                  height="139"
+                  height="132"
                   fill={`url(#${id}-${color}-face)`}
                   stroke={`var(--workbench-card-${color})`}
                   strokeWidth="3"
                 />
                 <rect
                   x="183"
-                  y="131"
+                  y="114"
                   width="74"
-                  height="127"
+                  height="120"
                   fill={color === "gold" ? `url(#${id}-foil)` : "none"}
                   stroke={`var(--workbench-card-${color})`}
                   strokeWidth="1"
                 />
                 <path
                   d={star}
-                  transform="translate(220 194)"
+                  transform="translate(220 174)"
                   fill={`var(--workbench-card-${color})`}
                 />
               </g>
@@ -194,17 +195,19 @@ export function SimulationOrbit({
           ))}
         </g>
         {orbit(true)}
-        <text className="orbit-percent" x="220" y="309">
+        <text className="orbit-percent" x="220" y="304">
           {percent.toFixed(0)}%
         </text>
-        <text className="orbit-count" x="220" y="370">
+        <text className="orbit-count" x="220" y="376">
           {progress
             ? `${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()} 次`
             : "等待启动"}
         </text>
-        <text className="orbit-status" x="220" y="402">
-          {text}
-        </text>
+        {show_stage_text && (
+          <text className="orbit-status" x="220" y="404">
+            {text}
+          </text>
+        )}
       </svg>
     </div>
   );

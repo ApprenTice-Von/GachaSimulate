@@ -1,4 +1,4 @@
-import { FolderOpen } from "lucide-react";
+import { BarChart3, FolderOpen } from "lucide-react";
 import { AlertBanner } from "./AlertBanner";
 import { Button } from "./Button";
 import { WorkbenchIcon } from "./WorkbenchIcon";
@@ -19,7 +19,9 @@ export function ResultLoadPanel({
   return (
     <div className="result-load-state" data-testid="result-load-state">
       <div className="instrument-panel result-load-panel">
-        <p className="panel-kicker">GSR WORKFLOW</p>
+        <div className="result-load-icon" aria-hidden="true">
+          <WorkbenchIcon icon={BarChart3} size={24} />
+        </div>
         <h1>载入模拟结果</h1>
         <p>{description}</p>
         <Button type="button" disabled={loading} onClick={on_select}>

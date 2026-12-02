@@ -1,14 +1,17 @@
 /* Workbench design tokens: colors (Light/Dark), typography, spacing, layout geometry. */
 .workbench-host {
   color-scheme: light;
-  --workbench-bg: #edf1f5;
+  --workbench-bg: #eef0f4;
   --workbench-surface: #ffffff;
-  --workbench-surface-muted: #f5f7fa;
-  --workbench-border: #dce3eb;
-  --workbench-border-strong: #bcc8d6;
-  --workbench-text: #182737;
-  --workbench-text-muted: #526477;
-  --workbench-text-faint: #687b8e;
+  --workbench-surface-muted: #f6f7f9;
+  --workbench-surface-elevated: #e9ecf1;
+  --workbench-border-subtle: #e3e6ec;
+  --workbench-border: #d2d7df;
+  --workbench-border-strong: #b4bbc7;
+  --workbench-border-control: #8c95a4;
+  --workbench-text: #14161c;
+  --workbench-text-muted: #454c5a;
+  --workbench-text-faint: #677080;
 
   /* Card quality and brand accents; separate from action and status roles. */
   --workbench-card-blue: #4583d6;
@@ -21,41 +24,54 @@
   --workbench-card-gold-surface: #f4dfa1;
   --workbench-orbit-track: #9aafc5;
 
-  --workbench-primary: #1766d4;
-  --workbench-primary-hover: #1052b0;
+  --workbench-primary: #2b5fd9;
+  --workbench-primary-hover: #234fbd;
   --workbench-on-primary: #ffffff;
-  --workbench-hover: #e8eef5;
-  --workbench-selected-bg: #e8f1ff;
-  --workbench-selected-border: #a6c5ed;
-  --workbench-selected-text: #1758b0;
-  --workbench-focus: var(--workbench-primary);
-  --workbench-link: var(--workbench-primary);
-  --workbench-info: var(--workbench-primary);
-  --workbench-success: #18733b;
-  --workbench-danger: #c62828;
-  --workbench-danger-surface: #fff1f1;
-  --workbench-danger-border: #e8aaaa;
-  --workbench-warning: #946000;
-  --workbench-disabled-bg: #e7edf4;
-  --workbench-disabled-text: #858585;
-  --workbench-disabled-border: #dedede;
+  --workbench-hover: #e9ecf1;
+  --workbench-selected-bg: #e8eefc;
+  --workbench-selected-border: #b7c9f2;
+  --workbench-selected-text: #234fbd;
+  --workbench-focus: #2b5fd9;
+  --workbench-link: #2b5fd9;
+  --workbench-info: #2b5fd9;
+  --workbench-success: #1f8a52;
+  --workbench-warning: #b86e00;
+  --workbench-warning-surface: #fdf3e1;
+  --workbench-danger: #c4352b;
+  --workbench-danger-surface: #fcebea;
+  --workbench-danger-border: #e6b3ae;
+  --workbench-disabled-bg: #eef1f5;
+  --workbench-disabled-text: #949ba8;
+  --workbench-disabled-border: #dce0e7;
   --workbench-input-bg: #ffffff;
-  --workbench-overlay: rgba(0, 0, 0, 0.4);
-  --workbench-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.16);
-  --workbench-scrollbar: #b5b5b5;
-  --workbench-scrollbar-hover: #858585;
+  --workbench-overlay: rgba(8, 10, 16, 0.56);
+  --workbench-shadow-dialog: 0 12px 36px rgba(20, 22, 28, 0.16);
+  --workbench-scrollbar: #b4bbc7;
+  --workbench-scrollbar-hover: #8c95a4;
+
+  --workbench-stage-mat: #e2e5eb;
+  --workbench-stage-outline: #0b0a10;
+  --workbench-stage-cropmark: #8a92a0;
+  --workbench-metric-p50: #9a6f00;
+  --workbench-metric-mean: #7448d0;
+  --workbench-metric-p95: #2367c2;
+  --workbench-metric-neutral: #5f6b7d;
 }
 
 .workbench-host[data-workbench-theme="dark"] {
   color-scheme: dark;
-  --workbench-bg: #101419;
-  --workbench-surface: #191f27;
-  --workbench-surface-muted: #202832;
-  --workbench-border: #303d4b;
-  --workbench-border-strong: #53677b;
-  --workbench-text: #e7edf4;
-  --workbench-text-muted: #b5b5b5;
-  --workbench-text-faint: #999999;
+  --workbench-bg: #0e0d13;
+  --workbench-surface: #17161e;
+  --workbench-surface-muted: #1e1d27;
+  --workbench-surface-elevated: #282634;
+  --workbench-border-subtle: #23212d;
+  --workbench-border: #2f2c3b;
+  --workbench-border-strong: #453f55;
+  --workbench-border-control: #6a6479;
+  --workbench-text: #f2f0f7;
+  --workbench-text-muted: #bdb8cb;
+  --workbench-text-faint: #8f8a9e;
+
   --workbench-card-blue: #659ce4;
   --workbench-card-purple: #b78ae4;
   --workbench-card-gold: #d8b86d;
@@ -65,39 +81,52 @@
   --workbench-card-purple-surface: #433052;
   --workbench-card-gold-surface: #514329;
   --workbench-orbit-track: #596d84;
-  --workbench-primary: #347de0;
-  --workbench-primary-hover: #4890ef;
+
+  --workbench-primary: #366fe2;
+  --workbench-primary-hover: #4b82ee;
   --workbench-on-primary: #ffffff;
-  --workbench-hover: #2c2c2c;
-  --workbench-selected-bg: #1b304c;
-  --workbench-selected-border: #508bd9;
-  --workbench-selected-text: #ffffff;
-  --workbench-focus: #70adff;
-  --workbench-link: #70adff;
-  --workbench-info: #70adff;
-  --workbench-success: #6ecb8d;
-  --workbench-danger: #ff8585;
-  --workbench-danger-surface: #351e1e;
-  --workbench-danger-border: #854444;
-  --workbench-warning: #e5b65c;
-  --workbench-disabled-bg: #292929;
-  --workbench-disabled-text: #858585;
-  --workbench-disabled-border: #393939;
-  --workbench-input-bg: #182737;
-  --workbench-overlay: rgba(0, 0, 0, 0.65);
-  --workbench-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.4);
-  --workbench-scrollbar: #555555;
-  --workbench-scrollbar-hover: #888888;
+  --workbench-hover: #252331;
+  --workbench-selected-bg: #1c2238;
+  --workbench-selected-border: #3d568f;
+  --workbench-selected-text: #8ab4ff;
+  --workbench-focus: #7ea2ff;
+  --workbench-link: #7ea2ff;
+  --workbench-info: #7ea2ff;
+  --workbench-success: #4fd18b;
+  --workbench-warning: #f0b04a;
+  --workbench-warning-surface: #2a2213;
+  --workbench-danger: #ff7a6e;
+  --workbench-danger-surface: #2c1715;
+  --workbench-danger-border: #7c3e3a;
+  --workbench-disabled-bg: #1c1b24;
+  --workbench-disabled-text: #656175;
+  --workbench-disabled-border: #2c2a37;
+  --workbench-input-bg: #121119;
+  --workbench-overlay: rgba(4, 4, 8, 0.72);
+  --workbench-shadow-dialog: 0 12px 36px rgba(0, 0, 0, 0.55);
+  --workbench-scrollbar: #453f55;
+  --workbench-scrollbar-hover: #6a6479;
+
+  --workbench-stage-mat: #08070c;
+  --workbench-stage-outline: #2e2a3a;
+  --workbench-stage-cropmark: #4b4559;
+  --workbench-metric-p50: #f3c45c;
+  --workbench-metric-mean: #b48aff;
+  --workbench-metric-p95: #73b8ff;
+  --workbench-metric-neutral: #9ba7b9;
 }
 
 .workbench-host {
   --workbench-font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
   --workbench-font-mono: "JetBrains Mono", SourceHanSansSC, monospace;
 
-  /* Single-scale desktop geometry (logical CSS pixels for 1280x720 baseline). */
-  --workbench-radius-button: 6px;
+  /* Rectilinear card shape discipline. */
   --workbench-radius-panel: 0px;
-  --workbench-radius-scrollbar: 8px;
+  --workbench-radius-card: 0px;
+  --workbench-radius-badge: 0px;
+  --workbench-radius-button: 2px;
+  --workbench-radius-control: 2px;
+  --workbench-radius-scrollbar: 0px;
   --workbench-selection-stripe: 3px;
   --workbench-card-stripe-inset: 2px;
 
@@ -107,13 +136,16 @@
   --workbench-space-md: 14px;
   --workbench-space-lg: 20px;
 
-  --workbench-sidebar-width: 92px;
-  --workbench-page-pad-x: 24px;
-  --workbench-page-pad-y: 20px;
+  /* Single-scale desktop geometry (logical CSS pixels for 1280x720 baseline). */
+  --workbench-sidebar-width: 56px;
+  --workbench-header-height: 52px;
+  --workbench-inspector-width: 300px;
+  --workbench-page-pad-x: 20px;
+  --workbench-page-pad-y: 16px;
   --workbench-panel-pad: 16px;
-  --workbench-mark-size: 40px;
+  --workbench-mark-size: 32px;
   --workbench-control-height: 32px;
-  --workbench-item-row-height: 34px;
+  --workbench-item-row-height: 46px;
 
   --workbench-font-meta: var(--font-size-meta);
   --workbench-font-content: var(--font-size-content);

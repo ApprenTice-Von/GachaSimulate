@@ -206,10 +206,10 @@ export class TauriResultSessionController {
     });
   };
 
-  discard_failed_draft = async (): Promise<boolean> => {
+  discard_draft = async (): Promise<boolean> => {
     const session = this.session;
     if (
-      !session?.error ||
+      !session ||
       session.pending ||
       this.state.loading ||
       this.state.discarding
@@ -218,10 +218,13 @@ export class TauriResultSessionController {
     }
     this.update({ discarding: true });
     try {
-      await this.client.discardResultDraft({
-        sessionId: session.result.sessionId,
-      });
+      if (session.error) {
+        await this.client.discardResultDraft({
+          sessionId: session.result.sessionId,
+        });
+      }
       session.draft = session.result.fields;
+      session.revision += 1;
       session.error = null;
       this.update({
         draft: session.draft,
@@ -241,6 +244,8 @@ export class TauriResultSessionController {
       this.update({ discarding: false });
     }
   };
+
+  discard_failed_draft = (): Promise<boolean> => this.discard_draft();
 
   save = (): Promise<void> => {
     const session = this.session;

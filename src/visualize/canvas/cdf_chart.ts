@@ -25,7 +25,8 @@ import {
 } from "./theme";
 import { compute_bigint_x_ticks, thin_x_ticks_for_width } from "./ticks";
 
-const Y_CDF_AXIS_TICKS = [0, 0.05, 0.25, 0.5, 0.75, 0.95, 1] as const;
+const Y_LEFT_AXIS_TICKS = [0, 0.25, 0.5, 0.75, 1] as const;
+const Y_REFERENCE_TICKS = [0.05, 0.95] as const;
 
 export interface CanvasMarkerLabelRect {
   readonly left: number;
@@ -487,7 +488,7 @@ export function draw_cdf_chart(
     ctx.fillRect(origin_x, origin_y, width, height);
 
     // Inward 2px border
-    ctx.strokeStyle = VISUALIZE_COLORS.hairline_strong;
+    ctx.strokeStyle = VISUALIZE_COLORS.cdf_border;
     ctx.lineWidth = 2;
     ctx.strokeRect(origin_x + 1, origin_y + 1, width - 2, height - 2);
 
@@ -502,7 +503,7 @@ export function draw_cdf_chart(
       64,
       48,
       4,
-      VISUALIZE_COLORS.cdf_frame,
+      VISUALIZE_COLORS.cdf_corner,
       1,
     );
     draw_corner_brackets(
@@ -515,7 +516,7 @@ export function draw_cdf_chart(
       36,
       24,
       4,
-      VISUALIZE_COLORS.cdf_frame,
+      VISUALIZE_COLORS.cdf_corner,
       0.65,
     );
     ctx.restore();
@@ -534,7 +535,7 @@ export function draw_cdf_chart(
 
     // Frame label ("模拟结果分布" + "累计分布 / CDF")
     const label_y = origin_y + 32;
-    ctx.fillStyle = VISUALIZE_COLORS.rarity_blue;
+    ctx.fillStyle = VISUALIZE_COLORS.section_accent;
     ctx.fillRect(origin_x + 48, label_y + 6, 8, 28);
 
     ctx.font = make_font(500, VISUALIZE_FONT_SIZES.body, "ui");
@@ -551,24 +552,20 @@ export function draw_cdf_chart(
 
     ctx.translate(0, progress.chart_surface.translate_y);
 
-    // Rotated Y-axis title ("累计占比")
-    ctx.save();
-    ctx.translate(origin_x + 80, origin_y + height / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.font = make_font(500, VISUALIZE_FONT_SIZES.heading, "ui");
+    // Horizontal Y-axis title ("累计占比") cleanly above the 100% tick
+    ctx.font = make_font(500, VISUALIZE_FONT_SIZES.meta, "ui");
     ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textAlign = "center";
+    ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    ctx.fillText("累计占比", 0, 0);
-    ctx.restore();
+    ctx.fillText("累计占比", plot.left - 18, plot.top - 58);
 
-    // Dashed Cartesian grid
+    // Dashed Cartesian grid for uniform Y ticks & X ticks
     ctx.save();
     ctx.strokeStyle = VISUALIZE_COLORS.cdf_grid;
     ctx.lineWidth = 2;
     ctx.setLineDash([4, 10]);
 
-    for (const tick of Y_CDF_AXIS_TICKS) {
+    for (const tick of Y_LEFT_AXIS_TICKS) {
       const y = plot.bottom - tick * plot.height;
       ctx.beginPath();
       ctx.moveTo(plot.left, y);
@@ -584,6 +581,32 @@ export function draw_cdf_chart(
     }
     ctx.restore();
 
+    // Subtle full-width dashed reference lines for 5% and 95% + right-side labels
+    ctx.save();
+    ctx.strokeStyle = VISUALIZE_COLORS.cdf_ref_line;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([14, 12]);
+    for (const tick of Y_REFERENCE_TICKS) {
+      const y = plot.bottom - tick * plot.height;
+      ctx.beginPath();
+      ctx.moveTo(plot.left, y);
+      ctx.lineTo(plot.right, y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "mono");
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (const tick of Y_REFERENCE_TICKS) {
+      const y = plot.bottom - tick * plot.height;
+      ctx.fillStyle =
+        tick === 0.95
+          ? "rgba(115, 184, 255, 0.88)"
+          : VISUALIZE_COLORS.text_faint;
+      ctx.fillText(`${Math.round(tick * 100)}%`, plot.right + 16, y);
+    }
+    ctx.restore();
+
     // Axes lines
     ctx.strokeStyle = VISUALIZE_COLORS.hairline_strong;
     ctx.lineWidth = 2;
@@ -594,12 +617,12 @@ export function draw_cdf_chart(
     ctx.lineTo(plot.right, plot.bottom);
     ctx.stroke();
 
-    // Y ticks & labels
+    // Left uniform Y ticks & labels (0%, 25%, 50%, 75%, 100%)
     ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "mono");
     ctx.fillStyle = VISUALIZE_COLORS.text_muted;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    for (const tick of Y_CDF_AXIS_TICKS) {
+    for (const tick of Y_LEFT_AXIS_TICKS) {
       const y = plot.bottom - tick * plot.height;
       ctx.beginPath();
       ctx.moveTo(plot.left - 8, y);
@@ -641,16 +664,13 @@ export function draw_cdf_chart(
     ctx.restore();
   }
 
-  // 3. Observed CDF area fill & staircase curve
+  // 3. Observed CDF area fill (clean flat tint to avoid H.264 8-bit gradient banding)
   const stair_vertices = build_staircase_vertices(data.chart_points, plot);
 
   if (progress.curve_area > 0 && stair_vertices.length >= 2) {
     ctx.save();
     ctx.globalAlpha *= progress.curve_area;
-    const area_grad = ctx.createLinearGradient(0, plot.top, 0, plot.bottom);
-    area_grad.addColorStop(0, "rgba(34, 211, 238, 0.14)");
-    area_grad.addColorStop(1, "rgba(34, 211, 238, 0.015)");
-    ctx.fillStyle = area_grad;
+    ctx.fillStyle = "rgba(34, 211, 238, 0.08)";
 
     ctx.beginPath();
     ctx.moveTo(stair_vertices[0].x, stair_vertices[0].y);
@@ -666,18 +686,15 @@ export function draw_cdf_chart(
     ctx.restore();
   }
 
-  if (progress.curve > 0 && stair_vertices.length > 0) {
-    ctx.save();
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_line;
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.setLineDash([]);
-    stroke_partial_polyline(ctx, stair_vertices, progress.curve);
-    ctx.restore();
-  }
+  // 4. Marker guide lines (drawn BEFORE the main CDF curve so the cyan curve sits cleanly on top)
+  const marker_line_order = build_marker_line_order(
+    marker_views.map((view) => ({ key: view.marker.key, position: view.x })),
+  );
+  const marker_line_index_by_key = new Map(
+    marker_line_order.map((key, idx) => [key, idx]),
+  );
 
-  // 4. MEAN horizontal dashed guide
+  // MEAN horizontal dashed guide
   const mean_view = marker_views.find((v) => v.marker.key === "MEAN");
   if (mean_view && progress.mean_line.opacity > 0) {
     const mean_visual = CANVAS_MARKER_VISUALS[mean_view.marker.weight];
@@ -695,14 +712,6 @@ export function draw_cdf_chart(
     ctx.restore();
   }
 
-  // 5. Marker lines, points/diamond & font-measured labels
-  const marker_line_order = build_marker_line_order(
-    marker_views.map((view) => ({ key: view.marker.key, position: view.x })),
-  );
-  const marker_line_index_by_key = new Map(
-    marker_line_order.map((key, idx) => [key, idx]),
-  );
-
   for (let index = 0; index < marker_views.length; index += 1) {
     const view = marker_views[index];
     const visual = CANVAS_MARKER_VISUALS[view.marker.weight];
@@ -710,9 +719,8 @@ export function draw_cdf_chart(
       marker_line_index_by_key.get(view.marker.key) ?? index,
       view.marker.key,
     );
-    const group_progress = progress.marker_group(view.marker.key);
 
-    // P50 / P95 solid horizontal probability lines
+    // P50 / P95 solid horizontal probability guides
     if (
       (view.marker.key === "P50" || view.marker.key === "P95") &&
       line_progress.opacity > 0
@@ -720,7 +728,7 @@ export function draw_cdf_chart(
       ctx.save();
       ctx.globalAlpha *= visual.opacity * line_progress.opacity * 0.45;
       ctx.strokeStyle = view.color;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 3;
       ctx.setLineDash([]);
       const end_x = plot.left + (view.x - plot.left) * line_progress.scale;
       ctx.beginPath();
@@ -748,8 +756,27 @@ export function draw_cdf_chart(
       ctx.stroke();
       ctx.restore();
     }
+  }
 
-    // Marker point (hollow diamond for MEAN, filled circle for others) & label
+  // 5. Main CDF staircase curve (crisp rectilinear steps on top of guide lines)
+  if (progress.curve > 0 && stair_vertices.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = VISUALIZE_COLORS.cdf_line;
+    ctx.lineWidth = 7;
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "miter";
+    ctx.miterLimit = 2;
+    ctx.setLineDash([]);
+    stroke_partial_polyline(ctx, stair_vertices, progress.curve);
+    ctx.restore();
+  }
+
+  // 6. Marker points/diamond & font-measured labels (on top of the curve)
+  for (let index = 0; index < marker_views.length; index += 1) {
+    const view = marker_views[index];
+    const visual = CANVAS_MARKER_VISUALS[view.marker.weight];
+    const group_progress = progress.marker_group(view.marker.key);
+
     if (group_progress.opacity > 0) {
       ctx.save();
       ctx.globalAlpha *= visual.opacity * group_progress.opacity;
@@ -757,7 +784,7 @@ export function draw_cdf_chart(
       ctx.setLineDash([]);
 
       if (view.marker.key === "MEAN") {
-        const r = visual.point_radius;
+        const r = 15;
         ctx.beginPath();
         ctx.moveTo(view.x, view.y - r);
         ctx.lineTo(view.x + r, view.y);
@@ -767,16 +794,30 @@ export function draw_cdf_chart(
         ctx.fillStyle = VISUALIZE_COLORS.panel;
         ctx.fill();
         ctx.strokeStyle = view.color;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 4.5;
         ctx.stroke();
       } else {
+        const is_key = view.marker.key === "P50" || view.marker.key === "P95";
+        const ring_width = is_key ? 5 : 4;
+        // Outer dark cutout ring for crisp separation against the cyan staircase
+        ctx.beginPath();
+        ctx.arc(
+          view.x,
+          view.y,
+          visual.point_radius + ring_width,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fillStyle = VISUALIZE_COLORS.panel;
+        ctx.fill();
+
         ctx.beginPath();
         ctx.arc(view.x, view.y, visual.point_radius, 0, Math.PI * 2);
         ctx.fillStyle = view.color;
         ctx.fill();
       }
 
-      // Label with outer dark stroke (paint-order: stroke)
+      // Label with thick dark knockout stroke for legibility over grid and curve
       ctx.font = make_font(
         visual.label_font_weight,
         visual.label_font_size,

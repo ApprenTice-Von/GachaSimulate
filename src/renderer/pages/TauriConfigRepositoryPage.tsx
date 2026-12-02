@@ -1,8 +1,9 @@
-import { Store } from "lucide-react";
+import { FolderOpen, RefreshCw, Search, Store } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AlertBanner } from "../components/AlertBanner";
 import { Button } from "../components/Button";
 import { PageHeader } from "../components/PageHeader";
+import { WorkbenchIcon } from "../components/WorkbenchIcon";
 import type {
   ConfigRepositoryState,
   RepositoryConfig,
@@ -29,6 +30,7 @@ const repository_sources = [
   { id: "local", label: "本地目录" },
 ] as const;
 type RepositorySource = (typeof repository_sources)[number]["id"];
+type OfficialFilter = "all" | "installed" | "updateAvailable" | "available";
 
 export function TauriConfigRepositoryPage({
   client,
@@ -44,6 +46,10 @@ export function TauriConfigRepositoryPage({
   >;
 }) {
   const [source, set_source] = useState<RepositorySource>("official");
+  const [official_filter, set_official_filter] =
+    useState<OfficialFilter>("all");
+  const [official_query, set_official_query] = useState("");
+  const [local_query, set_local_query] = useState("");
   const [state, set_state] = useState<ConfigRepositoryState | null>(null);
   const [busy_id, set_busy_id] = useState<string | null>(null);
   const [official_message, set_official_message] =
@@ -177,17 +183,66 @@ export function TauriConfigRepositoryPage({
     }
   };
 
+  const official_configs = state?.official ?? [];
+  const local_configs = state?.localConfigs ?? [];
+
   const repository_counts = {
-    installed:
-      state?.official.filter(({ status }) => status !== "available").length ??
-      0,
-    update:
-      state?.official.filter(({ status }) => status === "updateAvailable")
-        .length ?? 0,
-    available:
-      state?.official.filter(({ status }) => status === "available").length ??
-      0,
+    all: official_configs.length,
+    installed: official_configs.filter(({ status }) => status !== "available")
+      .length,
+    update: official_configs.filter(
+      ({ status }) => status === "updateAvailable",
+    ).length,
+    available: official_configs.filter(({ status }) => status === "available")
+      .length,
   };
+
+  const official_filter_options: Array<{
+    id: OfficialFilter;
+    label: string;
+    count: number;
+  }> = [
+    { id: "all", label: "全部", count: repository_counts.all },
+    { id: "installed", label: "已安装", count: repository_counts.installed },
+    {
+      id: "updateAvailable",
+      label: "可更新",
+      count: repository_counts.update,
+    },
+    { id: "available", label: "可安装", count: repository_counts.available },
+  ];
+
+  const normalized_official_query = official_query.trim().toLowerCase();
+  const filtered_official = official_configs.filter((config) => {
+    if (official_filter === "installed" && config.status === "available") {
+      return false;
+    }
+    if (
+      official_filter === "updateAvailable" &&
+      config.status !== "updateAvailable"
+    ) {
+      return false;
+    }
+    if (official_filter === "available" && config.status !== "available") {
+      return false;
+    }
+    if (!normalized_official_query) return true;
+    return (
+      config.name.toLowerCase().includes(normalized_official_query) ||
+      config.id.toLowerCase().includes(normalized_official_query) ||
+      config.description.toLowerCase().includes(normalized_official_query)
+    );
+  });
+
+  const normalized_local_query = local_query.trim().toLowerCase();
+  const filtered_local = local_configs.filter((config) => {
+    if (!normalized_local_query) return true;
+    return (
+      config.name.toLowerCase().includes(normalized_local_query) ||
+      config.id.toLowerCase().includes(normalized_local_query) ||
+      config.description.toLowerCase().includes(normalized_local_query)
+    );
+  });
 
   return (
     <section
@@ -196,87 +251,135 @@ export function TauriConfigRepositoryPage({
     >
       <PageHeader
         icon={Store}
-        eyebrow="CONFIGURATION CATALOG"
         title="配置仓库"
         title_id="config-repository-title"
+        actions={
+          <div
+            className="repository-source-switch"
+            role="group"
+            aria-label="配置来源"
+          >
+            {repository_sources.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={`repository-source-tab${source === entry.id ? " is-active" : ""}`}
+                aria-pressed={source === entry.id}
+                onClick={() => set_source(entry.id)}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+        }
       />
 
-      <div
-        className="repository-source-switch"
-        role="group"
-        aria-label="配置来源"
-      >
-        {repository_sources.map((entry) => (
-          <Button
-            key={entry.id}
-            variant={source === entry.id ? "primary" : "secondary"}
-            aria-pressed={source === entry.id}
-            onClick={() => set_source(entry.id)}
-          >
-            {entry.label}
-          </Button>
-        ))}
+      <div className={`repository-toolbar repository-toolbar--${source}`}>
+        {source === "official" ? (
+          <>
+            <div
+              className="repository-filter-group"
+              role="group"
+              aria-label="筛选官方配置状态"
+            >
+              {official_filter_options.map((option) => {
+                const active = official_filter === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={`repository-filter-chip${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => set_official_filter(option.id)}
+                  >
+                    <span>{option.label}</span>
+                    <span className="repository-filter-count">
+                      {option.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <label className="repository-search">
+              <WorkbenchIcon icon={Search} aria-hidden="true" size={14} />
+              <span className="sr-only">搜索官方配置</span>
+              <input
+                autoComplete="off"
+                placeholder="搜索配置名称或 ID"
+                type="search"
+                value={official_query}
+                onChange={(event) => set_official_query(event.target.value)}
+              />
+            </label>
+            <div
+              className="repository-status"
+              role="status"
+              title={official_message}
+            >
+              {official_message}
+            </div>
+            <Button
+              variant="secondary"
+              size="compact"
+              disabled={busy_id !== null}
+              onClick={() =>
+                void run("official", "刷新", () =>
+                  client.refreshConfigRepository(true),
+                )
+              }
+            >
+              <WorkbenchIcon icon={RefreshCw} size={14} aria-hidden="true" />
+              刷新官方目录
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="repository-local-count">
+              本地配置 <strong>{local_configs.length}</strong> 项
+            </span>
+            <p
+              className="repository-directory"
+              title={state?.localDirectory ?? undefined}
+            >
+              {state?.localDirectory ?? "尚未选择目录"}
+            </p>
+            <label className="repository-search">
+              <WorkbenchIcon icon={Search} aria-hidden="true" size={14} />
+              <span className="sr-only">搜索本地配置</span>
+              <input
+                autoComplete="off"
+                placeholder="搜索配置名称或 ID"
+                type="search"
+                value={local_query}
+                onChange={(event) => set_local_query(event.target.value)}
+              />
+            </label>
+            {local_message && (
+              <div
+                className="repository-status repository-status--local"
+                role="status"
+                title={local_message}
+              >
+                {local_message}
+              </div>
+            )}
+            <Button
+              variant="secondary"
+              size="compact"
+              disabled={busy_id !== null}
+              onClick={() =>
+                void run("local", "选择目录", () =>
+                  client.selectLocalConfigDirectory(),
+                )
+              }
+            >
+              <WorkbenchIcon icon={FolderOpen} size={14} aria-hidden="true" />
+              选择本地目录
+            </Button>
+          </>
+        )}
       </div>
 
-      <div className={`repository-overview repository-overview--${source}`}>
-        <dl>
-          {source === "official" ? (
-            <>
-              <div>
-                <dt>已安装</dt>
-                <dd>{repository_counts.installed}</dd>
-              </div>
-              <div>
-                <dt>可更新</dt>
-                <dd>{repository_counts.update}</dd>
-              </div>
-              <div>
-                <dt>可安装</dt>
-                <dd>{repository_counts.available}</dd>
-              </div>
-            </>
-          ) : (
-            <div>
-              <dt>配置数</dt>
-              <dd>{state?.localConfigs.length ?? 0}</dd>
-            </div>
-          )}
-        </dl>
-        {source === "local" && (
-          <p
-            className="repository-overview-directory"
-            title={state?.localDirectory ?? undefined}
-          >
-            {state?.localDirectory ?? "尚未选择目录"}
-          </p>
-        )}
-        <div className="repository-status" role="status">
-          {source === "official" ? official_message : local_message}
-        </div>
-        {source === "official" ? (
-          <Button
-            disabled={busy_id !== null}
-            onClick={() =>
-              void run("official", "刷新", () =>
-                client.refreshConfigRepository(true),
-              )
-            }
-          >
-            刷新官方目录
-          </Button>
-        ) : (
-          <Button
-            disabled={busy_id !== null}
-            onClick={() =>
-              void run("local", "选择目录", () =>
-                client.selectLocalConfigDirectory(),
-              )
-            }
-          >
-            选择本地目录
-          </Button>
-        )}
-      </div>
       {source === "official" && (official_error || state?.sourceError) && (
         <AlertBanner>
           {official_error ?? `官方目录：${state?.sourceError}`}
@@ -289,50 +392,37 @@ export function TauriConfigRepositoryPage({
       {source === "official" ? (
         <section
           className="repository-source official-source"
-          aria-labelledby="official-source-title"
+          aria-label="官方目录"
         >
-          <div className="repository-source-heading">
-            <div>
-              <span className="source-badge source-installed">官方配置</span>
-              <h2 id="official-source-title">官方目录</h2>
-            </div>
-            <span>{state?.official.length ?? 0} 项</span>
-          </div>
           <div className="repository-list workbench-scroll-region">
-            {state?.official.length ? (
-              state.official.map((config) => {
+            {filtered_official.length > 0 ? (
+              filtered_official.map((config) => {
                 const status = repository_status[config.status];
+                const is_update = config.status === "updateAvailable";
                 return (
                   <article
                     className="repository-card"
                     data-status={status.cssStatus}
                     key={config.id}
                   >
-                    <div>
+                    <div className="repository-card-body">
                       <div className="repository-card-title">
-                        <h3>{config.name}</h3>
-                        <span>{status.label}</span>
+                        <h3 title={config.name}>{config.name}</h3>
+                        <span className="repository-card-badge">
+                          {status.label}
+                        </span>
                       </div>
-                      <code>{config.id}</code>
-                      <p>{config.description || "暂无说明"}</p>
+                      <code title={config.id}>{config.id}</code>
+                      <p title={config.description || undefined}>
+                        {config.description || "暂无说明"}
+                      </p>
                     </div>
                     <div className="repository-card-actions">
-                      {status.action && (
-                        <Button
-                          className="repository-action"
-                          type="button"
-                          disabled={busy_id !== null}
-                          onClick={() => void action(config)}
-                        >
-                          {busy_id === config.id
-                            ? `${status.action}中…`
-                            : status.action}
-                        </Button>
-                      )}
                       {config.status !== "available" && (
                         <Button
-                          className="repository-action"
-                          variant="secondary"
+                          className="repository-action repository-action--uninstall"
+                          variant="ghost"
+                          size="compact"
                           type="button"
                           disabled={busy_id !== null}
                           onClick={() =>
@@ -347,37 +437,67 @@ export function TauriConfigRepositoryPage({
                           卸载
                         </Button>
                       )}
+                      {status.action && (
+                        <Button
+                          className={`repository-action${is_update ? "" : " repository-action--install"}`}
+                          variant={is_update ? "primary" : "secondary"}
+                          size="compact"
+                          type="button"
+                          disabled={busy_id !== null}
+                          onClick={() => void action(config)}
+                        >
+                          {busy_id === config.id
+                            ? `${status.action}中…`
+                            : status.action}
+                        </Button>
+                      )}
                     </div>
                   </article>
                 );
               })
             ) : (
-              <p className="repository-empty">刷新官方目录以查看可安装配置。</p>
+              <p className="repository-empty">
+                {official_configs.length === 0
+                  ? "刷新官方目录以查看可安装配置。"
+                  : "没有符合当前筛选或搜索条件的配置。"}
+              </p>
             )}
           </div>
         </section>
       ) : (
         <section
           className="repository-source local-source"
-          aria-labelledby="local-source-title"
+          aria-label="本地目录"
         >
-          <div className="repository-source-heading">
-            <div>
-              <span className="source-badge source-local">本地配置</span>
-              <h2 id="local-source-title">本地目录</h2>
-            </div>
-            <span>{state?.localConfigs.length ?? 0} 项</span>
-          </div>
           {state?.localError && <AlertBanner>{state.localError}</AlertBanner>}
           <div className="local-config-list workbench-scroll-region">
-            {state?.localConfigs.map((config) => (
-              <span key={config.id}>
-                <strong>{config.name}</strong>
-                <code>{config.id}</code>
-              </span>
-            ))}
-            {state?.localDirectory && state.localConfigs.length === 0 && (
-              <p className="repository-empty">目录中没有通过校验的配置。</p>
+            {filtered_local.length > 0 ? (
+              filtered_local.map((config) => (
+                <article className="local-config-card" key={config.id}>
+                  <div className="local-config-card-body">
+                    <div className="local-config-card-title">
+                      <strong title={config.name}>{config.name}</strong>
+                      <span className="local-config-badge">本地</span>
+                    </div>
+                    <code title={config.id}>{config.id}</code>
+                    <p title={config.description || undefined}>
+                      {config.description || "本地自定义配置"}
+                    </p>
+                  </div>
+                  <div className="local-config-card-meta">
+                    {config.terminations.length} 个终止条件 ·{" "}
+                    {config.items.length} 个物品
+                  </div>
+                </article>
+              ))
+            ) : (
+              <p className="repository-empty">
+                {!state?.localDirectory
+                  ? "尚未选择本地目录，点击上方“选择本地目录”即可导入本地配置。"
+                  : local_configs.length === 0
+                    ? "目录中没有通过校验的配置。"
+                    : "没有匹配当前搜索条件的本地配置。"}
+              </p>
             )}
           </div>
         </section>

@@ -1,18 +1,24 @@
 @scope (.workbench-host) to (.visualize-scope) {
   .settings-page {
     justify-content: flex-start;
-    margin-inline: auto;
   }
 
   .settings-body {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--workbench-space-md);
     min-height: 0;
     overflow-y: auto;
     scrollbar-color: var(--workbench-scrollbar) transparent;
     scrollbar-width: thin;
+  }
+
+  .settings-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--workbench-space-md);
+    max-width: 820px;
+    width: 100%;
   }
 
   .settings-panel {
@@ -20,18 +26,23 @@
   }
 
   .settings-appearance {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--workbench-space-sm) var(--workbench-space-lg);
-    justify-content: space-between;
+    align-items: start;
+    display: grid;
+    gap: 20px;
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
+  .settings-appearance-meta {
+    display: grid;
+    gap: var(--workbench-space-2xs);
   }
 
   .settings-label,
   .settings-app-name {
+    color: var(--workbench-text);
     font-size: var(--workbench-font-body);
-    font-weight: 500;
-    margin: 0 0 var(--workbench-space-2xs);
+    font-weight: 600;
+    margin: 0;
   }
 
   .settings-app-name {
@@ -48,68 +59,170 @@
   .settings-theme-note {
     color: var(--workbench-text-faint);
     font-size: var(--workbench-font-meta);
-    margin-top: var(--workbench-space-sm);
+    line-height: 1.5;
   }
 
   .settings-theme-options {
     border: 0;
     display: flex;
-    gap: var(--workbench-space-xs);
+    flex-wrap: wrap;
+    gap: var(--workbench-space-sm);
     margin: 0;
     padding: 0;
   }
 
   .settings-theme-option {
-    align-items: center;
     background: var(--workbench-surface-muted);
     border: 1px solid var(--workbench-border);
-    border-radius: var(--workbench-radius-button);
+    border-radius: var(--workbench-radius-card);
     color: var(--workbench-text-muted);
     cursor: pointer;
     display: flex;
-    font-size: var(--workbench-font-content);
-    gap: var(--workbench-space-xs);
-    padding: var(--workbench-space-xs) var(--workbench-space-sm);
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+    position: relative;
+    width: 112px;
+  }
+
+  .settings-theme-option:hover {
+    border-color: var(--workbench-border-strong);
+    color: var(--workbench-text);
   }
 
   .settings-theme-option:has(input:checked) {
     background: var(--workbench-selected-bg);
-    border-color: var(--workbench-selected-border);
+    border-color: var(--workbench-primary);
+    box-shadow: inset 0 2px 0 var(--workbench-primary);
     color: var(--workbench-selected-text);
   }
 
   .settings-theme-option:has(input:focus-visible) {
     outline: 2px solid var(--workbench-focus);
-    outline-offset: -2px;
+    outline-offset: 1px;
   }
 
-  .settings-theme-option input {
-    accent-color: var(--workbench-primary);
-    margin: 0;
+  .settings-theme-swatch {
+    border-bottom: 1px solid var(--workbench-border);
+    box-sizing: border-box;
+    display: block;
+    height: 52px;
+    overflow: hidden;
+    position: relative;
+    width: 100%;
   }
 
-  .settings-metadata {
+  .settings-theme-swatch--light {
+    background: #eef0f4;
+  }
+
+  .settings-theme-swatch--light::before {
+    background: #ffffff;
+    border-right: 1px solid #d2d7df;
+    box-shadow: inset 2px 0 0 #2b5fd9;
+    content: "";
+    inset: 0 auto 0 0;
+    position: absolute;
+    width: 18px;
+  }
+
+  .settings-theme-swatch--light::after {
+    background: #ffffff;
+    border: 1px solid #d2d7df;
+    box-shadow: inset 0 2px 0 #2b5fd9;
+    content: "";
+    height: 30px;
+    left: 26px;
+    position: absolute;
+    top: 11px;
+    width: 76px;
+  }
+
+  .settings-theme-swatch--dark {
+    background: #0e0d13;
+  }
+
+  .settings-theme-swatch--dark::before {
+    background: #17161e;
+    border-right: 1px solid #2f2c3b;
+    box-shadow: inset 2px 0 0 #366fe2;
+    content: "";
+    inset: 0 auto 0 0;
+    position: absolute;
+    width: 18px;
+  }
+
+  .settings-theme-swatch--dark::after {
+    background: #17161e;
+    border: 1px solid #2f2c3b;
+    box-shadow: inset 0 2px 0 #366fe2;
+    content: "";
+    height: 30px;
+    left: 26px;
+    position: absolute;
+    top: 11px;
+    width: 76px;
+  }
+
+  .settings-theme-swatch--system {
+    background: linear-gradient(90deg, #eef0f4 0 50%, #0e0d13 50% 100%);
+  }
+
+  .settings-theme-swatch--system::before {
+    background: #ffffff;
+    border: 1px solid #d2d7df;
+    border-right: 0;
+    box-shadow: inset 0 2px 0 #2b5fd9;
+    content: "";
+    height: 30px;
+    left: 12px;
+    position: absolute;
+    top: 11px;
+    width: 44px;
+  }
+
+  .settings-theme-swatch--system::after {
+    background: #17161e;
+    border: 1px solid #2f2c3b;
+    border-left: 1px solid #453f55;
+    box-shadow: inset 0 2px 0 #366fe2;
+    content: "";
+    height: 30px;
+    left: 56px;
+    position: absolute;
+    top: 11px;
+    width: 44px;
+  }
+
+  .settings-theme-option-label {
+    align-items: center;
+    display: flex;
+    font-size: var(--workbench-font-meta);
+    font-weight: 500;
+    gap: 5px;
+    justify-content: center;
+    padding: 6px var(--workbench-space-xs);
+  }
+
+  .settings-theme-option:has(input:checked) .settings-theme-option-label {
+    font-weight: 600;
+  }
+
+  .settings-app-header {
+    align-items: center;
     display: flex;
     flex-wrap: wrap;
-    font-size: var(--workbench-font-content);
-    gap: var(--workbench-space-sm) var(--workbench-space-lg);
-    margin: var(--workbench-space-sm) 0;
-  }
-
-  .settings-metadata > div {
-    align-items: baseline;
-    display: flex;
     gap: var(--workbench-space-xs);
+    margin-bottom: var(--workbench-space-sm);
   }
 
-  .settings-metadata dt {
-    color: var(--workbench-text-faint);
-    font-size: var(--workbench-font-meta);
-  }
-
-  .settings-metadata dd {
+  .settings-meta-badge {
+    background: var(--workbench-surface-muted);
     font-family: var(--workbench-font-mono);
-    margin: 0;
+  }
+
+  .settings-app-description {
+    margin-bottom: var(--workbench-space-md);
   }
 
   .settings-links {

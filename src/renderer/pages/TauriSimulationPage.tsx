@@ -201,17 +201,11 @@ export function TauriSimulationPage({
       className="renderer-placeholder simulation-page"
       aria-labelledby="simulation-title"
     >
-      <PageHeader
-        icon={Play}
-        eyebrow="SIMULATION CONSOLE"
-        title="运行模拟"
-        title_id="simulation-title"
-      />
+      <PageHeader icon={Play} title="运行模拟" title_id="simulation-title" />
       <div className="simulation-workbench">
         <Panel
           className="simulation-selection"
           data-testid="simulation-selection"
-          kicker="输入 / INPUT"
           title="配置与统计物品"
           header_extra={<code className="panel-id">{selected?.id ?? "—"}</code>}
         >
@@ -296,8 +290,8 @@ export function TauriSimulationPage({
                       onChange={() => set_result_item(item.id)}
                     />
                     <span>
-                      <strong>{item.name}</strong>
-                      <code>{item.id}</code>
+                      <strong title={item.name}>{item.name}</strong>
+                      <code title={item.id}>{item.id}</code>
                     </span>
                   </label>
                 ))}
@@ -311,7 +305,6 @@ export function TauriSimulationPage({
 
         <Panel
           className="simulation-control"
-          kicker="执行 / EXECUTE"
           title="运行控制"
           header_extra={
             <span
@@ -368,12 +361,17 @@ export function TauriSimulationPage({
               </Field>
             </div>
             <div className="output-item">
-              <span>当前输出物品</span>
-              <strong>{selected_item?.name ?? "未选择"}</strong>
-              <code>{selected_item?.id ?? "—"}</code>
+              <span className="output-item-label">当前统计：</span>
+              <strong title={selected_item?.name ?? undefined}>
+                {selected_item?.name ?? "未选择"}
+              </strong>
+              <code title={selected_item?.id ?? undefined}>
+                {selected_item?.id ?? "—"}
+              </code>
             </div>
             <div className="simulation-actions">
               <Button
+                className="simulation-action-start"
                 type="button"
                 disabled={!can_start}
                 onClick={() => void start()}
@@ -382,6 +380,7 @@ export function TauriSimulationPage({
                 {sim.startingLocally ? "正在启动…" : "启动模拟"}
               </Button>
               <Button
+                className="simulation-action-cancel"
                 type="button"
                 variant="secondary"
                 disabled={!can_cancel}
@@ -408,8 +407,9 @@ export function TauriSimulationPage({
               {effective_status === "completed" && (
                 <div className="simulation-result-actions">
                   <Button
-                    variant="link"
-                    size="inline"
+                    className="simulation-view-result"
+                    variant="secondary"
+                    size="compact"
                     disabled={result_loading}
                     onClick={() => void result_action(on_view_result)}
                   >
@@ -422,7 +422,7 @@ export function TauriSimulationPage({
                   </Button>
                   <Button
                     variant="ghost"
-                    size="inline"
+                    size="compact"
                     type="button"
                     onClick={() =>
                       void result_action(() => client.openResultsDirectory())
