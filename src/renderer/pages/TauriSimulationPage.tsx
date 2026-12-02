@@ -222,6 +222,7 @@ export function TauriSimulationPage({
                   配置
                   <select
                     className="field-control"
+                    data-testid="simulation-config-select"
                     disabled={busy}
                     value={selected ? key(selected) : ""}
                     onChange={(event) => set_selected_key(event.target.value)}
@@ -240,6 +241,7 @@ export function TauriSimulationPage({
                   终止条件
                   <select
                     className="field-control"
+                    data-testid="simulation-termination-select"
                     disabled={busy}
                     value={termination}
                     onChange={(event) => set_termination(event.target.value)}
@@ -280,7 +282,12 @@ export function TauriSimulationPage({
                 role="radiogroup"
               >
                 {filtered_items.map((item) => (
-                  <label className="simulation-item" key={item.id}>
+                  <label
+                    className="simulation-item"
+                    data-testid="simulation-item"
+                    data-item-id={item.id}
+                    key={item.id}
+                  >
                     <input
                       checked={result_item === item.id}
                       disabled={busy}
@@ -309,6 +316,7 @@ export function TauriSimulationPage({
           header_extra={
             <span
               className="panel-status status-badge"
+              data-testid="simulation-status-badge"
               data-status={effective_status}
             >
               {status_labels[effective_status]}
@@ -321,6 +329,7 @@ export function TauriSimulationPage({
                 固定次数
                 <input
                   className="field-control"
+                  data-testid="simulation-runs-input"
                   disabled={busy}
                   max={MAX_RUNS}
                   min="1"
@@ -372,6 +381,7 @@ export function TauriSimulationPage({
             <div className="simulation-actions">
               <Button
                 className="simulation-action-start"
+                data-testid="simulation-start-button"
                 type="button"
                 disabled={!can_start}
                 onClick={() => void start()}
@@ -381,6 +391,7 @@ export function TauriSimulationPage({
               </Button>
               <Button
                 className="simulation-action-cancel"
+                data-testid="simulation-cancel-button"
                 type="button"
                 variant="secondary"
                 disabled={!can_cancel}
@@ -408,6 +419,7 @@ export function TauriSimulationPage({
                 <div className="simulation-result-actions">
                   <Button
                     className="simulation-view-result"
+                    data-testid="simulation-view-result-button"
                     variant="secondary"
                     size="compact"
                     disabled={result_loading}

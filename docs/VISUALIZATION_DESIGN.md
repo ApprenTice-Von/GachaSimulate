@@ -27,7 +27,7 @@ Workbench 主题与组件规范见 [Workbench Design](WORKBENCH_DESIGN.md)；[Wo
 
 图表预览、结果画面和导出使用相同的字体。中文使用思源黑体 Regular、Medium、Bold，数字与标识符使用 JetBrains Mono Regular、SemiBold，并关闭编程连字。标题、正文、刻度和标记使用可视化独立的 3840×2160 设计字号层级（由 [Visualization tokens](../src/visualize/styles/tokens.css) 与 [Canvas 2D theme](../src/visualize/canvas/theme.ts) 维护，大数字使用其中的 `value`、`reading` 和 `hero`），与工作台桌面字号解耦。
 
-累计模拟次数、累计结果、统计读数和 CDF 横轴刻度显示完整整数，省略千位分隔符。单位使用思源黑体，字号和字重均低于旁边的数值。
+累计模拟次数、累计结果、统计读数和 CDF 横轴刻度显示完整整数，不使用逗号等标点分隔符；5 位及以上整数在展示层按每 3 位采用细间距（`0.22em`）分组，4 位及以下整数保持紧凑，底层数据契约与可复制文本保持无分隔符的规范十进制字符串。单位使用思源黑体，字号和字重均低于旁边的数值。
 
 ## 结果画布
 

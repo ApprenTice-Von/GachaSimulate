@@ -13,6 +13,7 @@ import type { DisplayField } from "../../visualize/types/display_config";
 import { AlertBanner } from "../components/AlertBanner";
 import { Button } from "../components/Button";
 import { CanvasSceneViewport } from "../components/CanvasSceneViewport";
+import { GroupedInteger } from "../components/GroupedInteger";
 import { ResultLoadPanel } from "../components/ResultLoadPanel";
 import { WorkbenchIcon } from "../components/WorkbenchIcon";
 import type {
@@ -245,6 +246,7 @@ export function TauriResultVisualizePage({
           )}
           <input
             type="text"
+            data-testid={`visualize-field-${field.replaceAll("_", "-")}`}
             aria-label={FIELD_LABELS[field]}
             placeholder={`添加${FIELD_LABELS[field]}`}
             readOnly={finishing || session.discarding}
@@ -320,6 +322,7 @@ export function TauriResultVisualizePage({
               <button
                 type="button"
                 className="segmented-control-item"
+                data-testid="visualize-view-scene"
                 aria-pressed={active_view === "scene"}
                 disabled={editing}
                 title={editing ? "完成或放弃编辑后可切换" : undefined}
@@ -330,6 +333,7 @@ export function TauriResultVisualizePage({
               <button
                 type="button"
                 className="segmented-control-item"
+                data-testid="visualize-view-preview"
                 aria-pressed={active_view === "preview"}
                 disabled={editing}
                 title={editing ? "完成或放弃编辑后可切换" : undefined}
@@ -349,7 +353,9 @@ export function TauriResultVisualizePage({
                 {session.result.filename}
               </span>
             )}
-            <span className="viz-toolbar-runs">{input.runs_text} 次模拟</span>
+            <span className="viz-toolbar-runs">
+              <GroupedInteger value={input.runs_text} /> 次模拟
+            </span>
           </div>
 
           <div
@@ -362,6 +368,7 @@ export function TauriResultVisualizePage({
                 {render_edit_status()}
                 <Button
                   ref={discard_button}
+                  data-testid="visualize-discard-edit-button"
                   variant="ghost"
                   size="compact"
                   className={
@@ -375,6 +382,7 @@ export function TauriResultVisualizePage({
                   {has_unsaved_or_error ? "放弃更改" : "退出编辑"}
                 </Button>
                 <Button
+                  data-testid="visualize-save-edit-button"
                   variant="secondary"
                   size="compact"
                   disabled={
@@ -390,6 +398,7 @@ export function TauriResultVisualizePage({
                   <span>保存</span>
                 </Button>
                 <Button
+                  data-testid="visualize-finish-edit-button"
                   variant="primary"
                   size="compact"
                   disabled={
@@ -405,6 +414,7 @@ export function TauriResultVisualizePage({
               <>
                 {active_view === "scene" && (
                   <Button
+                    data-testid="visualize-replay-button"
                     variant="ghost"
                     size="compact"
                     aria-label="重播动画"
@@ -417,6 +427,7 @@ export function TauriResultVisualizePage({
                   </Button>
                 )}
                 <Button
+                  data-testid="visualize-change-result-button"
                   variant="secondary"
                   size="compact"
                   disabled={loading || export_active}
@@ -426,6 +437,7 @@ export function TauriResultVisualizePage({
                   <span>更换结果</span>
                 </Button>
                 <Button
+                  data-testid="visualize-edit-button"
                   variant="secondary"
                   size="compact"
                   disabled={
@@ -440,6 +452,7 @@ export function TauriResultVisualizePage({
                   <span>编辑</span>
                 </Button>
                 <Button
+                  data-testid="visualize-export-button"
                   variant="primary"
                   size="compact"
                   disabled={loading || export_active}

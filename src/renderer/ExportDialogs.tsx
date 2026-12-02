@@ -30,7 +30,14 @@ export function ExportNoticeView({
   on_dismiss: () => void;
 }) {
   return (
-    <div className="export-notice" data-kind={notice.kind} role="status">
+    <div
+      className="export-notice"
+      data-testid="export-notice"
+      data-kind={notice.kind}
+      data-saved-formats={notice.saved?.join(",") ?? ""}
+      data-failed-formats={notice.failed?.join(",") ?? ""}
+      role="status"
+    >
       <div>
         <strong>{notice.message}</strong>
         {Boolean(notice.saved?.length) && (
@@ -49,6 +56,7 @@ export function ExportNoticeView({
       {notice.task_id && Boolean(notice.saved?.length) && (
         <Button
           className="export-notice-action"
+          data-testid="export-notice-open-directory"
           variant="ghost"
           size="compact"
           type="button"
@@ -59,6 +67,7 @@ export function ExportNoticeView({
       )}
       <Button
         className="export-notice-action"
+        data-testid="export-notice-dismiss"
         variant="ghost"
         size="compact"
         type="button"
@@ -91,6 +100,7 @@ function ExportEditor({
           导出素材
         </h2>
         <Button
+          data-testid="export-close-button"
           variant="ghost"
           size="compact"
           type="button"
@@ -104,6 +114,7 @@ function ExportEditor({
         <legend>选择格式</legend>
         <label className="export-format-option">
           <input
+            data-testid="export-format-mp4"
             checked={formats.includes("mp4")}
             type="checkbox"
             onChange={() => toggle_format("mp4")}
@@ -116,6 +127,7 @@ function ExportEditor({
         </label>
         <label className="export-format-option">
           <input
+            data-testid="export-format-png"
             checked={formats.includes("png")}
             type="checkbox"
             onChange={() => toggle_format("png")}
@@ -131,6 +143,7 @@ function ExportEditor({
         文件名
         <input
           className="export-name-input"
+          data-testid="export-base-name-input"
           data-autofocus={editing_focus === "name" || undefined}
           value={base_name}
           onChange={(event) => set_base_name(event.target.value)}
@@ -156,10 +169,16 @@ function ExportEditor({
         </p>
       )}
       <footer className="export-actions">
-        <Button type="button" variant="secondary" onClick={cancel_or_return}>
+        <Button
+          data-testid="export-cancel-button"
+          type="button"
+          variant="secondary"
+          onClick={cancel_or_return}
+        >
           取消
         </Button>
         <Button
+          data-testid="export-choose-directory-button"
           data-action="choose-directory"
           data-autofocus={editing_focus === "directory" || undefined}
           type="button"
@@ -199,6 +218,7 @@ export function ExportDialogContent({
           覆盖现有文件？
         </h2>
         <Button
+          data-testid="export-overwrite-close-button"
           variant="ghost"
           size="compact"
           type="button"
@@ -218,6 +238,7 @@ export function ExportDialogContent({
       </ul>
       <footer className="export-actions">
         <Button
+          data-testid="export-overwrite-back-button"
           data-autofocus
           type="button"
           variant="secondary"
@@ -225,7 +246,11 @@ export function ExportDialogContent({
         >
           返回
         </Button>
-        <Button type="button" onClick={() => void confirm_overwrite()}>
+        <Button
+          data-testid="export-overwrite-confirm-button"
+          type="button"
+          onClick={() => void confirm_overwrite()}
+        >
           覆盖并导出
         </Button>
       </footer>
@@ -242,6 +267,7 @@ export function ExportDialogContent({
       </p>
       <footer className="export-actions">
         <Button
+          data-testid="export-cancel-keep-button"
           data-autofocus
           type="button"
           variant="secondary"
@@ -249,7 +275,11 @@ export function ExportDialogContent({
         >
           继续导出
         </Button>
-        <Button type="button" onClick={confirm_cancel}>
+        <Button
+          data-testid="export-cancel-confirm-button"
+          type="button"
+          onClick={confirm_cancel}
+        >
           确定取消
         </Button>
       </footer>
@@ -290,6 +320,7 @@ export function ExportDialogContent({
       )}
       <footer className="export-actions">
         <Button
+          data-testid="export-cleanup-exit-button"
           type="button"
           variant="secondary"
           disabled={phase === "cleanup_retrying"}
@@ -298,6 +329,7 @@ export function ExportDialogContent({
           退出应用
         </Button>
         <Button
+          data-testid="export-cleanup-retry-button"
           data-autofocus
           type="button"
           disabled={phase === "cleanup_retrying"}
@@ -371,6 +403,7 @@ export function ExportDialogContent({
       </div>
       <footer className="export-actions">
         <Button
+          data-testid="export-running-cancel-button"
           type="button"
           variant="secondary"
           disabled={phase === "handing_off" || phase === "cancelling"}

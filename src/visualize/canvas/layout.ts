@@ -11,6 +11,7 @@ import {
   CDF_X_AXIS_HEIGHT,
   CDF_Y_AXIS_WIDTH,
 } from "../view/scene_layout";
+import { measure_grouped_number_width } from "./text";
 import {
   make_font,
   VISUALIZE_COLORS,
@@ -303,7 +304,11 @@ export function compute_top_meta_layout(
 
   ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
   const result_number_width = Math.ceil(
-    ctx.measureText(data.total_result_text).width,
+    measure_grouped_number_width(
+      ctx,
+      data.total_result_text,
+      VISUALIZE_FONT_SIZES.content,
+    ),
   );
 
   // Preserve the cumulative total number; allocate up to 50% of row width for

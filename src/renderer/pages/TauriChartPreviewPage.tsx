@@ -14,6 +14,7 @@ import type {
 import type { StatisticKey } from "../../visualize/types/cdf";
 import { Button } from "../components/Button";
 import { CanvasChartPreview } from "../components/CanvasChartPreview";
+import { GroupedInteger } from "../components/GroupedInteger";
 
 const QUANTILE_ROWS: readonly StatisticKey[] = [
   "MIN",
@@ -58,7 +59,9 @@ function ReadingRow({
         {SHORT_LABELS[metric.key]}
       </span>
       <span className="inspector-reading-value">
-        <span className="inspector-reading-number">{metric.value_text}</span>
+        <span className="inspector-reading-number">
+          <GroupedInteger value={metric.value_text} />
+        </span>
         {unit && <small className="inspector-reading-unit">{unit}</small>}
       </span>
     </li>
@@ -224,12 +227,14 @@ export function TauriChartPreviewPage({
             </div>
             <div>
               <dt>累计模拟次数</dt>
-              <dd data-testid="preview-runs">{data.runs_text}</dd>
+              <dd data-testid="preview-runs">
+                <GroupedInteger value={data.runs_text} />
+              </dd>
             </div>
             <div>
               <dt>统计物品总量</dt>
               <dd data-testid="preview-total-result">
-                {data.total_result_text}
+                <GroupedInteger value={data.total_result_text} />
                 {data.result_item_unit && (
                   <small className="preview-summary-unit">
                     {` ${data.result_item_unit}`}

@@ -24,7 +24,12 @@ export function ResultLoadPanel({
         </div>
         <h1>载入模拟结果</h1>
         <p>{description}</p>
-        <Button type="button" disabled={loading} onClick={on_select}>
+        <Button
+          type="button"
+          data-testid="result-select-gsr-button"
+          disabled={loading}
+          onClick={on_select}
+        >
           <WorkbenchIcon icon={FolderOpen} size={14} aria-hidden="true" />
           {loading ? "正在载入…" : "选择 GSR"}
         </Button>

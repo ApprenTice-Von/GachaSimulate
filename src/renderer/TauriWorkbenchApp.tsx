@@ -130,6 +130,7 @@ function WorkbenchShell({
             <button
               key={page.id}
               className="renderer-nav-button"
+              data-testid={`nav-${page.id}`}
               aria-current={active_page === page.id ? "page" : undefined}
               aria-label={page.label}
               title={`${page.label} (${page.shortcut})`}
@@ -147,6 +148,7 @@ function WorkbenchShell({
         <nav className="renderer-settings-nav" aria-label="应用设置">
           <button
             className="renderer-nav-button"
+            data-testid="nav-settings"
             aria-current={active_page === "settings" ? "page" : undefined}
             aria-label="设置"
             title="设置 (Ctrl+4)"
