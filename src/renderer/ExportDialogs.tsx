@@ -65,7 +65,7 @@ export function ExportNoticeView({
         aria-label="关闭通知"
         onClick={on_dismiss}
       >
-        <WorkbenchIcon icon={X} aria-hidden="true" size={16} />
+        <WorkbenchIcon icon={X} aria-hidden="true" size={14} />
       </Button>
     </div>
   );
@@ -100,7 +100,7 @@ function ExportEditor({
           aria-label="关闭导出"
           onClick={cancel_or_return}
         >
-          <WorkbenchIcon icon={X} aria-hidden="true" size={18} />
+          <WorkbenchIcon icon={X} aria-hidden="true" size={15} />
         </Button>
       </header>
       <fieldset className="export-format-options">
@@ -111,7 +111,7 @@ function ExportEditor({
             type="checkbox"
             onChange={() => toggle_format("mp4")}
           />
-          <WorkbenchIcon icon={Film} aria-hidden="true" size={20} />
+          <WorkbenchIcon icon={Film} aria-hidden="true" size={17} />
           <span className="export-format-copy">
             <strong>MP4 动画</strong>
             <small>60 FPS · H.264</small>
@@ -123,7 +123,7 @@ function ExportEditor({
             type="checkbox"
             onChange={() => toggle_format("png")}
           />
-          <WorkbenchIcon icon={FileImage} aria-hidden="true" size={20} />
+          <WorkbenchIcon icon={FileImage} aria-hidden="true" size={17} />
           <span className="export-format-copy">
             <strong>PNG 静帧</strong>
             <small>动画完成画面</small>
@@ -200,7 +200,7 @@ export function ExportDialogContent({
           aria-label="返回格式选择"
           onClick={cancel_or_return}
         >
-          <WorkbenchIcon icon={X} aria-hidden="true" size={18} />
+          <WorkbenchIcon icon={X} aria-hidden="true" size={15} />
         </Button>
       </header>
       <p className="export-copy">

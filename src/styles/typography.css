@@ -1,12 +1,8 @@
 :root {
-  /* Shared type scale in desktop pixels; fixed canvases convert coordinates. */
-  --font-size-meta: 15px;
-  --font-size-content: 18px;
-  --font-size-body: 20px;
-  --font-size-heading: 23px;
-  --font-size-title: 32px;
-  --font-size-value: 36px;
-  --font-size-display: 48px;
-  --font-size-reading: 64px;
-  --font-size-hero: 72px;
+  /* Workbench desktop type scale in logical CSS pixels (DPI-aware). */
+  --font-size-meta: 12px;
+  --font-size-content: 13px;
+  --font-size-body: 14px;
+  --font-size-heading: 16px;
+  --font-size-title: 22px;
 }

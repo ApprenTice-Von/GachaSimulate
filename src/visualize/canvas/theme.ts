@@ -65,7 +65,7 @@ export interface Canvas2DContext {
 
 /**
  * Shared visualization design tokens resolved to concrete Canvas 2D values.
- * Kept in exact parity with src/visualize/styles/tokens.css and typography.css.
+ * Kept in exact parity with src/visualize/styles/tokens.css.
  */
 export const VISUALIZE_COLORS = {
   canvas: "#12101b",
@@ -111,7 +111,7 @@ export const VISUALIZE_MARKER_COLORS: Readonly<Record<MarkerKey, string>> = {
   MAX: VISUALIZE_COLORS.rarity_gray,
 };
 
-/** Fixed 2x design-canvas font scale derived from src/styles/typography.css. */
+/** Fixed 3840x2160 design-canvas font scale (decoupled from Workbench desktop scale). */
 export const VISUALIZE_FONT_SIZES = {
   meta: 30,
   content: 36,

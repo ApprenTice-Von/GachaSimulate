@@ -1,8 +1,8 @@
 .simulation-orbit {
-  flex: 1 0 350px;
-  min-height: 350px;
+  flex: 1 0 220px;
+  min-height: 220px;
   position: relative;
-  margin: 2px 0 14px;
+  margin: 2px 0 8px;
 }
 .simulation-orbit svg {
   position: absolute;
@@ -72,18 +72,19 @@
   mask-origin: stroke-box;
   mask-clip: stroke-box;
 }
+/* SVG viewBox (440x420) owns its own coordinate space; keep text proportional to the rings. */
 .orbit-status {
-  font-size: var(--workbench-font-content);
+  font-size: 18px;
   font-weight: 500;
 }
 .orbit-count {
   font-family: var(--workbench-font-mono);
-  font-size: var(--workbench-font-meta);
+  font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
 .orbit-percent {
   font-family: var(--workbench-font-mono);
-  font-size: var(--workbench-font-title);
+  font-size: 32px;
   font-weight: 600;
 }
 .orbit-cards {
