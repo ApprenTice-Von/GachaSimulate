@@ -1,70 +1,183 @@
 .visualize-scope.visualize-viewport {
-  box-shadow: inset 1px 0 var(--color-host-divider);
-  align-items: flex-start;
+  align-items: center;
+  background: var(--workbench-stage-mat, #0e1218);
+  box-sizing: border-box;
   display: flex;
   height: 100%;
-  justify-content: flex-start;
+  justify-content: center;
   min-height: 0;
   min-width: 0;
-  overflow: auto;
-  padding: clamp(12px, 1vw, 24px);
+  overflow: hidden;
+  padding: 24px;
+  position: relative;
   width: 100%;
 }
 
+.visualize-scope.chart-preview-host {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  height: 100%;
+  justify-content: center;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  width: 100%;
+}
+
+:where(.visualize-scope) .canvas-scene-stage,
+:where(.visualize-scope) .chart-preview-frame {
+  flex-shrink: 0;
+  outline: 1px solid var(--workbench-stage-outline, rgba(255, 255, 255, 0.14));
+  position: relative;
+}
+
+/* 4-corner rectilinear crop marks: 12px arms, 1px line, inset -8px */
+:where(.visualize-scope) .canvas-scene-stage::before,
+:where(.visualize-scope) .chart-preview-frame::before {
+  --_crop: var(--workbench-stage-cropmark, rgba(255, 255, 255, 0.24));
+  background:
+    linear-gradient(var(--_crop), var(--_crop)) top left / 12px 1px no-repeat,
+    linear-gradient(var(--_crop), var(--_crop)) top left / 1px 12px no-repeat,
+    linear-gradient(var(--_crop), var(--_crop)) top right / 12px 1px no-repeat,
+    linear-gradient(var(--_crop), var(--_crop)) top right / 1px 12px no-repeat,
+    linear-gradient(var(--_crop), var(--_crop)) bottom left / 12px 1px no-repeat,
+    linear-gradient(var(--_crop), var(--_crop)) bottom left / 1px 12px no-repeat,
+    linear-gradient(var(--_crop), var(--_crop)) bottom right / 12px 1px
+      no-repeat,
+    linear-gradient(var(--_crop), var(--_crop)) bottom right / 1px 12px
+      no-repeat;
+  content: "";
+  inset: -8px;
+  pointer-events: none;
+  position: absolute;
+}
+
+:where(.visualize-scope) .viz-stage-readout {
+  bottom: 8px;
+  color: var(--workbench-text-faint, rgba(247, 243, 255, 0.48));
+  font-family: "JetBrains Mono", SourceHanSansSC, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  pointer-events: none;
+  position: absolute;
+  right: 14px;
+  user-select: none;
+}
+
+/* In-place canvas field editors: strictly obey computed design rect */
 :where(.visualize-scope) .scene-edit-field {
-  display: inline-block;
-  vertical-align: baseline;
+  box-sizing: border-box;
   max-width: 100%;
   min-width: 0;
   position: relative;
 }
+
 :where(.visualize-scope) .scene-edit-field input {
-  field-sizing: content;
-  display: inline-block;
-  vertical-align: bottom;
-  max-width: 100%;
-  min-width: 2em;
-  padding: 0 0.12em;
-  border: 0;
-  outline: 1px solid var(--color-hairline);
-  outline-offset: 1px;
+  background: rgba(126, 162, 255, 0.05);
+  border: 1px dashed rgba(126, 162, 255, 0.58);
+  border-radius: 0;
+  box-sizing: border-box;
   color: inherit;
-  background: transparent;
+  display: block;
   font: inherit;
+  height: 100%;
   line-height: inherit;
+  max-width: 100%;
+  min-width: 0;
+  outline: none;
+  padding: 0 4px;
+  width: 100%;
 }
+
 :where(.visualize-scope) .scene-edit-field input:hover,
 :where(.visualize-scope) .scene-edit-field input:placeholder-shown {
-  outline-color: var(--color-hairline-strong);
-  background: var(--color-panel);
+  background: rgba(126, 162, 255, 0.09);
+  border-color: rgba(126, 162, 255, 0.8);
 }
+
 :where(.visualize-scope) .scene-edit-field input:focus {
-  outline: 3px solid var(--color-cdf-line);
+  background: rgba(23, 21, 31, 0.88);
+  border: 2px solid #7ea2ff;
+  outline: none;
 }
+
 :where(.visualize-scope) .scene-edit-field input::placeholder {
   color: var(--color-text-faint);
 }
+
+/* Crisp rectilinear floating field tag shown on hover or focus */
+:where(.visualize-scope) .canvas-edit-tag {
+  background: #7ea2ff;
+  border-radius: 0;
+  bottom: calc(100% + 2px);
+  color: #0b1020;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  left: 0;
+  line-height: 1.35;
+  opacity: 0;
+  padding: 1px 6px;
+  pointer-events: none;
+  position: absolute;
+  visibility: hidden;
+  white-space: nowrap;
+  z-index: 6;
+}
+
+:where(.visualize-scope) .canvas-edit-tag--right {
+  left: auto;
+  right: 0;
+}
+
+:where(.visualize-scope) .scene-edit-field:hover .canvas-edit-tag,
+:where(.visualize-scope) .scene-edit-field:focus-within .canvas-edit-tag {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* 6x6px rectilinear modified marker at top-right of dirty field */
+:where(.visualize-scope) .canvas-edit-dirty-dot {
+  background: #f0b04a;
+  border-radius: 0;
+  height: 6px;
+  pointer-events: none;
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 6px;
+  z-index: 7;
+}
+
 :where(.visualize-scope) .scene-save-error {
+  align-items: center;
   background: var(--color-panel-soft);
+  border: 1px solid rgba(248, 117, 134, 0.55);
+  border-radius: 0;
   color: var(--color-rarity-red);
   display: flex;
-  gap: 16px;
-  align-items: center;
-  padding: 8px 16px;
-  position: absolute;
-  top: 100%;
+  font: 400 13px / 1.35 var(--font-ui);
+  gap: 12px;
   left: 0;
-  z-index: 3;
-  width: max-content;
-  max-width: 700px;
-  font: 400 var(--visualize-font-content) / 1.2 var(--font-ui);
+  max-width: 360px;
   overflow-wrap: anywhere;
+  padding: 6px 10px;
+  position: absolute;
+  top: calc(100% + 4px);
   white-space: normal;
+  width: max-content;
+  z-index: 10;
 }
+
 :where(.visualize-scope) .scene-save-error button {
-  color: var(--color-text-primary);
   background: var(--color-panel);
   border: 1px solid var(--color-hairline-strong);
+  border-radius: 2px;
+  color: var(--color-text-primary);
   font: inherit;
+  padding: 2px 8px;
   white-space: nowrap;
 }

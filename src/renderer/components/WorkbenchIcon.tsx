@@ -8,11 +8,20 @@ type WorkbenchIconProps = Omit<LucideProps, "size"> & {
 export function WorkbenchIcon({
   icon: Icon,
   size,
+  strokeWidth = 1.75,
+  strokeLinecap = "square",
+  strokeLinejoin = "miter",
   style,
   ...props
 }: WorkbenchIconProps) {
   const length = `${size}px`;
   return (
-    <Icon {...props} style={{ ...style, width: length, height: length }} />
+    <Icon
+      {...props}
+      strokeWidth={strokeWidth}
+      strokeLinecap={strokeLinecap}
+      strokeLinejoin={strokeLinejoin}
+      style={{ ...style, width: length, height: length }}
+    />
   );
 }

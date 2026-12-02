@@ -42,93 +42,96 @@ export function TauriSettingsPage({
       className="renderer-placeholder settings-page"
       aria-labelledby="settings-title"
     >
-      <PageHeader
-        icon={Settings}
-        eyebrow="PREFERENCES"
-        title="设置"
-        title_id="settings-title"
-      />
+      <PageHeader icon={Settings} title="设置" title_id="settings-title" />
       <div className="settings-body">
-        <Panel
-          className="settings-panel"
-          aria-labelledby="appearance-title"
-          kicker="APPEARANCE"
-          title="外观"
-          title_id="appearance-title"
-        >
-          <div className="settings-appearance">
-            <div>
-              <h3 className="settings-label">工作台主题</h3>
+        <div className="settings-content">
+          <Panel
+            className="settings-panel"
+            aria-labelledby="appearance-title"
+            title="外观"
+            title_id="appearance-title"
+          >
+            <div className="settings-appearance">
+              <div className="settings-appearance-meta">
+                <h3 className="settings-label">工作台主题</h3>
+                <p className="settings-description settings-theme-note">
+                  主题仅用于工作台。结果图表与导出素材始终使用深色。
+                </p>
+              </div>
+              <fieldset className="settings-theme-options">
+                <legend className="sr-only">工作台主题</legend>
+                {(
+                  [
+                    { value: "light", label: "浅色", icon: Sun },
+                    { value: "dark", label: "深色", icon: Moon },
+                    { value: "system", label: "跟随系统", icon: Monitor },
+                  ] as const
+                ).map(({ value, label, icon: Icon }) => (
+                  <label key={value} className="settings-theme-option">
+                    <input
+                      className="sr-only"
+                      type="radio"
+                      name="workbench-theme"
+                      value={value}
+                      checked={theme === value}
+                      onChange={() => on_theme(value)}
+                    />
+                    <span
+                      className={`settings-theme-swatch settings-theme-swatch--${value}`}
+                      aria-hidden="true"
+                    />
+                    <span className="settings-theme-option-label">
+                      <WorkbenchIcon icon={Icon} aria-hidden="true" size={14} />
+                      <span>{label}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
             </div>
-            <fieldset className="settings-theme-options">
-              <legend className="sr-only">工作台主题</legend>
-              {(
-                [
-                  { value: "light", label: "浅色", icon: Sun },
-                  { value: "dark", label: "深色", icon: Moon },
-                  { value: "system", label: "跟随系统", icon: Monitor },
-                ] as const
-              ).map(({ value, label, icon: Icon }) => (
-                <label key={value} className="settings-theme-option">
-                  <input
-                    type="radio"
-                    name="workbench-theme"
-                    value={value}
-                    checked={theme === value}
-                    onChange={() => on_theme(value)}
-                  />
-                  <WorkbenchIcon icon={Icon} aria-hidden="true" size={15} />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </fieldset>
-          </div>
-          <p className="settings-description settings-theme-note">
-            主题仅用于工作台。结果图表与导出素材始终使用深色。
-          </p>
-          {theme_error && <AlertBanner>{theme_error}</AlertBanner>}
-        </Panel>
-        <Panel
-          className="settings-panel"
-          aria-labelledby="software-title"
-          kicker="APPLICATION"
-          title="软件信息"
-          title_id="software-title"
-        >
-          <h3 className="settings-app-name">{app_info.name}</h3>
-          <p className="settings-description">
-            可配置的 Monte Carlo
-            抽卡模拟与结果分析工具，用于分析物品数量分布、分位数与终止原因。
-          </p>
-          <dl className="settings-metadata">
-            <div>
-              <dt>版本</dt>
-              <dd data-testid="app-version">{app_info.version}</dd>
-            </div>
-            <div>
-              <dt>许可证</dt>
-              <dd>{app_info.license}</dd>
-            </div>
-          </dl>
-          <div className="settings-links" role="group" aria-label="项目链接">
-            {links.map(({ id, label }) => (
-              <Button
-                key={id}
-                variant="secondary"
-                size="compact"
-                onClick={() => void open_link(id)}
+            {theme_error && <AlertBanner>{theme_error}</AlertBanner>}
+          </Panel>
+          <Panel
+            className="settings-panel"
+            aria-labelledby="software-title"
+            title="软件信息"
+            title_id="software-title"
+          >
+            <div className="settings-app-header">
+              <h3 className="settings-app-name">{app_info.name}</h3>
+              <span
+                className="status-badge settings-meta-badge"
+                data-testid="app-version"
               >
-                {label}
-                <WorkbenchIcon
-                  icon={ExternalLink}
-                  aria-hidden="true"
-                  size={13}
-                />
-              </Button>
-            ))}
-          </div>
-          {link_error && <AlertBanner>{link_error}</AlertBanner>}
-        </Panel>
+                {app_info.version}
+              </span>
+              <span className="status-badge settings-meta-badge">
+                {app_info.license}
+              </span>
+            </div>
+            <p className="settings-description settings-app-description">
+              可配置的 Monte Carlo
+              抽卡模拟与结果分析工具，用于分析物品数量分布、分位数与终止原因。
+            </p>
+            <div className="settings-links" role="group" aria-label="项目链接">
+              {links.map(({ id, label }) => (
+                <Button
+                  key={id}
+                  variant="secondary"
+                  size="compact"
+                  onClick={() => void open_link(id)}
+                >
+                  {label}
+                  <WorkbenchIcon
+                    icon={ExternalLink}
+                    aria-hidden="true"
+                    size={13}
+                  />
+                </Button>
+              ))}
+            </div>
+            {link_error && <AlertBanner>{link_error}</AlertBanner>}
+          </Panel>
+        </div>
       </div>
     </section>
   );

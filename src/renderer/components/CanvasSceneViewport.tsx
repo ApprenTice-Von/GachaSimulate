@@ -33,6 +33,8 @@ export interface CanvasSceneControls {
 export interface CanvasSceneViewportProps {
   readonly data: CurveViewModel;
   readonly editing: boolean;
+  readonly replay_token?: number;
+  readonly on_animating_change?: (animating: boolean) => void;
   readonly render_field_overlay?: (
     rects: EditableFieldRectMap,
     scale: number,
@@ -50,17 +52,20 @@ function prefers_reduced_motion(): boolean {
 
 /**
  * Fits the shared 3840x2160 Canvas 2D scene into the desktop viewport with
- * aspect-ratio preservation, starfield backdrop, deterministic animation, and
- * design-coordinate React overlay inputs in edit mode.
+ * aspect-ratio preservation, rectilinear stage framing, deterministic animation,
+ * and design-coordinate React overlay inputs in edit mode.
  */
 export function CanvasSceneViewport({
   data,
   editing,
+  replay_token = 0,
+  on_animating_change,
   render_field_overlay,
   render_controls,
 }: CanvasSceneViewportProps) {
   const viewport_ref = useRef<HTMLDivElement>(null);
   const canvas_ref = useRef<HTMLCanvasElement>(null);
+  const last_replay_token_ref = useRef(replay_token);
   const [scale, set_scale] = useState(0.25);
   const [fonts_ready, set_fonts_ready] = useState(false);
   const [editable_rects, set_editable_rects] =
@@ -190,6 +195,17 @@ export function CanvasSceneViewport({
     set_replay_nonce((n) => n + 1);
   }, [editing]);
 
+  useEffect(() => {
+    if (replay_token !== last_replay_token_ref.current) {
+      last_replay_token_ref.current = replay_token;
+      replay();
+    }
+  }, [replay_token, replay]);
+
+  useEffect(() => {
+    on_animating_change?.(is_animating);
+  }, [is_animating, on_animating_change]);
+
   const display_w = CANVAS_WIDTH * scale;
   const display_h = CANVAS_HEIGHT * scale;
 
@@ -273,6 +289,9 @@ export function CanvasSceneViewport({
             {render_field_overlay(editable_rects, scale)}
           </div>
         )}
+      </div>
+      <div className="viz-stage-readout" aria-hidden="true">
+        3840 × 2160 · {Math.round(scale * 100)}%
       </div>
       {render_controls?.({ replay, is_animating })}
     </div>

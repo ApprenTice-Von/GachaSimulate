@@ -622,7 +622,30 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
     confirmsBefore,
   );
 
-  // 5. Per-session save failure -> retry -> discard flow.
+  // 5. Explicit edit preview -> discard without save_error (no disk write) -> save failure -> retry -> discard flow.
+  const savesBeforeEdit = mock.calls.filter(
+    (c) => c.command === "save_result_fields",
+  ).length;
+  controller.change_field("title", "草稿实时预览");
+  assert.equal(controller.get_snapshot().preview?.title, "草稿实时预览");
+  assert.equal(
+    controller.get_snapshot().model?.title,
+    largeCandidate.display.title,
+  );
+  assert.equal(
+    mock.calls.filter((c) => c.command === "save_result_fields").length,
+    savesBeforeEdit,
+  );
+  assert.equal(await controller.discard_draft(), true);
+  assert.equal(
+    controller.get_snapshot().draft?.title,
+    largeCandidate.fields.title,
+  );
+  assert.equal(
+    controller.get_snapshot().preview?.title,
+    largeCandidate.display.title,
+  );
+
   saveShouldFail = true;
   controller.change_field("title", "新标题");
   await assert.rejects(() => controller.save(), /sidecar locked/);

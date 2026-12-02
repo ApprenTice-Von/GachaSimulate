@@ -24,6 +24,7 @@ export interface Canvas2DContext {
   lineWidth: number;
   lineCap: CanvasLineCap;
   lineJoin: CanvasLineJoin;
+  miterLimit?: number;
   globalAlpha: number;
   font: string;
   textAlign: CanvasTextAlign;
@@ -83,20 +84,25 @@ export const VISUALIZE_COLORS = {
   rarity_purple: "#b48aff",
   rarity_gold: "#f3c45c",
   rarity_red: "#f87586",
+  /** Unified neutral accent bar for sub-sections (keeps coral red exclusive to main title). */
+  section_accent: "#6f6584",
   /** color-mix(in srgb, #4d9dff 48%, #373143) */
   cdf_frame: "#42659d",
+  cdf_border: "#2d283b",
+  cdf_corner: "#5a5070",
   cdf_line: "#22d3ee",
   cdf_grid: "rgba(241, 238, 232, 0.08)",
-  marker_label_stroke: "rgba(10, 12, 16, 0.72)",
+  cdf_ref_line: "rgba(241, 238, 232, 0.14)",
+  marker_label_stroke: "#17151f",
   pk_segments: [
-    "#4d9dff",
-    "#b48aff",
-    "#f3c45c",
-    "#58d88e",
-    "#9ba7b9",
-    "#f87586",
-    "#22d3ee",
-    "#ed85df",
+    "#6ee7b7",
+    "#34b98a",
+    "#1f8063",
+    "#175443",
+    "#64748b",
+    "#475569",
+    "#94a3b8",
+    "#334155",
   ] as readonly string[],
 } as const;
 
@@ -113,12 +119,12 @@ export const VISUALIZE_MARKER_COLORS: Readonly<Record<MarkerKey, string>> = {
 
 /** Fixed 3840x2160 design-canvas font scale (decoupled from Workbench desktop scale). */
 export const VISUALIZE_FONT_SIZES = {
-  meta: 30,
-  content: 36,
-  body: 40,
-  heading: 46,
-  title: 64,
-  value: 72,
+  meta: 34,
+  content: 38,
+  body: 42,
+  heading: 48,
+  title: 70,
+  value: 78,
   display: 96,
   reading: 128,
   hero: 144,
@@ -143,35 +149,35 @@ export const CANVAS_MARKER_VISUALS: Readonly<
 > = {
   faint: {
     opacity: 0.85,
-    stroke_width: 4,
-    point_radius: 11,
+    stroke_width: 3,
+    point_radius: 9,
     label_font_size: VISUALIZE_FONT_SIZES.content,
-    label_font_weight: 700,
-    label_stroke_width: 5,
+    label_font_weight: 600,
+    label_stroke_width: 10,
   },
   normal: {
     opacity: 0.9,
-    stroke_width: 4.66,
-    point_radius: 11,
+    stroke_width: 3.5,
+    point_radius: 9,
     label_font_size: VISUALIZE_FONT_SIZES.body,
-    label_font_weight: 700,
-    label_stroke_width: 5.5,
+    label_font_weight: 600,
+    label_stroke_width: 10,
   },
   strong: {
     opacity: 0.95,
-    stroke_width: 5.32,
-    point_radius: 13,
+    stroke_width: 4,
+    point_radius: 14,
     label_font_size: VISUALIZE_FONT_SIZES.heading,
-    label_font_weight: 700,
-    label_stroke_width: 6,
+    label_font_weight: 600,
+    label_stroke_width: 11,
   },
   primary: {
     opacity: 0.95,
-    stroke_width: 6,
-    point_radius: 16,
+    stroke_width: 4,
+    point_radius: 14,
     label_font_size: VISUALIZE_FONT_SIZES.title,
-    label_font_weight: 800,
-    label_stroke_width: 6,
+    label_font_weight: 600,
+    label_stroke_width: 12,
   },
 };
 

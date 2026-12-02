@@ -13,8 +13,8 @@
 
   --font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
   /* Fixed 3840 x 2160 design-canvas font scale; decoupled from Workbench desktop tokens. */
-  --visualize-font-content: 36px;
-  --visualize-font-body: 40px;
+  --visualize-font-content: 38px;
+  --visualize-font-body: 42px;
 }
 
 .visualize-scope {

@@ -62,6 +62,7 @@ function create_mock_canvas_context(): {
     lineWidth: 1,
     lineCap: "butt",
     lineJoin: "miter",
+    miterLimit: 10,
     globalAlpha: 1,
     font: "400 36px SourceHanSansSC",
     textAlign: "left",
@@ -428,4 +429,38 @@ test("3B compute_canvas_marker_views preserves MIN right-prefer and MAX left-pre
   assert.ok(min_view.label_x >= min_view.x);
   assert.equal(max_view.text_align, "right");
   assert.ok(max_view.label_x <= max_view.x);
+});
+
+test("3B result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% right labels cleanly", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  const { ctx, texts } = create_mock_canvas_context();
+  const res = render_visualize_scene(ctx, model, {
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+
+  // result_item_name rect has generous width (>= 120 design px) for edit overlay
+  assert.ok(res.editable_rects.result_item_name.width >= 120);
+
+  // Check standalone preview Y-axis labels
+  const preview = create_mock_canvas_context();
+  render_cdf_preview(preview.ctx, model);
+  const preview_plot = get_chart_plot_box(0, 0);
+  const label_95 = preview.texts.find((t) => t.text === "95%");
+  const label_5 = preview.texts.find((t) => t.text === "5%");
+  const y_title = preview.texts.find((t) => t.text === "累计占比");
+
+  assert.ok(label_95 && label_95.x > preview_plot.right);
+  assert.ok(label_95.x < CDF_CHART_SIZE.width);
+  assert.ok(label_5 && label_5.x > preview_plot.right);
+  assert.ok(label_5.x < CDF_CHART_SIZE.width);
+  assert.ok(y_title && y_title.y < preview_plot.top && y_title.y > 70);
+
+  // Key metric values are rendered with SemiBold (600) mono weight
+  const key_p50_text = texts.find(
+    (t) => t.text === model.metrics.find((m) => m.key === "P50")?.value_text,
+  );
+  assert.ok(key_p50_text && key_p50_text.font.startsWith("600 "));
 });

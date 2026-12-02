@@ -1,7 +1,7 @@
-import { WorkbenchIcon } from "./components/WorkbenchIcon";
+import { FileImage, Film, X } from "lucide-react";
 import { Button } from "./components/Button";
 import { Field } from "./components/Field";
-import { FileImage, Film, X } from "lucide-react";
+import { WorkbenchIcon } from "./components/WorkbenchIcon";
 import type {
   ExportFlow,
   ExportNotice,
@@ -87,12 +87,9 @@ function ExportEditor({
   return (
     <>
       <header className="export-heading">
-        <div>
-          <p className="export-eyebrow">EXPORT MATERIALS</p>
-          <h2 className="export-title" id="export-dialog-title">
-            导出素材
-          </h2>
-        </div>
+        <h2 className="export-title" id="export-dialog-title">
+          导出素材
+        </h2>
         <Button
           variant="ghost"
           size="compact"
@@ -114,7 +111,7 @@ function ExportEditor({
           <WorkbenchIcon icon={Film} aria-hidden="true" size={17} />
           <span className="export-format-copy">
             <strong>MP4 动画</strong>
-            <small>60 FPS · H.264</small>
+            <small>4K · 60 FPS · H.264</small>
           </span>
         </label>
         <label className="export-format-option">
@@ -126,7 +123,7 @@ function ExportEditor({
           <WorkbenchIcon icon={FileImage} aria-hidden="true" size={17} />
           <span className="export-format-copy">
             <strong>PNG 静帧</strong>
-            <small>动画完成画面</small>
+            <small>3840×2160 · 动画终态</small>
           </span>
         </label>
       </fieldset>
@@ -140,7 +137,18 @@ function ExportEditor({
         />
       </Field>
       <div className="export-preview" aria-label="文件名预览">
-        {formats.map((format) => `${base_name || "—"}.${format}`).join("  ·  ")}
+        {formats.length > 0 ? (
+          formats.map((format) => (
+            <div key={format} className="export-preview-item">
+              <span className="export-preview-tag">{format.toUpperCase()}</span>
+              <span className="export-preview-name">
+                {`${base_name || "—"}.${format}`}
+              </span>
+            </div>
+          ))
+        ) : (
+          <span className="export-preview-empty">未选择导出格式</span>
+        )}
       </div>
       {validation_error && (
         <p className="export-validation" role="alert">
@@ -187,12 +195,9 @@ export function ExportDialogContent({
   return phase === "confirming_overwrite" ? (
     <>
       <header className="export-heading">
-        <div>
-          <p className="export-eyebrow">OVERWRITE CHECK</p>
-          <h2 className="export-title" id="export-dialog-title">
-            覆盖现有文件？
-          </h2>
-        </div>
+        <h2 className="export-title" id="export-dialog-title">
+          覆盖现有文件？
+        </h2>
         <Button
           variant="ghost"
           size="compact"
@@ -228,12 +233,9 @@ export function ExportDialogContent({
   ) : phase === "cancel_confirm" ? (
     <>
       <header className="export-heading">
-        <div>
-          <p className="export-eyebrow">CANCEL EXPORT</p>
-          <h2 className="export-title" id="export-dialog-title">
-            确定取消导出？
-          </h2>
-        </div>
+        <h2 className="export-title" id="export-dialog-title">
+          确定取消导出？
+        </h2>
       </header>
       <p className="export-copy">
         已经提交完成的文件会保留；尚未提交的产物将停止处理。
@@ -255,12 +257,9 @@ export function ExportDialogContent({
   ) : phase === "cleanup_blocked" || phase === "cleanup_retrying" ? (
     <>
       <header className="export-heading">
-        <div>
-          <p className="export-eyebrow">EXPORT CLEANUP</p>
-          <h2 className="export-title" id="export-dialog-title">
-            导出资源清理失败
-          </h2>
-        </div>
+        <h2 className="export-title" id="export-dialog-title">
+          导出资源清理失败
+        </h2>
       </header>
       {flow.terminal && (
         <div className="export-task-summary">
@@ -311,22 +310,15 @@ export function ExportDialogContent({
   ) : (
     <>
       <header className="export-heading">
-        <div>
-          <p className="export-eyebrow">
-            {phase === "started" || phase === "cancelling"
-              ? "EXPORT TASK"
-              : "PREPARING EXPORT"}
-          </p>
-          <h2 className="export-title" id="export-dialog-title">
-            {phase === "started"
-              ? "正在导出素材"
-              : phase === "cancelling"
-                ? "正在取消导出"
-                : phase === "choosing_destination"
-                  ? "选择导出目录"
-                  : "正在准备导出"}
-          </h2>
-        </div>
+        <h2 className="export-title" id="export-dialog-title">
+          {phase === "started"
+            ? "正在导出素材"
+            : phase === "cancelling"
+              ? "正在取消导出"
+              : phase === "choosing_destination"
+                ? "选择导出目录"
+                : "正在准备导出"}
+        </h2>
       </header>
       <div className="export-task-summary">
         <strong>{base_name}</strong>

@@ -51,14 +51,14 @@ const STATISTIC_GROUPS = [
   {
     id: "key-metrics",
     title: "关键指标",
-    accent: VISUALIZE_COLORS.rarity_gold,
+    accent: VISUALIZE_COLORS.section_accent,
     emphasis: "primary" as const,
     keys: ["P50", "MEAN", "P95"] as const,
   },
   {
     id: "distribution-index",
     title: "分布索引",
-    accent: VISUALIZE_COLORS.rarity_purple,
+    accent: VISUALIZE_COLORS.section_accent,
     emphasis: "secondary" as const,
     keys: ["MIN", "P5", "P25", "P75", "MAX"] as const,
   },
@@ -260,6 +260,24 @@ function draw_top_bar(
     }
     ctx.restore();
   }
+
+  // Full-width 2px hairline divider at the bottom of the top bar
+  const divider_opacity = Math.max(
+    title_prog.opacity,
+    progress.chart_shell.opacity,
+  );
+  if (divider_opacity > 0) {
+    ctx.save();
+    ctx.globalAlpha *= divider_opacity;
+    ctx.fillStyle = VISUALIZE_COLORS.hairline;
+    ctx.fillRect(
+      geo.content_x,
+      geo.top_bar.y + geo.top_bar.height - 20,
+      geo.content_w,
+      2,
+    );
+    ctx.restore();
+  }
 }
 
 function draw_termination_region(
@@ -288,17 +306,19 @@ function draw_termination_region(
     draw_section_label(
       ctx,
       "达成路径分布",
-      VISUALIZE_COLORS.rarity_green,
+      VISUALIZE_COLORS.section_accent,
       region.x,
       heading_y + 20,
     );
     ctx.restore();
   }
 
-  // PK segmented bar with slanted seams
-  const bar_y = heading_y + 40 + 20;
-  const bar_h = 40;
-  const seam_w = bar_h;
+  // PK segmented bar with slanted seams & 6px gap
+  const bar_y = heading_y + 40 + 18;
+  const bar_h = 52;
+  const seg_gap = 6;
+  const slant_s = 22;
+  const min_slant_w = 2 * slant_s + 8;
   if (progress.pk_fill > 0) {
     ctx.save();
     ctx.globalAlpha *= progress.pk_fill;
@@ -309,31 +329,64 @@ function draw_termination_region(
     ctx.rect(region.x, bar_y, region.width * progress.pk_fill, bar_h);
     ctx.clip();
 
+    // Collect positive-proportion segments with their raw geometry
+    const segments: Array<{
+      raw_left: number;
+      raw_right: number;
+      width: number;
+      color: string;
+    }> = [];
     let cumulative = 0;
-    const count = data.termination_reason.length;
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < data.termination_reason.length; i += 1) {
       const item = data.termination_reason[i];
       const start_pct = cumulative;
       cumulative += item.proportion;
       if (item.proportion <= 0) continue;
-
-      const color =
-        VISUALIZE_COLORS.pk_segments[i % VISUALIZE_COLORS.pk_segments.length];
       const raw_left = region.x + (start_pct / 100) * region.width;
       const raw_right = region.x + (cumulative / 100) * region.width;
-      const has_leading_seam = i > 0;
+      segments.push({
+        raw_left,
+        raw_right,
+        width: raw_right - raw_left,
+        color:
+          VISUALIZE_COLORS.pk_segments[i % VISUALIZE_COLORS.pk_segments.length],
+      });
+    }
 
-      ctx.fillStyle = color;
+    const half_gap = seg_gap / 2;
+    const half_slant = slant_s / 2;
+    for (let idx = 0; idx < segments.length; idx += 1) {
+      const seg = segments[idx];
+      const has_left = idx > 0;
+      const has_right = idx < segments.length - 1;
+      const slant_left =
+        has_left &&
+        seg.width >= min_slant_w &&
+        segments[idx - 1].width >= min_slant_w
+          ? half_slant
+          : 0;
+      const slant_right =
+        has_right &&
+        seg.width >= min_slant_w &&
+        segments[idx + 1].width >= min_slant_w
+          ? half_slant
+          : 0;
+
+      const left_top = seg.raw_left + (has_left ? half_gap + slant_left : 0);
+      const left_bot = seg.raw_left + (has_left ? half_gap - slant_left : 0);
+      const right_top =
+        seg.raw_right - (has_right ? half_gap - slant_right : 0);
+      const right_bot =
+        seg.raw_right - (has_right ? half_gap + slant_right : 0);
+
+      if (right_top <= left_top && right_bot <= left_bot) continue;
+
+      ctx.fillStyle = seg.color;
       ctx.beginPath();
-      if (has_leading_seam) {
-        const seam_left = raw_left - seam_w;
-        ctx.moveTo(raw_left, bar_y);
-        ctx.lineTo(raw_right, bar_y);
-        ctx.lineTo(raw_right, bar_y + bar_h);
-        ctx.lineTo(seam_left, bar_y + bar_h);
-      } else {
-        ctx.rect(raw_left, bar_y, raw_right - raw_left, bar_h);
-      }
+      ctx.moveTo(left_top, bar_y);
+      ctx.lineTo(right_top, bar_y);
+      ctx.lineTo(right_bot, bar_y + bar_h);
+      ctx.lineTo(left_bot, bar_y + bar_h);
       ctx.closePath();
       ctx.fill();
     }
@@ -362,28 +415,28 @@ function draw_termination_region(
       const name_w = ctx.measureText(item.reason).width;
       ctx.font = make_font(600, VISUALIZE_FONT_SIZES.content, "mono");
       const pct_w = ctx.measureText(pct_text).width;
-      const item_w = 18 + 16 + name_w + 16 + pct_w;
+      const item_w = 20 + 16 + name_w + 16 + pct_w;
 
       if (cursor_x > region.x && cursor_x + item_w > max_x) {
         cursor_x = region.x;
         cursor_y += line_step;
       }
 
-      // Swatch
+      // 20x20 crisp rectilinear swatch
       ctx.fillStyle = color;
-      ctx.fillRect(cursor_x, cursor_y - 9, 18, 18);
+      ctx.fillRect(cursor_x, cursor_y - 10, 20, 20);
 
       // Reason name
       ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
       ctx.fillStyle = VISUALIZE_COLORS.text_muted;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(item.reason, cursor_x + 18 + 16, cursor_y);
+      ctx.fillText(item.reason, cursor_x + 20 + 16, cursor_y);
 
       // Percentage
       ctx.font = make_font(600, VISUALIZE_FONT_SIZES.content, "mono");
       ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-      ctx.fillText(pct_text, cursor_x + 18 + 16 + name_w + 16, cursor_y);
+      ctx.fillText(pct_text, cursor_x + 20 + 16 + name_w + 16, cursor_y);
 
       cursor_x += item_w + 36;
     }
@@ -478,7 +531,7 @@ function draw_statistic_panel(
           metric.value_text,
           Math.floor(css_cap),
           max_num_w,
-          (sz) => make_font(400, sz, "mono"),
+          (sz) => make_font(600, sz, "mono"),
           28,
         );
 
@@ -487,7 +540,7 @@ function draw_statistic_panel(
         const block_y = row_y + (row_h - block_h) / 2;
 
         // Label + description side-by-side
-        ctx.font = make_font(500, VISUALIZE_FONT_SIZES.body, "mono");
+        ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
         ctx.fillStyle = color;
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";
@@ -499,10 +552,10 @@ function draw_statistic_panel(
         ctx.fillStyle = VISUALIZE_COLORS.text_faint;
         ctx.fillText(description, group_box.x + label_w + 16, top_baseline);
 
-        // Hero/reading value + unit
+        // Hero/reading value + unit (SemiBold 600 for crisp 1080p/mobile playback)
         const value_baseline =
           block_y + top_line_h + 16 + final_num_size * 0.86;
-        ctx.font = make_font(400, final_num_size, "mono");
+        ctx.font = make_font(600, final_num_size, "mono");
         ctx.fillStyle = color;
         ctx.fillText(metric.value_text, group_box.x, value_baseline);
         const num_w = ctx.measureText(metric.value_text).width;
@@ -525,7 +578,7 @@ function draw_statistic_panel(
         const cy = row_y + row_h / 2;
         const left_col_w = Math.floor(group_box.width * 0.38);
 
-        ctx.font = make_font(500, VISUALIZE_FONT_SIZES.body, "mono");
+        ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
         ctx.fillStyle = color;
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
@@ -560,11 +613,11 @@ function draw_statistic_panel(
           metric.value_text,
           Math.floor(css_cap),
           max_num_w,
-          (sz) => make_font(400, sz, "mono"),
+          (sz) => make_font(600, sz, "mono"),
           24,
         );
 
-        ctx.font = make_font(400, final_num_size, "mono");
+        ctx.font = make_font(600, final_num_size, "mono");
         const num_w = ctx.measureText(metric.value_text).width;
         const right_edge = group_box.x + group_box.width;
         const baseline_y = cy + final_num_size * 0.34;
@@ -580,7 +633,7 @@ function draw_statistic_panel(
         const num_x =
           right_edge - drawn_unit_w - (drawn_unit_w > 0 ? 8 : 0) - num_w;
 
-        ctx.font = make_font(400, final_num_size, "mono");
+        ctx.font = make_font(600, final_num_size, "mono");
         ctx.fillStyle = VISUALIZE_COLORS.text_primary;
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";

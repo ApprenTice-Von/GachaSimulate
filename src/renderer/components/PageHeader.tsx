@@ -7,6 +7,7 @@ export interface PageHeaderProps {
   readonly icon_size?: number;
   readonly eyebrow?: string;
   readonly title: string;
+  readonly subtitle?: ReactNode;
   readonly title_id?: string;
   readonly actions?: ReactNode;
   readonly className?: string;
@@ -15,8 +16,8 @@ export interface PageHeaderProps {
 export function PageHeader({
   icon,
   icon_size = 18,
-  eyebrow,
   title,
+  subtitle,
   title_id,
   actions,
   className = "",
@@ -31,22 +32,16 @@ export function PageHeader({
 
   return (
     <header className={classes}>
-      <div className="renderer-placeholder-mark" aria-hidden="true">
-        <WorkbenchIcon icon={icon} size={icon_size} />
-      </div>
-      {eyebrow ? (
-        <div>
-          <p className="renderer-eyebrow">{eyebrow}</p>
-          <h1 className="page-title" id={title_id}>
-            {title}
-          </h1>
-        </div>
-      ) : (
-        <h1 className="page-title page-title--standalone" id={title_id}>
+      <div className="page-heading-lead">
+        <span className="page-heading-icon" aria-hidden="true">
+          <WorkbenchIcon icon={icon} size={icon_size} />
+        </span>
+        <h1 className="page-title" id={title_id}>
           {title}
         </h1>
-      )}
-      {actions}
+        {subtitle && <div className="page-subtitle">{subtitle}</div>}
+      </div>
+      {actions && <div className="page-heading-actions">{actions}</div>}
     </header>
   );
 }

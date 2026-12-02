@@ -72,9 +72,10 @@
   mask-origin: stroke-box;
   mask-clip: stroke-box;
 }
-/* SVG viewBox (440x420) owns its own coordinate space; keep text proportional to the rings. */
+/* SVG viewBox (440x426) owns its own coordinate space; keep text proportional to the rings. */
 .orbit-status {
-  font-size: 18px;
+  fill: var(--workbench-text-muted);
+  font-size: 16px;
   font-weight: 500;
 }
 .orbit-count {
@@ -84,18 +85,18 @@
 }
 .orbit-percent {
   font-family: var(--workbench-font-mono);
-  font-size: 32px;
+  font-size: 30px;
   font-weight: 600;
 }
 .orbit-cards {
   animation: orbit-float 3s ease-in-out infinite alternate;
 }
 .orbit-card-enter {
-  transform-origin: 220px 264px;
+  transform-origin: 220px 240px;
   animation: orbit-open 0.6s ease-out;
 }
 .orbit-particle {
-  offset-path: ellipse(107px 31px at 220px 211px);
+  offset-path: ellipse(107px 30px at 220px 192px);
   offset-rotate: 0deg;
   animation: orbit-travel 3s linear infinite;
 }

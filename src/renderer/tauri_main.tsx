@@ -6,7 +6,6 @@ import "../styles/foundation.css";
 import "../visualize/styles/tokens.css";
 import "../visualize/styles/preview.css";
 import "./styles/index.css";
-import "./starfield.css";
 import { restore_theme } from "./theme";
 import { createTauriDesktopClient } from "./desktop_client";
 import { TauriWorkbenchApp } from "./TauriWorkbenchApp";

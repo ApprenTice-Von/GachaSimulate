@@ -307,15 +307,17 @@ export function compute_top_meta_layout(
   );
 
   // Preserve the cumulative total number; allocate up to 50% of row width for
-  // the label ("累计<name>："), shrinking further if the total number is huge.
+  // the label ("累计<name>："), shrinking further if the total number is huge,
+  // while keeping at least 120 design px so edit-mode input never cramps or overlaps.
+  const min_name_width = 120;
   const max_label_cap = Math.floor(row_w * 0.5);
   const available_before_number = Math.max(
-    result_prefix_width + result_colon_width + 72,
+    result_prefix_width + result_colon_width + min_name_width,
     row_w - result_number_width - Math.min(raw_unit_width, 96) - 8,
   );
   const max_label_width = Math.min(max_label_cap, available_before_number);
   const max_name_width = Math.max(
-    72,
+    min_name_width,
     max_label_width - result_prefix_width - result_colon_width,
   );
 
@@ -323,14 +325,14 @@ export function compute_top_meta_layout(
   const desired_name_width = Math.ceil(
     ctx.measureText(data.result_item.name).width,
   );
-  // In edit mode, give the input room up to max_name_width while keeping
-  // natural alignment with the displayed text.
+  // In edit mode, give the input generous room (>= 120 design px) capped cleanly
+  // by max_name_width so it never collides with "累计" or "：".
   const result_name_width = Math.min(
     max_name_width,
-    Math.max(72, desired_name_width + 12),
+    Math.max(min_name_width, desired_name_width + 24),
   );
-  const result_name_x = row_x + result_prefix_width;
-  const result_colon_x = result_name_x + result_name_width;
+  const result_name_x = row_x + result_prefix_width + 6;
+  const result_colon_x = result_name_x + result_name_width + 4;
   const result_value_x = result_colon_x + result_colon_width;
   const remaining_for_unit = Math.max(
     0,

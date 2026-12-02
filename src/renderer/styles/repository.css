@@ -6,70 +6,216 @@
   }
 
   .repository-page .page-heading {
-    margin-bottom: var(--workbench-space-2xs);
+    margin-bottom: 0;
   }
 
+  /* Rectilinear segmented source switch inside PageHeader actions */
   .repository-source-switch {
-    display: flex;
+    align-items: stretch;
+    background: var(--workbench-surface-muted);
+    border: 1px solid var(--workbench-border-strong);
+    border-radius: var(
+      --workbench-radius-control,
+      var(--workbench-radius-button)
+    );
+    display: inline-flex;
     flex-shrink: 0;
-    gap: var(--workbench-space-xs);
+    height: 30px;
+    overflow: hidden;
   }
 
-  .repository-overview {
+  .repository-source-tab {
+    align-items: center;
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-right: 1px solid var(--workbench-border);
+    color: var(--workbench-text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    font: inherit;
+    font-size: var(--workbench-font-meta);
+    font-weight: 500;
+    justify-content: center;
+    padding: 0 12px;
+    transition:
+      background-color 0.12s ease,
+      color 0.12s ease;
+    white-space: nowrap;
+  }
+
+  .repository-source-tab:last-child {
+    border-right: 0;
+  }
+
+  .repository-source-tab:hover:not(.is-active) {
+    background: var(--workbench-hover);
+    color: var(--workbench-text);
+  }
+
+  .repository-source-tab.is-active {
+    background: var(--workbench-surface);
+    box-shadow: inset 0 -2px 0 var(--workbench-primary);
+    color: var(--workbench-text);
+    font-weight: 600;
+  }
+
+  .repository-source-tab:focus-visible {
+    outline: 2px solid var(--workbench-focus);
+    outline-offset: -2px;
+  }
+
+  /* Unified single-row toolbar */
+  .repository-toolbar {
     align-items: center;
     background: var(--workbench-surface);
     border: 1px solid var(--workbench-border);
-    display: grid;
+    border-radius: var(--workbench-radius-panel);
+    display: flex;
     flex-shrink: 0;
-    gap: var(--workbench-space-md);
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    padding: var(--workbench-space-xs) var(--workbench-space-md);
+    gap: 10px;
+    min-height: 44px;
+    padding: 8px 12px;
   }
 
-  .repository-overview--local {
-    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
-  }
-
-  .repository-overview dl {
+  .repository-filter-group {
+    align-items: center;
     display: flex;
-    margin: 0;
+    flex-shrink: 0;
+    gap: 6px;
   }
 
-  .repository-overview dl > div {
-    align-items: baseline;
-    border-right: 1px solid var(--workbench-border);
-    display: flex;
-    gap: var(--workbench-space-xs);
-    padding: 0 var(--workbench-space-md);
-  }
-
-  .repository-overview dl > div:first-child {
-    padding-left: 0;
-  }
-
-  .repository-overview dt {
-    color: var(--workbench-text-faint);
+  .repository-filter-chip {
+    align-items: center;
+    appearance: none;
+    background: var(--workbench-surface-muted);
+    border: 1px solid var(--workbench-border);
+    border-radius: var(--workbench-radius-badge, 0px);
+    color: var(--workbench-text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    font: inherit;
     font-size: var(--workbench-font-meta);
+    gap: 5px;
+    height: 28px;
+    padding: 0 9px;
+    transition:
+      background-color 0.12s ease,
+      border-color 0.12s ease,
+      color 0.12s ease;
+    white-space: nowrap;
   }
 
-  .repository-overview dd {
+  .repository-filter-chip:hover:not(.is-active) {
+    background: var(--workbench-hover);
+    border-color: var(--workbench-border-strong);
     color: var(--workbench-text);
+  }
+
+  .repository-filter-chip.is-active {
+    background: var(--workbench-selected-bg);
+    border-color: var(--workbench-selected-border);
+    color: var(--workbench-selected-text);
+    font-weight: 500;
+  }
+
+  .repository-filter-chip:focus-visible {
+    outline: 2px solid var(--workbench-focus);
+    outline-offset: -2px;
+  }
+
+  .repository-filter-count {
     font-family: var(--workbench-font-mono);
-    font-size: var(--workbench-font-heading);
-    margin: 0;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .repository-search {
+    align-items: center;
+    background: var(--workbench-input-bg);
+    border: 1px solid
+      var(--workbench-border-control, var(--workbench-border-strong));
+    border-radius: var(
+      --workbench-radius-control,
+      var(--workbench-radius-button)
+    );
+    color: var(--workbench-text-muted);
+    display: flex;
+    flex: 0 1 220px;
+    font-size: var(--workbench-font-meta);
+    gap: var(--workbench-space-xs);
+    min-width: 150px;
+    padding: 0 8px;
+  }
+
+  .repository-search svg {
+    color: var(--workbench-text-faint);
+    flex: 0 0 auto;
+  }
+
+  .repository-search:focus-within {
+    border-color: var(--workbench-focus);
+    outline: 2px solid var(--workbench-focus);
+    outline-offset: -2px;
+  }
+
+  .repository-search input {
+    background: transparent;
+    border: 0;
+    color: var(--workbench-text);
+    min-height: 26px;
+    min-width: 0;
+    outline: 0;
+    width: 100%;
+  }
+
+  .repository-search input::placeholder {
+    color: var(--workbench-text-faint);
+  }
+
+  .repository-search input::-webkit-search-cancel-button {
+    opacity: 0.55;
   }
 
   .repository-status {
     color: var(--workbench-text-muted);
+    flex: 1 1 100px;
     font-size: var(--workbench-font-meta);
+    min-width: 0;
     overflow: hidden;
     text-align: right;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .repository-overview-directory {
+  .repository-status--local {
+    flex: 0 1 180px;
+  }
+
+  .repository-local-count {
+    align-items: center;
+    background: var(--workbench-surface-muted);
+    border: 1px solid var(--workbench-border);
+    border-radius: var(--workbench-radius-badge, 0px);
     color: var(--workbench-text-muted);
+    display: inline-flex;
+    flex-shrink: 0;
+    font-size: var(--workbench-font-meta);
+    gap: 4px;
+    height: 28px;
+    padding: 0 9px;
+    white-space: nowrap;
+  }
+
+  .repository-local-count strong {
+    color: var(--workbench-text);
+    font-family: var(--workbench-font-mono);
+    font-weight: 600;
+  }
+
+  .repository-directory {
+    color: var(--workbench-text-muted);
+    flex: 1 1 160px;
     font-family: var(--workbench-font-mono);
     font-size: var(--workbench-font-meta);
     margin: 0;
@@ -79,87 +225,56 @@
     white-space: nowrap;
   }
 
+  .repository-toolbar .workbench-button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  /* Source container: clean transparent frame so cards stand crisply on workbench-bg */
   .repository-source {
-    background: var(--workbench-surface);
-    border: 1px solid var(--workbench-border);
-    border-radius: var(--workbench-radius-panel);
     box-sizing: border-box;
     display: flex;
     flex: 1 1 0;
     flex-direction: column;
     gap: var(--workbench-space-sm);
     min-height: 0;
-    padding: var(--workbench-space-md);
     width: 100%;
   }
 
-  .repository-source-heading,
-  .repository-card-title,
-  .repository-card-actions {
-    align-items: center;
-    display: flex;
-  }
-
-  .repository-source-heading {
-    flex-shrink: 0;
-    justify-content: space-between;
-  }
-
-  .repository-source-heading > div {
-    align-items: center;
-    display: flex;
-    gap: var(--workbench-space-sm);
-  }
-
-  .repository-source-heading > span {
-    color: var(--workbench-text-muted);
-    font-size: var(--workbench-font-meta);
-  }
-
-  .repository-source h2 {
-    color: var(--workbench-text);
-    font-size: var(--workbench-font-heading);
-    font-weight: 500;
-    margin: 0;
-  }
-
-  .source-badge {
-    border-left: 3px solid var(--workbench-border-strong);
-    color: var(--workbench-text-muted);
-    font-size: var(--workbench-font-meta);
-    letter-spacing: 0.08em;
-    padding-left: var(--workbench-space-xs);
-  }
-
-  /* Single-scale layout: always four columns for official and local lists. */
-  .repository-list {
+  /* Responsive card grid: 3 generous columns at 1280px, scales cleanly when maximized */
+  .repository-list,
+  .local-config-list {
     align-content: start;
+    align-items: stretch;
     display: grid;
     flex: 1;
-    gap: var(--workbench-space-sm);
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    grid-auto-rows: auto;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
     min-height: 0;
     overflow-y: auto;
   }
 
-  .repository-card {
+  /* Official & Local rectilinear cards */
+  .repository-card,
+  .local-config-card {
     --workbench-card-status: var(--workbench-text-faint);
-    background: var(--workbench-surface-muted);
+    background: var(--workbench-surface);
     border: 1px solid var(--workbench-border);
-    border-left: 3px solid var(--workbench-card-status);
-    border-radius: var(--workbench-radius-panel);
-    box-shadow: inset var(--workbench-card-stripe-inset) 0
-      var(--workbench-card-status);
-    display: grid;
-    gap: var(--workbench-space-sm);
-    grid-template-columns: minmax(0, 1fr) auto;
-    min-height: 86px;
+    border-radius: var(--workbench-radius-card, 0px);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    justify-content: space-between;
     min-width: 0;
-    padding: var(--workbench-space-sm) 12px;
+    padding: 12px 14px;
+    transition: border-color 0.14s ease;
   }
 
-  .repository-card > div:first-child {
-    min-width: 0;
+  .repository-card:hover,
+  .local-config-card:hover {
+    border-color: var(--workbench-border-strong);
   }
 
   .repository-card[data-status="available"] {
@@ -174,90 +289,144 @@
     --workbench-card-status: var(--workbench-warning);
   }
 
-  .repository-card-title {
-    flex-wrap: wrap;
-    gap: var(--workbench-space-xs);
+  .repository-card[data-status="removed"] {
+    --workbench-card-status: var(--workbench-danger);
   }
 
-  .repository-card h3 {
+  .repository-card-body,
+  .local-config-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .repository-card-title,
+  .local-config-card-title {
+    align-items: flex-start;
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    min-width: 0;
+  }
+
+  .repository-card h3,
+  .local-config-card strong {
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     color: var(--workbench-text);
-    font-size: var(--workbench-font-body);
-    font-weight: 500;
+    display: -webkit-box;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
     margin: 0;
+    min-width: 0;
+    overflow: hidden;
     overflow-wrap: anywhere;
   }
 
-  .repository-card-title span {
+  .repository-card-badge {
     border: 1px solid var(--workbench-card-status);
+    border-radius: var(--workbench-radius-badge, 0px);
     color: var(--workbench-card-status);
+    flex-shrink: 0;
     font-size: 11px;
-    line-height: 1.2;
-    padding: 1px 5px;
+    font-weight: 500;
+    line-height: 1.25;
+    padding: 2px 6px;
+    white-space: nowrap;
+  }
+
+  .local-config-badge {
+    border: 1px solid var(--workbench-border-strong);
+    border-radius: var(--workbench-radius-badge, 0px);
+    color: var(--workbench-text-muted);
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.25;
+    padding: 2px 6px;
     white-space: nowrap;
   }
 
   .repository-card code,
-  .local-config-list code {
+  .local-config-card code {
     color: var(--workbench-text-faint);
     display: block;
-    font-size: var(--workbench-font-meta);
-    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.35;
+    margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .repository-card p,
-  .repository-empty {
+  .local-config-card p {
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     color: var(--workbench-text-muted);
-    font-size: var(--workbench-font-meta);
+    display: -webkit-box;
+    font-size: 12.5px;
     line-height: 1.45;
-    margin: var(--workbench-space-xs) 0 0;
+    margin: 4px 0 0;
+    overflow: hidden;
     overflow-wrap: anywhere;
   }
 
-  .repository-empty {
-    grid-column: 1 / -1;
-  }
-
   .repository-card-actions {
-    align-self: center;
-    flex-direction: column;
-    gap: var(--workbench-space-2xs);
+    align-items: center;
+    border-top: 1px solid
+      var(--workbench-border-subtle, var(--workbench-border));
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: auto;
+    padding-top: 8px;
   }
 
   .repository-action {
     min-height: 28px;
-    min-width: 48px;
-    padding: 4px 8px;
+    min-width: 56px;
+    padding: 4px 10px;
   }
 
-  .local-config-list {
-    align-content: start;
-    display: grid;
-    flex: 1;
-    gap: var(--workbench-space-xs);
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    min-height: 0;
-    overflow-y: auto;
+  .repository-action--install {
+    border-color: var(--workbench-selected-border);
+    color: var(--workbench-primary);
   }
 
-  .local-config-list > span {
+  .repository-action--install:hover:not(:disabled) {
+    background: var(--workbench-selected-bg);
+    border-color: var(--workbench-primary);
+  }
+
+  .repository-action--uninstall:hover:not(:disabled) {
+    background: var(--workbench-danger-surface);
+    border-color: var(--workbench-danger-border);
+    color: var(--workbench-danger);
+  }
+
+  .local-config-card-meta {
+    border-top: 1px solid
+      var(--workbench-border-subtle, var(--workbench-border));
+    color: var(--workbench-text-faint);
+    font-family: var(--workbench-font-mono);
+    font-size: 12px;
+    margin-top: auto;
+    padding-top: 8px;
+  }
+
+  .repository-empty {
     background: var(--workbench-surface);
     border: 1px solid var(--workbench-border);
     border-radius: var(--workbench-radius-panel);
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-    padding: var(--workbench-space-xs) var(--workbench-space-sm);
-  }
-
-  .local-config-list strong {
-    color: var(--workbench-text);
+    color: var(--workbench-text-muted);
     font-size: var(--workbench-font-content);
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    grid-column: 1 / -1;
+    line-height: 1.5;
+    margin: 0;
+    padding: 32px 16px;
+    text-align: center;
   }
 }

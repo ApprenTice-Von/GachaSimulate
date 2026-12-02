@@ -13,7 +13,8 @@ export interface CanvasChartPreviewProps {
 
 /**
  * Renders the standalone 2800x1400 CDF chart region on a scaled Canvas 2D
- * fitted inside the Chart Preview scrollport at its exact design aspect ratio.
+ * fitted cleanly within both available width and height at its exact 2:1
+ * design aspect ratio, framed by rectilinear stage crop marks.
  */
 export function CanvasChartPreview({ data }: CanvasChartPreviewProps) {
   const host_ref = useRef<HTMLDivElement>(null);
@@ -25,8 +26,20 @@ export function CanvasChartPreview({ data }: CanvasChartPreviewProps) {
     const node = host_ref.current;
     if (!node) return;
     const measure = () => {
-      const avail_w = Math.max(1, node.clientWidth);
-      const next = Math.min(avail_w / CDF_CHART_SIZE.width, 1);
+      const style = getComputedStyle(node);
+      const pad_x =
+        (parseFloat(style.paddingLeft) || 0) +
+        (parseFloat(style.paddingRight) || 0);
+      const pad_y =
+        (parseFloat(style.paddingTop) || 0) +
+        (parseFloat(style.paddingBottom) || 0);
+      const avail_w = Math.max(1, node.clientWidth - pad_x);
+      const avail_h = Math.max(1, node.clientHeight - pad_y);
+      const next = Math.min(
+        avail_w / CDF_CHART_SIZE.width,
+        avail_h / CDF_CHART_SIZE.height,
+        1,
+      );
       if (Number.isFinite(next) && next > 0) {
         set_scale(next);
       }
@@ -79,23 +92,32 @@ export function CanvasChartPreview({ data }: CanvasChartPreviewProps) {
 
   return (
     <div
-      className="visualize-scope chart-preview"
+      className="visualize-scope chart-preview-host"
       ref={host_ref}
-      style={{
-        maxWidth: `min(${CDF_CHART_SIZE.width}px, ${(100 * CDF_CHART_SIZE.width) / CDF_CHART_SIZE.height}cqh)`,
-        height: display_h,
-      }}
+      data-testid="result-cdf-preview"
     >
-      <canvas
-        ref={canvas_ref}
-        data-testid="cdf-preview-canvas"
-        aria-label="模拟结果分布 CDF 预览"
+      <div
+        className="chart-preview-frame"
         style={{
           width: display_w,
           height: display_h,
-          display: "block",
         }}
-      />
+      >
+        <canvas
+          ref={canvas_ref}
+          data-testid="cdf-preview-canvas"
+          aria-label="模拟结果分布 CDF 预览"
+          style={{
+            width: display_w,
+            height: display_h,
+            display: "block",
+          }}
+        />
+      </div>
+      <div className="viz-stage-readout" aria-hidden="true">
+        {CDF_CHART_SIZE.width} × {CDF_CHART_SIZE.height} ·{" "}
+        {Math.round(scale * 100)}%
+      </div>
     </div>
   );
 }
