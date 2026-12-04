@@ -37,8 +37,7 @@ struct Settings {
 struct InstallMetadata {
     id: String,
     sha256: String,
-    // Committed receipts written before transaction tracking remain readable.
-    tx_id: Option<String>,
+    tx_id: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -172,7 +171,7 @@ impl Storage {
             &InstallMetadata {
                 id: id.into(),
                 sha256,
-                tx_id: Some(stage_id(stage).into()),
+                tx_id: stage_id(stage).into(),
             },
         )?;
         move_path(&temporary, &prepared)?;
@@ -260,7 +259,6 @@ impl Storage {
 
         match require_directory(&self.staging) {
             Ok(()) => {
-                self.recover_legacy_staging()?;
                 let _ = fs::remove_dir_all(&self.staging);
                 Ok(())
             }
@@ -272,37 +270,6 @@ impl Storage {
     pub(crate) fn has_pending(&self, id: &str) -> Result<bool, DesktopError> {
         Ok(exists(&self.pending_path(id, PENDING_INSTALL))?
             || exists(&self.pending_path(id, PENDING_UNINSTALL))?)
-    }
-
-    fn recover_legacy_staging(&self) -> Result<(), DesktopError> {
-        let entries =
-            fs::read_dir(&self.staging).map_err(|error| io_error(&self.staging, error))?;
-        for entry in entries {
-            let entry = entry.map_err(|error| io_error(&self.staging, error))?;
-            let stage = entry.path();
-            if require_directory(&stage).is_err() {
-                continue;
-            }
-            let legacy_marker = stage.join("install.json");
-            let Some(InstallMetadata { id, sha256, tx_id }) = read_pending(&legacy_marker)? else {
-                continue;
-            };
-            if tx_id.is_some() || check_id(&id).is_err() || !is_sha256(&sha256) {
-                continue;
-            }
-            let live = self.installed.join(&id);
-            let staged = stage.join(&id);
-            let backup = stage.join(format!("backup-{id}"));
-            if exists(&backup)? && (!exists(&live)? || self.sha256(&id).as_deref() != Some(&sha256))
-            {
-                if !exists(&staged)? {
-                    move_if_present(&live, &staged)?;
-                }
-                move_if_present(&backup, &live)?;
-            }
-            let _ = fs::remove_file(&legacy_marker);
-        }
-        Ok(())
     }
 
     fn before_mutation(&self, id: &str) -> Result<(), DesktopError> {
@@ -350,8 +317,6 @@ impl Storage {
         if owner != id || !is_sha256(&sha256) {
             return Err(crate::repository_error("invalid pending install metadata"));
         }
-        let tx_id =
-            tx_id.ok_or_else(|| crate::repository_error("missing install transaction ID"))?;
         let stage = self.transaction_stage(&tx_id)?;
         let live = self.installed.join(id);
         let staged = stage.join(id);

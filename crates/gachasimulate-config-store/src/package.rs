@@ -4,7 +4,7 @@ use std::io::{self, Cursor, Write};
 use std::path::Path;
 use std::time::SystemTime;
 
-use gachasimulate_config::{compile_snapshot, read_config_items, validate_config_package};
+use gachasimulate_config::{validate_config_files, validate_config_package};
 use gachasimulate_desktop_contract::{
     ConfigSource, DesktopError, DesktopErrorCode, InstalledConfig, InstalledTermination,
 };
@@ -373,15 +373,16 @@ pub(crate) fn validate_snapshot(
         config_yaml,
         terminations,
     };
-    let items = read_config_items(&snapshot.config_yaml)
-        .map_err(|error| DesktopError::new(DesktopErrorCode::Compile, error.to_string()))?;
-    // A compiled program requires a result item. Any declared item validates
-    // the same program invariants, independently of the user's eventual selection.
-    for term in &snapshot.terminations {
-        compile_snapshot(&snapshot, &term.file, &items[0].id).map_err(|error| {
-            DesktopError::new(DesktopErrorCode::Compile, format!("{}: {error}", term.file))
+    let items =
+        validate_config_files(&snapshot.config_yaml, &snapshot.terminations).map_err(|error| {
+            let message = error
+                .failed_files
+                .first()
+                .zip(error.diagnostics.first())
+                .map(|(file, diag)| format!("{file}: {diag}"))
+                .unwrap_or_else(|| error.to_string());
+            DesktopError::new(DesktopErrorCode::Compile, message)
         })?;
-    }
     let config = InstalledConfig {
         id: manifest.id,
         name: manifest.name,

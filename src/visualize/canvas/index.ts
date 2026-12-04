@@ -47,8 +47,11 @@ export {
 export {
   compute_canvas_marker_views,
   draw_cdf_chart,
+  get_staircase_geometry,
   type CanvasMarkerLabelRect,
   type CanvasMarkerView,
+  type StaircaseGeometry,
+  type StairVertex,
 } from "./cdf_chart";
 export {
   render_cdf_preview,

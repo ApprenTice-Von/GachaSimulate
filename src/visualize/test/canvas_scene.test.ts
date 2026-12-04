@@ -3,6 +3,7 @@ import test from "node:test";
 import example_analysis from "../fixtures/example_analysis.json";
 import example_display from "../fixtures/example_display.json";
 import { ANIMATION_TOTAL_MS } from "../animation/timeline";
+import { build_animation_progress } from "../animation/progress";
 import { resolve_export_frame_state } from "../animation/export_frame";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
 import { build_curve_view_model } from "../data/curve_model";
@@ -13,8 +14,10 @@ import {
   compute_bigint_x_ticks,
   compute_canvas_marker_views,
   compute_editable_field_rects,
+  draw_cdf_chart,
   fit_text_ellipsis,
   get_chart_plot_box,
+  get_staircase_geometry,
   measure_grouped_number_width,
   NUMBER_GROUP_GAP_EM,
   quantile_reveal_frames_curve,
@@ -588,4 +591,91 @@ test("3B result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% r
     "740",
     "993",
   ]);
+});
+
+test("3B staircase geometry caches per (points, plot), skips hidden curve frames, and preserves path-length reveal", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  const scene_plot = get_chart_plot_box(
+    SCENE_GEOMETRY.chart.x,
+    SCENE_GEOMETRY.chart.y,
+  );
+  const preview_plot = get_chart_plot_box(0, 0);
+
+  const cached_a = get_staircase_geometry(model.chart_points, scene_plot);
+  const cached_b = get_staircase_geometry(model.chart_points, scene_plot);
+  const cached_preview = get_staircase_geometry(
+    model.chart_points,
+    preview_plot,
+  );
+  const cloned_points = [...model.chart_points];
+  const cached_cloned = get_staircase_geometry(cloned_points, scene_plot);
+
+  assert.equal(cached_a, cached_b);
+  assert.notEqual(cached_a, cached_preview);
+  assert.notEqual(cached_a, cached_cloned);
+
+  // Total length computed from endpoints matches sum of Manhattan segment lengths
+  let summed_length = 0;
+  for (let i = 1; i < cached_a.vertices.length; i += 1) {
+    summed_length +=
+      Math.abs(cached_a.vertices[i].x - cached_a.vertices[i - 1].x) +
+      Math.abs(cached_a.vertices[i].y - cached_a.vertices[i - 1].y);
+  }
+  assert.ok(Math.abs(cached_a.total_length - summed_length) < 1e-9);
+
+  // Track polyline segments emitted when stroking the CDF curve
+  const record_curve_path = (curve_fraction: number, curve_area: number) => {
+    const { ctx } = create_mock_canvas_context();
+    const strokes: Array<Array<{ x: number; y: number }>> = [];
+    let current_path: Array<{ x: number; y: number }> = [];
+    ctx.beginPath = () => {
+      current_path = [];
+    };
+    ctx.moveTo = (x, y) => {
+      current_path.push({ x, y });
+    };
+    ctx.lineTo = (x, y) => {
+      current_path.push({ x, y });
+    };
+    ctx.stroke = () => {
+      if (ctx.lineWidth === 7) {
+        strokes.push(current_path);
+      }
+    };
+    const base_progress = build_animation_progress(
+      0,
+      quantile_reveal_frames_curve(model),
+    );
+    draw_cdf_chart(
+      ctx,
+      model,
+      {
+        ...base_progress,
+        curve: curve_fraction,
+        curve_area,
+      },
+      SCENE_GEOMETRY.chart.x,
+      SCENE_GEOMETRY.chart.y,
+    );
+    return strokes;
+  };
+
+  assert.equal(record_curve_path(0, 0).length, 0);
+
+  const half_strokes = record_curve_path(0.5, 0);
+  assert.equal(half_strokes.length, 1);
+  let half_walked = 0;
+  for (let i = 1; i < half_strokes[0].length; i += 1) {
+    half_walked +=
+      Math.abs(half_strokes[0][i].x - half_strokes[0][i - 1].x) +
+      Math.abs(half_strokes[0][i].y - half_strokes[0][i - 1].y);
+  }
+  assert.ok(Math.abs(half_walked - cached_a.total_length * 0.5) < 1e-6);
+
+  const full_strokes = record_curve_path(1, 1);
+  assert.equal(full_strokes.length, 1);
+  assert.deepEqual(full_strokes[0], cached_a.vertices);
 });

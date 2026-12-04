@@ -202,7 +202,7 @@ impl ResultSessionHost {
             analysis,
             display,
         };
-        candidate.validate()?;
+        candidate.validate_session_and_display()?;
 
         let mut state = self.state.lock().unwrap();
         let _files = self.files.lock().unwrap();
@@ -404,8 +404,9 @@ impl ResultSessionHost {
                 }
                 let analysis: Analysis = serde_json::from_slice(&bytes)
                     .map_err(|error| desktop_error(DesktopErrorCode::Analysis, error))?;
+                // AnalyzerProcess::start already bounded stdout to MAX_ANALYSIS_JSON_BYTES.
                 analysis
-                    .validate()
+                    .validate_semantics()
                     .map_err(|error| desktop_error(DesktopErrorCode::Analysis, error))?;
                 return Ok(analysis);
             }

@@ -8,11 +8,9 @@ use std::{
 
 use gachasimulate_cli::{
     load_directory_snapshot, load_package_zip_snapshot, read_bounded_archive, read_dist_index,
-    run_pipeline, sha256_hex,
+    sha256_hex,
 };
-use gachasimulate_config::{ConfigSnapshot, TerminationSource};
-use gachasimulate_gsr::analyze_gsr_file;
-use gachasimulate_runtime::SimulationOptions;
+use gachasimulate_gsr::{analyze_gsr_file, Analysis};
 use zip::{write::SimpleFileOptions, CompressionMethod, System, ZipWriter};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -42,19 +40,119 @@ impl Drop for TempDir {
     }
 }
 
+fn cli_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_gachasimulate-cli")
+}
+
+fn run_cli_analyze(gsr_path: &Path) -> Analysis {
+    let output = Command::new(cli_bin())
+        .args(["analyze", "--input", gsr_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "cli analyze failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn run_cli_simulate_and_analyze_dir(
+    cfg_dir: &Path,
+    termination_file: &str,
+    result_item: &str,
+    runs: u64,
+    seed: i64,
+    threads: usize,
+    gsr_path: &Path,
+) -> Analysis {
+    let output = Command::new(cli_bin())
+        .args([
+            "simulate",
+            "--config-dir",
+            cfg_dir.to_str().unwrap(),
+            "--termination",
+            termination_file,
+            "--result-item",
+            result_item,
+            "--runs",
+            &runs.to_string(),
+            "--seed",
+            &seed.to_string(),
+            "--threads",
+            &threads.to_string(),
+            "--output",
+            gsr_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "cli simulate failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    run_cli_analyze(gsr_path)
+}
+
+fn run_cli_simulate_and_analyze_zip(
+    id: &str,
+    zip_path: &Path,
+    termination_file: &str,
+    result_item: &str,
+    runs: u64,
+    seed: i64,
+    threads: usize,
+    gsr_path: &Path,
+) -> Analysis {
+    let output = Command::new(cli_bin())
+        .args([
+            "simulate",
+            "--package-zip",
+            id,
+            zip_path.to_str().unwrap(),
+            "--termination",
+            termination_file,
+            "--result-item",
+            result_item,
+            "--runs",
+            &runs.to_string(),
+            "--seed",
+            &seed.to_string(),
+            "--threads",
+            &threads.to_string(),
+            "--output",
+            gsr_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "cli simulate --package-zip failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    run_cli_analyze(gsr_path)
+}
+
 #[test]
 fn deterministic_end_to_end_pipeline_matches_exact_statistics() {
-    let snapshot = ConfigSnapshot {
-        manifest_yaml: "\
+    let temp = TempDir::new("deterministic");
+    let cfg_dir = temp.path().join("cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    fs::write(
+        cfg_dir.join("manifest.yaml"),
+        "\
 id: det_demo
 name: Deterministic Demo
 description: Exact pipeline check
 terminations:
   - file: termination.yaml
     name: Done
-"
-        .into(),
-        config_yaml: "\
+",
+    )
+    .unwrap();
+    fs::write(
+        cfg_dir.join("config.yaml"),
+        "\
 schema_version: 2
 items:
   - draw_count: 抽数
@@ -71,33 +169,30 @@ item_resolve:
     actions:
       - token -= 2
       - target += 1
-"
-        .into(),
-        terminations: vec![TerminationSource {
-            file: "termination.yaml".into(),
-            content: "\
+",
+    )
+    .unwrap();
+    fs::write(
+        cfg_dir.join("termination.yaml"),
+        "\
 retained_items: []
 termination_rule:
   condition:
     check: target >= 2
     actions: terminate got two targets
-"
-            .into(),
-        }],
-    };
-    let temp = TempDir::new("deterministic");
+",
+    )
+    .unwrap();
     let gsr = temp.path().join("det.gsr");
-    let options = SimulationOptions {
-        total_runs: 100,
-        seed: 123,
-        threads: 4,
-        chunk_size: Some(17),
-        max_in_flight_chunks: Some(3),
-    };
-    let (summary, analysis) =
-        run_pipeline(&snapshot, "termination.yaml", "draw_count", &options, &gsr).unwrap();
-    assert_eq!(summary.total_runs, 100);
-    assert_eq!(summary.total_result, 300);
+    let analysis = run_cli_simulate_and_analyze_dir(
+        &cfg_dir,
+        "termination.yaml",
+        "draw_count",
+        100,
+        123,
+        4,
+        &gsr,
+    );
     assert_eq!(analysis.result_item.id, "draw_count");
     assert_eq!(analysis.result_item.name, "抽数");
     assert_eq!(analysis.totals.runs, "100");
@@ -116,17 +211,24 @@ termination_rule:
 
 #[test]
 fn geometric_distribution_pipeline_matches_analytical_expectation_and_is_thread_invariant() {
-    let snapshot = ConfigSnapshot {
-        manifest_yaml: "\
+    let temp = TempDir::new("geom");
+    let cfg_dir = temp.path().join("cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    fs::write(
+        cfg_dir.join("manifest.yaml"),
+        "\
 id: geom_demo
 name: Geometric Demo
 description: Analytical expectation test
 terminations:
   - file: termination.yaml
     name: Hit
-"
-        .into(),
-        config_yaml: "\
+",
+    )
+    .unwrap();
+    fs::write(
+        cfg_dir.join("config.yaml"),
+        "\
 schema_version: 2
 items:
   - draw_count: 抽数
@@ -137,59 +239,46 @@ pools:
         actions: hit += 1
       - probability: 0.75
 every_draw: draw_count += 1
-"
-        .into(),
-        terminations: vec![TerminationSource {
-            file: "termination.yaml".into(),
-            content: "\
+",
+    )
+    .unwrap();
+    fs::write(
+        cfg_dir.join("termination.yaml"),
+        "\
 retained_items: []
 termination_rule:
   condition:
     check: hit >= 1
     actions: terminate hit
-"
-            .into(),
-        }],
-    };
-    let temp = TempDir::new("geom");
+",
+    )
+    .unwrap();
     let gsr_1t = temp.path().join("geom_1t.gsr");
     let gsr_8t = temp.path().join("geom_8t.gsr");
-    let opts_1t = SimulationOptions {
-        total_runs: 100_000,
-        seed: 123,
-        threads: 1,
-        chunk_size: None,
-        max_in_flight_chunks: None,
-    };
-    let opts_8t = SimulationOptions {
-        total_runs: 100_000,
-        seed: 123,
-        threads: 8,
-        chunk_size: Some(1_000),
-        max_in_flight_chunks: Some(4),
-    };
 
-    let (sum_1t, ana_1t) = run_pipeline(
-        &snapshot,
+    let ana_1t = run_cli_simulate_and_analyze_dir(
+        &cfg_dir,
         "termination.yaml",
         "draw_count",
-        &opts_1t,
+        100_000,
+        123,
+        1,
         &gsr_1t,
-    )
-    .unwrap();
-    let (sum_8t, ana_8t) = run_pipeline(
-        &snapshot,
+    );
+    let ana_8t = run_cli_simulate_and_analyze_dir(
+        &cfg_dir,
         "termination.yaml",
         "draw_count",
-        &opts_8t,
+        100_000,
+        123,
+        8,
         &gsr_8t,
-    )
-    .unwrap();
+    );
 
-    assert_eq!(sum_1t.total_result, sum_8t.total_result);
     assert_eq!(ana_1t, ana_8t);
 
-    let empirical_mean = sum_1t.total_result as f64 / 100_000.0;
+    let total_result: u64 = ana_1t.totals.result.parse().unwrap();
+    let empirical_mean = total_result as f64 / 100_000.0;
     assert!(
         (empirical_mean - 4.0).abs() < 0.05,
         "empirical mean {empirical_mean} drifted from 4.0"
@@ -393,7 +482,7 @@ fn official_1e_packages_validate_compile_simulate_and_analyze_end_to_end() {
             "SHA-256 mismatch for {}",
             entry.id
         );
-        let (manifest, snapshot) = load_package_zip_snapshot(&entry.id, &zip_bytes).unwrap();
+        let (manifest, _snapshot) = load_package_zip_snapshot(&entry.id, &zip_bytes).unwrap();
         assert_eq!(manifest.id, entry.id);
 
         for termination in &manifest.terminations {
@@ -401,18 +490,17 @@ fn official_1e_packages_validate_compile_simulate_and_analyze_end_to_end() {
             let gsr = temp
                 .path()
                 .join(format!("{}-{total_terminations}.gsr", entry.id));
-            let options = SimulationOptions {
-                total_runs: 2_000,
-                seed: 123,
-                threads: 4,
-                chunk_size: None,
-                max_in_flight_chunks: None,
-            };
-            let (summary, analysis) =
-                run_pipeline(&snapshot, &termination.file, "draw_count", &options, &gsr).unwrap();
-            assert_eq!(summary.total_runs, 2_000);
+            let analysis = run_cli_simulate_and_analyze_zip(
+                &entry.id,
+                &zip_path,
+                &termination.file,
+                "draw_count",
+                2_000,
+                123,
+                4,
+                &gsr,
+            );
             assert_eq!(analysis.totals.runs, "2000");
-            assert_eq!(analysis.totals.result, summary.total_result.to_string());
             let mean: u64 = analysis.statistic.mean.parse().unwrap();
             let p50: u64 = analysis.statistic.p50.parse().unwrap();
             assert!(mean > 0 && p50 > 0);

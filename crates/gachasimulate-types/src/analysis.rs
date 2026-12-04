@@ -123,9 +123,9 @@ fn decimal(value: &str) -> Option<u64> {
 }
 
 impl Analysis {
-    /// Checks the decoded schema, distribution and reason shares, and compact
-    /// UTF-8 JSON size. The analyzer computes the reported statistics.
-    pub fn validate(&self) -> Result<(), AnalysisValidationError> {
+    /// Checks the decoded schema, distribution, statistics, and reason shares
+    /// without re-serializing to measure compact UTF-8 JSON size.
+    pub fn validate_semantics(&self) -> Result<(), AnalysisValidationError> {
         if !is_identifier(&self.result_item.id) {
             return Err(invalid("result_item.id", "invalid item identifier"));
         }
@@ -164,6 +164,13 @@ impl Analysis {
             return Err(invalid("statistic.MEAN_LEVEL", "must be in [0, 1]"));
         }
         self.validate_reason_shares()?;
+        Ok(())
+    }
+
+    /// Checks the decoded schema, distribution and reason shares, and compact
+    /// UTF-8 JSON size. The analyzer computes the reported statistics.
+    pub fn validate(&self) -> Result<(), AnalysisValidationError> {
+        self.validate_semantics()?;
 
         let mut size = CompactJsonSize {
             bytes: 0,

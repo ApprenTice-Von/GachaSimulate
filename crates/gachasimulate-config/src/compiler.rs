@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::program_builder::{range, Arena, Ids};
 use crate::source::{
-    config_items, config_manifest, diagnostic, is_identifier, list, only_fields,
-    read_config_manifest, safe_integer, single_field,
+    config_items, diagnostic, is_identifier, list, only_fields, read_config_manifest, safe_integer,
+    single_field,
 };
 use crate::yaml::{self, mapping, Value};
 use crate::{
@@ -20,8 +20,7 @@ pub fn compile_yaml(
 ) -> Result<CompiledProgram, CompileError> {
     let config = yaml::parse(config_yaml, "config")?;
     let termination = yaml::parse(termination_yaml, "termination")?;
-    let manifest = yaml::parse(manifest_yaml, "manifest")?;
-    config_manifest(manifest.root())?;
+    read_config_manifest(manifest_yaml)?;
     Ok(prepare(config.root())?.compile(termination.root(), result_item)?)
 }
 
@@ -55,11 +54,12 @@ pub fn compile_snapshot(
 }
 
 /// Validates the config once and each termination against independent compiler
-/// state. Reports failing files and their diagnostics in input order.
+/// state, returning the parsed items on success. Reports failing files and
+/// their diagnostics in input order.
 pub fn validate_config_files(
     config_yaml: &str,
     terminations: &[TerminationSource],
-) -> Result<(), BatchValidationError> {
+) -> Result<Vec<ConfigItem>, BatchValidationError> {
     let config = yaml::parse(config_yaml, "config")
         .and_then(|document| prepare(document.root()))
         .map_err(|error| BatchValidationError {
@@ -82,7 +82,7 @@ pub fn validate_config_files(
         }
     }
     if failures.failed_files.is_empty() {
-        Ok(())
+        Ok(config.items)
     } else {
         Err(failures)
     }

@@ -32,7 +32,10 @@ fn compiler_entry_points_accept_the_shared_fixture() {
         program.every_draw.get(&program.actions),
         expected.every_draw.get(&expected.actions)
     );
-    validate_config_files(&snapshot.config_yaml, &snapshot.terminations).unwrap();
+    assert_eq!(
+        validate_config_files(&snapshot.config_yaml, &snapshot.terminations).unwrap(),
+        program.items
+    );
     assert_eq!(
         read_config_items(&snapshot.config_yaml).unwrap(),
         program.items
@@ -98,19 +101,13 @@ fn check_sources(root: &Path, require_package: bool) -> (usize, usize) {
         config_yaml,
         terminations,
     };
-    validate_config_files(&snapshot.config_yaml, &snapshot.terminations)
+    let items = validate_config_files(&snapshot.config_yaml, &snapshot.terminations)
         .unwrap_or_else(|err| panic!("{}: {err}: {:?}", root.display(), err.diagnostics));
-    let items = read_config_items(&snapshot.config_yaml).unwrap();
-    let result = items
-        .iter()
-        .find(|item| item.id == "draw_count")
-        .unwrap_or(&items[0]);
-    for term in &snapshot.terminations {
-        let program = compile_snapshot(&snapshot, &term.file, &result.id)
-            .unwrap_or_else(|err| panic!("{}/{}: {err}", root.display(), term.file));
-        assert_eq!(program.items[program.result_item as usize], *result);
-        program.validate_invariants().unwrap();
-    }
+    assert!(
+        !items.is_empty(),
+        "{}: expected at least one item",
+        root.display()
+    );
     if require_package {
         let files = sorted_children(root)
             .iter()
@@ -139,6 +136,29 @@ fn compiles_all_repository_fixtures_and_benchmarks() {
             "{folder}: {cases} configs, {terms} terminations"
         );
     }
+
+    let case_dir = root.join("benchmark/cases/multi_path_termination");
+    let snapshot = ConfigSnapshot {
+        manifest_yaml: "id: benchmark\nname: Benchmark\ndescription: ''\nterminations: [{file: termination.yaml, name: Done}]\n".into(),
+        config_yaml: text(&case_dir.join("config.yaml")),
+        terminations: vec![TerminationSource {
+            file: "termination.yaml".into(),
+            content: text(&case_dir.join("termination.yaml")),
+        }],
+    };
+    let program = compile_snapshot(&snapshot, "termination.yaml", "draw_count").unwrap();
+    assert_eq!(program.items[program.result_item as usize].id, "draw_count");
+    assert_eq!(
+        program
+            .items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        ["draw_count", "target", "token"]
+    );
+    assert_eq!(program.pools.len(), 1);
+    assert_eq!(program.pools[0].id, "main");
+    assert_eq!(program.reasons, ["exchange_fallback", "target_acquired"]);
 }
 
 #[test]
