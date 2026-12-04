@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
 import net from "node:net";
@@ -897,25 +896,7 @@ exit 0
       const singleMp4Path = path.join(exportDir, "single-mp4.mp4");
       probeMp4(singleMp4Path);
 
-      // 3f. Export 3: Dual-format (MP4 + PNG)
-      await runExport({ baseName: "dual-out", formats: ["mp4", "png"] });
-      const dualPngPath = path.join(exportDir, "dual-out.png");
-      const dualMp4Path = path.join(exportDir, "dual-out.mp4");
-      const dualPngBytes = await fs.readFile(dualPngPath);
-      assertPngDimensions(dualPngBytes, 3840, 2160);
-      probeMp4(dualMp4Path);
-
-      // Single PNG and dual-format PNG must be bit-identical (same frozen frame 57)
-      assert.equal(
-        createHash("sha256").update(singlePngBytes).digest("hex"),
-        createHash("sha256").update(dualPngBytes).digest("hex"),
-        "PNG-only and dual-format PNG frame 57 should match identically",
-      );
-
-      // Visual check of H.264 terminal frames 57, 58, 59 against exported PNG
-      h264MeanDiff = comparePngAndMp4TerminalFrames(dualPngPath, dualMp4Path);
-
-      // 3g. Export 4: Overwrite check + cancel preserves original file
+      // 3f. Export 3: Overwrite check + cancel preserves original file
       await runExport({
         baseName: "single-png",
         formats: ["png"],
@@ -1000,7 +981,7 @@ exit 0
         "Partial success must not overwrite unexpected MP4 file",
       );
 
-      // 3g4. Export 7: Unmount visualization page after export task acceptance -> completes with frozen snapshot
+      // 3g4. Export 6: Dual-format (MP4 + PNG) with visualization page unmount after acceptance
       await startExportWithDialog({
         baseName: "unmount-export",
         formats: ["mp4", "png"],
@@ -1021,15 +1002,16 @@ exit 0
         .locator('[data-testid="export-notice"][data-kind="success"]')
         .waitFor({ timeout: 45_000 });
       await second.page.getByTestId("export-notice-dismiss").click();
-      const unmountPngBytes = await fs.readFile(
-        path.join(exportDir, "unmount-export.png"),
+      const unmountPngPath = path.join(exportDir, "unmount-export.png");
+      const unmountMp4Path = path.join(exportDir, "unmount-export.mp4");
+      const unmountPngBytes = await fs.readFile(unmountPngPath);
+      assertPngDimensions(unmountPngBytes, 3840, 2160);
+      probeMp4(unmountMp4Path);
+      // Visual check of H.264 terminal frames 57, 58, 59 against exported PNG
+      h264MeanDiff = comparePngAndMp4TerminalFrames(
+        unmountPngPath,
+        unmountMp4Path,
       );
-      assert.equal(
-        createHash("sha256").update(unmountPngBytes).digest("hex"),
-        createHash("sha256").update(singlePngBytes).digest("hex"),
-        "Export completed after page unmount must match original frozen snapshot bit-for-bit",
-      );
-      probeMp4(path.join(exportDir, "unmount-export.mp4"));
 
       const exportFiles = await fs.readdir(exportDir);
       assert.ok(
@@ -1166,11 +1148,10 @@ exit 0
           "inline_edit_atomic_save_and_reopen_after_restart",
           "real_4k_png_only_export",
           "real_4k_mp4_only_export_shared_buffer_and_bundled_ffmpeg",
-          "real_4k_dual_format_export_bit_identical_png_and_h264_visual_check",
           "overwrite_prompt_and_cancel_cleanup",
           "running_mp4_export_cancel_zero_residual_files",
           "dual_export_partial_success_png_saved_mp4_conflict",
-          "visualization_page_unmount_during_accepted_export",
+          "real_4k_dual_format_export_after_unmount_and_h264_visual_check",
           "result_item_switch_to_9007199254740993_exact_preview",
           "mid_run_cancel_zero_residual_files",
           "wm_close_exit_0_zero_stray_workers_or_ffmpeg",

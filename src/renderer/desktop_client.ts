@@ -341,11 +341,17 @@ export function createTauriDesktopClient(
     onExportEvent: async (listener) => {
       try {
         return await transport.listen<unknown>(EXPORT_EVENT_NAME, (raw) => {
+          let event: DesktopExportEvent;
           try {
-            listener(validateDesktopExportEvent(raw));
-          } catch {
-            // Ignore malformed wire events instead of crashing the UI loop.
+            event = validateDesktopExportEvent(raw);
+          } catch (reason) {
+            console.warn(
+              `[desktop_client] Ignored malformed ${EXPORT_EVENT_NAME} event:`,
+              reason,
+            );
+            return;
           }
+          listener(event);
         });
       } catch (reason) {
         throw toDesktopError(reason);
@@ -354,11 +360,17 @@ export function createTauriDesktopClient(
     onSimulationEvent: async (listener) => {
       try {
         return await transport.listen<unknown>(SIMULATION_EVENT_NAME, (raw) => {
+          let event: SimulationTaskEvent;
           try {
-            listener(validateSimulationTaskEvent(raw));
-          } catch {
-            // Ignore malformed wire events instead of crashing the UI loop.
+            event = validateSimulationTaskEvent(raw);
+          } catch (reason) {
+            console.warn(
+              `[desktop_client] Ignored malformed ${SIMULATION_EVENT_NAME} event:`,
+              reason,
+            );
+            return;
           }
+          listener(event);
         });
       } catch (reason) {
         throw toDesktopError(reason);

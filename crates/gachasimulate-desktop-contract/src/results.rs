@@ -178,21 +178,28 @@ pub struct ResultCandidateSession {
 }
 
 impl ResultCandidateSession {
-    pub fn validate(&self) -> Result<(), DesktopError> {
+    /// Validates session identity and display fields without re-validating an
+    /// already-checked `Analysis`.
+    pub fn validate_session_and_display(&self) -> Result<(), DesktopError> {
         if self.session_id.is_empty() || !safe_filename(&self.filename) {
             return Err(DesktopError::invalid_request(
                 "Invalid result candidate identity",
             ));
         }
-        self.analysis
-            .validate()
-            .map_err(|error| DesktopError::new(DesktopErrorCode::Analysis, error.to_string()))?;
         self.display.validate()?;
         if self.fields != self.display.fields() {
             return Err(DesktopError::invalid_request(
                 "Result candidate fields differ from display",
             ));
         }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), DesktopError> {
+        self.validate_session_and_display()?;
+        self.analysis
+            .validate()
+            .map_err(|error| DesktopError::new(DesktopErrorCode::Analysis, error.to_string()))?;
         Ok(())
     }
 }

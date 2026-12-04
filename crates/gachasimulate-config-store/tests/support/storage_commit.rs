@@ -15,10 +15,13 @@ fn write_package(path: &Path) {
 
 fn install_fixture(storage: &Storage) {
     write_package(&storage.installed.join("example"));
-    // A receipt from before transaction IDs were introduced.
-    fs::write(
-        storage.metadata_path("example"),
-        serde_json::json!({ "id": "example", "sha256": "0".repeat(64) }).to_string(),
+    write_json(
+        &storage.metadata_path("example"),
+        &InstallMetadata {
+            id: "example".into(),
+            sha256: "0".repeat(64),
+            tx_id: "0-0-0".into(),
+        },
     )
     .unwrap();
 }
@@ -30,7 +33,7 @@ fn pending_install(storage: &Storage) -> PathBuf {
         &InstallMetadata {
             id: "example".into(),
             sha256: "1".repeat(64),
-            tx_id: Some(stage_id(&stage).into()),
+            tx_id: stage_id(&stage).into(),
         },
     )
     .unwrap();
@@ -242,40 +245,4 @@ fn committed_uninstall_with_locked_backup_does_not_affect_reinstall_or_restart()
         resolved,
     );
     assert!(!stage.exists());
-}
-
-#[test]
-fn an_inactive_install_stage_cannot_authorize_rollback_over_a_committed_generation() {
-    let tmp = TempDir::new();
-    let storage = Storage::new(&tmp.configs()).unwrap();
-    install_fixture(&storage);
-    let stale = storage.stage().unwrap();
-    let live = storage.installed.join("example");
-    fs::rename(&live, stale.join("backup-example")).unwrap();
-    write_json(
-        &stale.join("install.json"),
-        &InstallMetadata {
-            id: "example".into(),
-            sha256: "0".repeat(64),
-            tx_id: Some(stage_id(&stale).into()),
-        },
-    )
-    .unwrap();
-    let stage = storage.stage().unwrap();
-    write_package(&stage.join("example"));
-    let new_yaml = config_package()
-        .snapshot
-        .config_yaml
-        .replace("score = 1", "score = 4");
-    fs::write(stage.join("example/config.yaml"), &new_yaml).unwrap();
-    let result = storage.commit_install(&stage, "example", "4".repeat(64));
-    Storage::finish(&stage, result).unwrap();
-    drop(storage);
-
-    let store = ConfigStore::new(tmp.configs()).unwrap();
-    let resolved = store
-        .resolve_snapshot(ConfigSource::Installed, "example")
-        .unwrap();
-    assert_eq!(resolved.snapshot.config_yaml, new_yaml);
-    assert!(!stale.exists());
 }

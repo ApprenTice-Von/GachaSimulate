@@ -375,10 +375,20 @@ function draw_corner_brackets(
   ctx.restore();
 }
 
-interface StairVertex {
+export interface StairVertex {
   readonly x: number;
   readonly y: number;
 }
+
+export interface StaircaseGeometry {
+  readonly vertices: readonly StairVertex[];
+  readonly total_length: number;
+}
+
+const STAIRCASE_GEOMETRY_CACHE = new WeakMap<
+  readonly ExactCDFPoint[],
+  Map<string, StaircaseGeometry>
+>();
 
 function build_staircase_vertices(
   points: readonly ExactCDFPoint[],
@@ -402,11 +412,42 @@ function build_staircase_vertices(
   return vertices;
 }
 
+/**
+ * Prepares and caches the static staircase vertices and total Manhattan path
+ * length for `(points, plot)`. Since CDF staircases are monotonic in both axes,
+ * the total path length is directly `|last.x - first.x| + |last.y - first.y|`.
+ */
+export function get_staircase_geometry(
+  points: readonly ExactCDFPoint[],
+  plot: ChartPlotBox,
+): StaircaseGeometry {
+  const key = `${plot.left}:${plot.bottom}:${plot.width}:${plot.height}:${points.length}`;
+  let by_plot = STAIRCASE_GEOMETRY_CACHE.get(points);
+  const cached = by_plot?.get(key);
+  if (cached) return cached;
+
+  const vertices = build_staircase_vertices(points, plot);
+  let total_length = 0;
+  if (vertices.length >= 2) {
+    const first = vertices[0];
+    const last = vertices[vertices.length - 1];
+    total_length = Math.abs(last.x - first.x) + Math.abs(last.y - first.y);
+  }
+  const geometry: StaircaseGeometry = { vertices, total_length };
+  if (!by_plot) {
+    by_plot = new Map();
+    STAIRCASE_GEOMETRY_CACHE.set(points, by_plot);
+  }
+  by_plot.set(key, geometry);
+  return geometry;
+}
+
 function stroke_partial_polyline(
   ctx: Canvas2DContext,
-  vertices: readonly StairVertex[],
+  geometry: StaircaseGeometry,
   fraction: number,
 ): void {
+  const { vertices, total_length } = geometry;
   if (vertices.length === 0 || fraction <= 0) return;
 
   if (vertices.length === 1) {
@@ -419,14 +460,6 @@ function stroke_partial_polyline(
     return;
   }
 
-  let total_length = 0;
-  for (let i = 1; i < vertices.length; i += 1) {
-    total_length +=
-      Math.abs(vertices[i].x - vertices[i - 1].x) +
-      Math.abs(vertices[i].y - vertices[i - 1].y);
-  }
-
-  const target = clamp(fraction, 0, 1) * total_length;
   ctx.beginPath();
   ctx.moveTo(vertices[0].x, vertices[0].y);
 
@@ -438,6 +471,7 @@ function stroke_partial_polyline(
     return;
   }
 
+  const target = clamp(fraction, 0, 1) * total_length;
   let walked = 0;
   for (let i = 1; i < vertices.length; i += 1) {
     const a = vertices[i - 1];
@@ -676,9 +710,13 @@ export function draw_cdf_chart(
   }
 
   // 3. Observed CDF area fill (clean flat tint to avoid H.264 8-bit gradient banding)
-  const stair_vertices = build_staircase_vertices(data.chart_points, plot);
+  const staircase =
+    progress.curve_area > 0 || progress.curve > 0
+      ? get_staircase_geometry(data.chart_points, plot)
+      : null;
 
-  if (progress.curve_area > 0 && stair_vertices.length >= 2) {
+  if (progress.curve_area > 0 && staircase && staircase.vertices.length >= 2) {
+    const stair_vertices = staircase.vertices;
     ctx.save();
     ctx.globalAlpha *= progress.curve_area;
     ctx.fillStyle = "rgba(34, 211, 238, 0.08)";
@@ -770,7 +808,7 @@ export function draw_cdf_chart(
   }
 
   // 5. Main CDF staircase curve (crisp rectilinear steps on top of guide lines)
-  if (progress.curve > 0 && stair_vertices.length > 0) {
+  if (progress.curve > 0 && staircase && staircase.vertices.length > 0) {
     ctx.save();
     ctx.strokeStyle = VISUALIZE_COLORS.cdf_line;
     ctx.lineWidth = 7;
@@ -778,7 +816,7 @@ export function draw_cdf_chart(
     ctx.lineJoin = "miter";
     ctx.miterLimit = 2;
     ctx.setLineDash([]);
-    stroke_partial_polyline(ctx, stair_vertices, progress.curve);
+    stroke_partial_polyline(ctx, staircase, progress.curve);
     ctx.restore();
   }
 

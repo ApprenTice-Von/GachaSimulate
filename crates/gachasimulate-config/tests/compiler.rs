@@ -1,7 +1,7 @@
 use gachasimulate_config::{
     compile_snapshot, compile_yaml, read_config_items, read_config_manifest, validate_config_files,
     Action, CompileDiagnostic, CompileError, CompiledProgram, ConditionNode, ConfigSnapshot,
-    RuleMode, TerminationSource, YamlValue, MAX_CONDITION_DEPTH, YAML_TEXT_LIMIT,
+    RuleMode, TerminationSource, MAX_CONDITION_DEPTH, YAML_TEXT_LIMIT,
 };
 use serde_json::{json, Value};
 
@@ -45,7 +45,7 @@ fn rejected<T: std::fmt::Debug>(
 #[test]
 fn parses_strict_single_documents_and_utf8_limits() {
     for (source, message) in [
-        ("items: [a]\nitems: [b]\n", "unique"),
+        ("items: [a]\nitems: [b]\n", "duplicate schema field: items"),
         ("items: &list [a]\ncopy: *list\n", "alias"),
         ("items: *undefined\n", "alias"),
         ("items: [a]\n---\nitems: [b]\n", "single YAML document"),
@@ -140,7 +140,7 @@ fn accepts_yaml_1_2_and_rejects_other_version_directives() {
 }
 
 #[test]
-fn validates_effective_schema_keys_and_preserves_metadata_key_tags() {
+fn validates_effective_schema_keys() {
     let manifest = MANIFEST.replace("name: Test", "!custom name: First\nname: Second");
     rejected(
         read_config_manifest(&manifest),
@@ -171,27 +171,10 @@ fn validates_effective_schema_keys_and_preserves_metadata_key_tags() {
     let bool_key_items = read_config_items("items: [{true: Lucky}]").unwrap();
     assert_eq!(bool_key_items[0].id, "true");
     assert_eq!(bool_key_items[0].name, "Lucky");
-    let metadata = format!("{MANIFEST}metadata: {{!custom name: First, name: Second}}");
-    assert_eq!(
-        read_config_manifest(&metadata).unwrap().metadata,
-        Some(YamlValue::Mapping(vec![
-            (
-                YamlValue::Tagged {
-                    tag: "!custom".into(),
-                    value: Box::new(YamlValue::String("name".into())),
-                },
-                YamlValue::String("First".into()),
-            ),
-            (
-                YamlValue::String("name".into()),
-                YamlValue::String("Second".into())
-            ),
-        ]))
-    );
 }
 
 #[test]
-fn rejects_non_string_yaml_tags_in_schema_strings_and_preserves_metadata() {
+fn rejects_non_string_yaml_tags_in_schema_strings() {
     for (tag, text) in [
         ("!!binary", "SGVsbG8="),
         ("!!timestamp", "2026-01-01"),
@@ -210,15 +193,6 @@ fn rejects_non_string_yaml_tags_in_schema_strings_and_preserves_metadata() {
             read_config_items(&format!("items: [{{target: {scalar}}}]")),
             "config.items[0]",
             "name must be a non-empty string",
-        );
-        assert_eq!(
-            read_config_manifest(&format!("{MANIFEST}metadata: {scalar}"))
-                .unwrap()
-                .metadata,
-            Some(YamlValue::Tagged {
-                tag: tag.into(),
-                value: Box::new(YamlValue::String(text.into())),
-            })
         );
     }
     rejected(
@@ -332,94 +306,32 @@ fn validates_schema_items_manifest_and_result_item() {
 }
 
 #[test]
-fn preserves_typed_manifest_metadata_and_rejects_semantic_duplicate_keys() {
-    let source = format!(
-        "{MANIFEST}metadata:
-  42: [true, 'true', null, .inf, -.Inf, .NaN, 01, 0xFf, 1.0e+400]
-  ? [left, {{right: 1234567890123456789012345678901234567890}}]
-  : !!binary SGVsbG8=
-  label: !game {{data: !!set {{a: null, b: null}}}}
-  typed: !!str 2
-"
-    );
-    let big = "1234567890123456789012345678901234567890";
-    use YamlValue::*;
-    fn s(text: &str) -> YamlValue {
-        String(text.into())
-    }
-    fn tagged(tag: &str, value: YamlValue) -> YamlValue {
-        Tagged {
-            tag: tag.into(),
-            value: Box::new(value),
-        }
-    }
-    assert_eq!(
-        read_config_manifest(&source).unwrap().metadata,
-        Some(Mapping(vec![
-            (
-                Integer("42".into()),
-                Sequence(vec![
-                    Bool(true),
-                    s("true"),
-                    Null,
-                    Infinity,
-                    NegInfinity,
-                    Nan,
-                    Integer("01".into()),
-                    Integer("0xFf".into()),
-                    Float("1.0e+400".into()),
-                ])
-            ),
-            (
-                Sequence(vec![
-                    s("left"),
-                    Mapping(vec![(s("right"), Integer(big.into()))])
-                ]),
-                tagged("!!binary", s("SGVsbG8="))
-            ),
-            (
-                s("label"),
-                tagged(
-                    "!game",
-                    Mapping(vec![(
-                        s("data"),
-                        tagged("!!set", Mapping(vec![(s("a"), Null), (s("b"), Null)]))
-                    )])
-                )
-            ),
-            (s("typed"), tagged("!!str", s("2"))),
-        ])),
-    );
-    assert_eq!(read_config_manifest(MANIFEST).unwrap().metadata, None);
-    assert_eq!(
-        read_config_manifest(&format!("{MANIFEST}metadata: null"))
-            .unwrap()
-            .metadata,
-        Some(Null)
-    );
-    for keys in [
-        "{1: a, 0x01: b}",
-        "{True: a, true: b}",
-        "{null: a, ~: b}",
-        "{a: first, !!str a: second}",
-        "{.NaN: a, .nan: b}",
-        "{1.0e+400: a, 0.10e401: b}",
-        "{[a, 1]: first, [a, 0o1]: second}",
-        "{{a: 1, b: 2}: first, {b: 2, a: 1}: second}",
+fn accepts_metadata_without_interpreting_its_values() {
+    let expected = read_config_manifest(MANIFEST).unwrap();
+    for metadata in [
+        "metadata: null\n",
+        "metadata: {source: example, cost: {draw: 160}}\n",
+        "metadata:\n  ? [left, {right: 1234567890123456789012345678901234567890}]\n  : !custom [1.0e+400, .inf]\n",
     ] {
-        rejected(
-            read_config_manifest(&format!("{MANIFEST}metadata: {keys}")),
-            "manifest",
-            "unique",
-        );
+        let source = format!("{metadata}{MANIFEST}");
+        assert_eq!(read_config_manifest(&source).unwrap(), expected);
+        compile_yaml(CONFIG, TERMINATION, &source, "draw_count").unwrap();
     }
-    let distinct =
-        "{1: int, 1.0: float, '1': str, true: bool, 'true': str, 1.00000000000000001: precise}";
-    read_config_manifest(&format!("{MANIFEST}metadata: {distinct}")).unwrap();
-    let large_key = format!("1{}1", "0".repeat(2048));
-    let duplicates =
-        format!("{MANIFEST}metadata:\n  ? {large_key}\n  : first\n  ? +0{large_key}\n  : second\n");
-    rejected(read_config_manifest(&duplicates), "manifest", "unique");
+    rejected(
+        read_config_manifest(&format!("metadata: null\n{MANIFEST}metadata: {{}}\n")),
+        "manifest",
+        "duplicate schema field: metadata",
+    );
+    rejected(
+        read_config_manifest(&format!("{MANIFEST}metadata: [unclosed\n")),
+        "manifest",
+        "",
+    );
+    rejected(
+        read_config_manifest(&format!("{MANIFEST}metadata: [&value 1, *value]\n")),
+        "manifest",
+        "alias",
+    );
 }
 
 fn pool(entries: &str) -> String {

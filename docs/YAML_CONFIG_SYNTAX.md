@@ -80,8 +80,9 @@ FileName = NonEmptyString without "/" or "\\"
 
 `id`、`name`、`description` 和非空 `terminations` 列表均为必填；`id` 只允许
 ASCII 字母、数字、下划线和连字符。termination 的 `file` 只能是当前配置目录下的
-非空文件名，不能包含路径分隔符；`name` 必须是非空字符串。`metadata` 可省略，
-Compiler 不约束其内部结构。根对象和 termination 条目不允许其他字段。
+非空文件名，不能包含路径分隔符；`name` 必须是非空字符串。可选的 `metadata` 用于记录
+来源、成本等信息，其内容保存在原始 YAML 和归档中，编译时跳过该字段的值。
+根对象和 termination 条目不允许其他字段。
 
 manifest 不声明结果 item。
 `compile_yaml(config, termination, manifest, result_item)` 的 `manifest` 和 `result_item`

@@ -128,16 +128,18 @@ fn records_are_ordered_and_stable_across_schedules_and_prefixes() {
 
     for threads in [1, 4, 8] {
         for chunk_size in [1, 3, 17, 100] {
-            options.threads = threads;
-            options.chunk_size = Some(chunk_size);
-            options.max_in_flight_chunks = None;
-            options.total_runs = 113;
-            assert_eq!(
-                collect_batch(&program, &options, chunk_size),
-                expected[..113]
-            );
-            options.total_runs = 257;
-            assert_eq!(collect_batch(&program, &options, chunk_size), expected);
+            for max_in_flight in [None, Some(3)] {
+                options.threads = threads;
+                options.chunk_size = Some(chunk_size);
+                options.max_in_flight_chunks = max_in_flight;
+                options.total_runs = 113;
+                assert_eq!(
+                    collect_batch(&program, &options, chunk_size),
+                    expected[..113]
+                );
+                options.total_runs = 257;
+                assert_eq!(collect_batch(&program, &options, chunk_size), expected);
+            }
         }
     }
 }

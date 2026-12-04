@@ -169,9 +169,6 @@ impl ResultChunkWriter for SavingWriter {
 
 fn analyze_job(path: &Path) -> Result<(), String> {
     let analysis = analyze_gsr_file(path).map_err(|error| format!("Analysis failed: {error}"))?;
-    analysis
-        .validate()
-        .map_err(|error| format!("Invalid analysis: {error}"))?;
     let bytes =
         bounded_json(&analysis, MAX_ANALYSIS_JSON_BYTES).map_err(|error| error.to_string())?;
     let mut stdout = io::stdout().lock();

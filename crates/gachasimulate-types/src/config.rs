@@ -66,37 +66,12 @@ impl ConfigPackageBytes {
     }
 }
 
-/// Lossless representation of YAML metadata values, including arbitrary-precision
-/// integers, verbatim finite floats (such as `1.0e+400`), non-finite floats
-/// (`.inf`, `-.inf`, `.nan`), explicit YAML tags (`!!binary`, `!!set`, custom
-/// tags), and arbitrary YAML mapping keys that JSON cannot represent directly.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum YamlValue {
-    Null,
-    Bool(bool),
-    /// Arbitrary-precision YAML integer stored losslessly as text.
-    Integer(String),
-    /// Finite YAML floating-point scalar stored verbatim without binary64 rounding.
-    Float(String),
-    Infinity,
-    NegInfinity,
-    Nan,
-    String(String),
-    Sequence(Vec<YamlValue>),
-    Mapping(Vec<(YamlValue, YamlValue)>),
-    Tagged {
-        tag: String,
-        value: Box<YamlValue>,
-    },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigManifest {
     pub id: String,
     pub name: String,
     pub description: String,
     pub terminations: Vec<ConfigTermination>,
-    pub metadata: Option<YamlValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

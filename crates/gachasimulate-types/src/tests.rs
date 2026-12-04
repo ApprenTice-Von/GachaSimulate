@@ -266,6 +266,7 @@ fn analysis_enforces_the_compact_utf8_size_limit() {
     }
     analysis.validate().unwrap();
     analysis.result_item.name.push('x');
+    analysis.validate_semantics().unwrap();
     assert!(matches!(
         analysis.validate(),
         Err(AnalysisValidationError::JsonSizeExceeded {
@@ -399,78 +400,6 @@ fn mock_writer_rejects_oversized_chunk() {
         }) if limit == MAX_CHUNK_RECORDS as u64
     ));
     assert!(chunks.is_empty());
-}
-
-#[test]
-fn manifest_metadata_preserves_non_json_yaml_values() {
-    let manifest = ConfigManifest {
-        id: "example".into(),
-        name: "Example".into(),
-        description: String::new(),
-        terminations: vec![ConfigTermination {
-            file: "termination.yaml".into(),
-            name: "Done".into(),
-        }],
-        metadata: Some(YamlValue::Mapping(vec![
-            (YamlValue::String("inf".into()), YamlValue::Infinity),
-            (YamlValue::String("neg_inf".into()), YamlValue::NegInfinity),
-            (YamlValue::String("nan".into()), YamlValue::Nan),
-            (
-                YamlValue::String("huge_float".into()),
-                YamlValue::Float("1.0e+400".into()),
-            ),
-            (
-                YamlValue::Integer("1".into()),
-                YamlValue::String("int_key".into()),
-            ),
-            (
-                YamlValue::String("huge_int".into()),
-                YamlValue::Integer("170141183460469231731687303715884105728".into()),
-            ),
-            (
-                YamlValue::String("bin".into()),
-                YamlValue::Tagged {
-                    tag: "tag:yaml.org,2002:binary".into(),
-                    value: Box::new(YamlValue::String("SGVsbG8=".into())),
-                },
-            ),
-            (
-                YamlValue::String("set".into()),
-                YamlValue::Tagged {
-                    tag: "tag:yaml.org,2002:set".into(),
-                    value: Box::new(YamlValue::Mapping(vec![(
-                        YamlValue::String("one".into()),
-                        YamlValue::Null,
-                    )])),
-                },
-            ),
-        ])),
-    };
-    let Some(YamlValue::Mapping(entries)) = manifest.metadata else {
-        panic!("expected mapping metadata");
-    };
-    assert_eq!(entries.len(), 8);
-    assert_eq!(entries[0].1, YamlValue::Infinity);
-    assert_eq!(entries[1].1, YamlValue::NegInfinity);
-    assert_eq!(entries[2].1, YamlValue::Nan);
-    assert_eq!(entries[3].1, YamlValue::Float("1.0e+400".into()));
-    assert_eq!(entries[4].0, YamlValue::Integer("1".into()));
-    assert_eq!(
-        entries[5].1,
-        YamlValue::Integer("170141183460469231731687303715884105728".into())
-    );
-    assert!(matches!(
-        &entries[6].1,
-        YamlValue::Tagged { tag, value }
-            if tag == "tag:yaml.org,2002:binary"
-                && matches!(value.as_ref(), YamlValue::String(s) if s == "SGVsbG8=")
-    ));
-    assert!(matches!(
-        &entries[7].1,
-        YamlValue::Tagged { tag, value }
-            if tag == "tag:yaml.org,2002:set"
-                && matches!(value.as_ref(), YamlValue::Mapping(items) if items.len() == 1)
-    ));
 }
 
 #[test]

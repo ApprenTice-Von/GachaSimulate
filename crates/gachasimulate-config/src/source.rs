@@ -114,7 +114,7 @@ pub fn read_config_items(config_yaml: &str) -> Result<Vec<ConfigItem>, CompileEr
     )?)
 }
 
-pub(crate) fn config_manifest(value: Value<'_>) -> Result<ConfigManifest, CompileDiagnostic> {
+fn config_manifest(value: Value<'_>) -> Result<ConfigManifest, CompileDiagnostic> {
     let manifest = mapping(value, "manifest")?;
     only_fields(
         manifest,
@@ -173,11 +173,10 @@ pub(crate) fn config_manifest(value: Value<'_>) -> Result<ConfigManifest, Compil
         name: name.into(),
         description: description.into(),
         terminations,
-        metadata: manifest.get("metadata").metadata(),
     })
 }
 
 pub fn read_config_manifest(manifest_yaml: &str) -> Result<ConfigManifest, CompileError> {
-    let manifest = yaml::parse(manifest_yaml, "manifest")?;
+    let manifest = yaml::parse_document(manifest_yaml, "manifest", Some("metadata"))?;
     Ok(config_manifest(manifest.root())?)
 }

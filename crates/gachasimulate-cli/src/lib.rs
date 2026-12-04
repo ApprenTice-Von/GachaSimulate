@@ -7,14 +7,10 @@ use std::{
 };
 
 use gachasimulate_config::{
-    compile_snapshot, read_config_manifest, read_repository_index, validate_config_package,
-    ConfigManifest, ConfigPackageBytes, ConfigRepositoryIndex, ConfigSnapshot, TerminationSource,
-    CONFIG_FILE, CONFIG_PACKAGE_FILE_LIMIT, CONFIG_PACKAGE_FILE_SIZE_LIMIT, MANIFEST_FILE,
+    read_config_manifest, read_repository_index, validate_config_package, ConfigManifest,
+    ConfigPackageBytes, ConfigRepositoryIndex, ConfigSnapshot, TerminationSource, CONFIG_FILE,
+    CONFIG_PACKAGE_FILE_LIMIT, CONFIG_PACKAGE_FILE_SIZE_LIMIT, MANIFEST_FILE,
 };
-use gachasimulate_gsr::{
-    analyze_gsr_file, Analysis, GsrFileWriter, GsrHeaderMeta, GsrWriteSummary,
-};
-use gachasimulate_runtime::{simulate_to_writer, CancelToken, SimulationOptions};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
@@ -247,37 +243,6 @@ pub fn paths_refer_to_same_file(a: &Path, b: &Path) -> Result<bool, String> {
     let canon_b = fs::canonicalize(b)
         .map_err(|error| format!("failed to resolve {}: {error}", b.display()))?;
     Ok(canon_a == canon_b)
-}
-
-/// Executes the full compile -> simulate -> write GSR v3 (via temp sibling) -> reopen & analyze pipeline.
-pub fn run_pipeline(
-    snapshot: &ConfigSnapshot,
-    termination_file: &str,
-    result_item: &str,
-    options: &SimulationOptions,
-    gsr_path: &Path,
-) -> Result<(GsrWriteSummary, Analysis), String> {
-    let program = compile_snapshot(snapshot, termination_file, result_item)
-        .map_err(|error| format!("compile failed: {error}"))?;
-    let meta = GsrHeaderMeta::from_program(&program, options)
-        .map_err(|error| format!("invalid header metadata: {error}"))?;
-    let temp_gsr = allocate_sibling_temp_path(gsr_path, "gsr")?;
-    let writer = GsrFileWriter::create(&temp_gsr, &meta)
-        .map_err(|error| format!("failed to create temp GSR: {error}"))?;
-    let summary = match simulate_to_writer(&program, options, &CancelToken::new(), writer, |_| {}) {
-        Ok(summary) => summary,
-        Err(error) => {
-            let _ = fs::remove_file(&temp_gsr);
-            return Err(format!("simulation failed: {error}"));
-        }
-    };
-    commit_temp_file(&temp_gsr, gsr_path)?;
-    let analysis =
-        analyze_gsr_file(gsr_path).map_err(|error| format!("analysis failed: {error}"))?;
-    analysis
-        .validate()
-        .map_err(|error| format!("invalid analysis output: {error}"))?;
-    Ok((summary, analysis))
 }
 
 pub fn read_dist_index(dist_dir: &Path) -> Result<ConfigRepositoryIndex, String> {

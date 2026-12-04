@@ -1,6 +1,6 @@
 use gachasimulate_config::{
     read_repository_index, read_repository_manifest, validate_config_package, ConfigPackageBytes,
-    RepositoryError, YamlValue, CONFIG_PACKAGE_FILE_SIZE_LIMIT, REPOSITORY_CONFIG_LIMIT,
+    RepositoryError, CONFIG_PACKAGE_FILE_SIZE_LIMIT, REPOSITORY_CONFIG_LIMIT,
     REPOSITORY_INDEX_TEXT_LIMIT, REPOSITORY_TERMINATION_LIMIT,
 };
 use serde_json::{json, Value};
@@ -256,7 +256,7 @@ fn enforces_index_count_and_text_byte_boundaries() {
 }
 
 #[test]
-fn enforces_manifest_limits_and_preserves_metadata() {
+fn enforces_manifest_limits_and_accepts_metadata() {
     let mut source = manifest();
     source["id"] = json!("a".repeat(64));
     source["name"] = json!(format!("{}a", "名".repeat(85)));
@@ -368,13 +368,11 @@ fn enforces_manifest_limits_and_preserves_metadata() {
         "62 entries",
     );
 
-    let yaml = "id: example\nname: Example\ndescription: ''\nterminations: [{file: done.yaml, name: Done}]\nmetadata: {42: 1.0e+400}";
+    let yaml = "id: example\nname: Example\ndescription: ''\nterminations: [{file: done.yaml, name: Done}]\n";
     assert_eq!(
-        read_repository_manifest(yaml).unwrap().metadata,
-        Some(YamlValue::Mapping(vec![(
-            YamlValue::Integer("42".into()),
-            YamlValue::Float("1.0e+400".into())
-        )]))
+        read_repository_manifest(&format!("{yaml}metadata: {{source: example, cost: 160}}"))
+            .unwrap(),
+        read_repository_manifest(yaml).unwrap()
     );
     assert!(matches!(
         read_repository_manifest(&manifest().to_string().replace("Example", "   ")),

@@ -562,6 +562,7 @@ fn result_candidate_validation_rejects_invalid_display_and_mismatched_fields() {
 
     candidate.display.display_version = 2;
     candidate.analysis.totals.result = "not-a-number".into();
+    candidate.validate_session_and_display().unwrap();
     assert_eq!(
         candidate.validate().unwrap_err().code,
         DesktopErrorCode::Analysis
@@ -569,6 +570,13 @@ fn result_candidate_validation_rejects_invalid_display_and_mismatched_fields() {
 
     let mut invalid_identity: ResultCandidateSession = round_trip(CANDIDATE);
     invalid_identity.filename = "../escape.gsr".into();
+    assert_eq!(
+        invalid_identity
+            .validate_session_and_display()
+            .unwrap_err()
+            .code,
+        DesktopErrorCode::InvalidRequest
+    );
     assert_eq!(
         invalid_identity.validate().unwrap_err().code,
         DesktopErrorCode::InvalidRequest

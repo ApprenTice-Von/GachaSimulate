@@ -14,6 +14,7 @@ import {
   type SimulationTaskEvent,
   type SimulationTaskSnapshot,
 } from "../shared/tauri_desktop_contract";
+import { EXPORT_EVENT_NAME } from "../shared/tauri_export_contract";
 import {
   DesktopCommandError,
   createTauriDesktopClient,
@@ -699,4 +700,73 @@ test("Milestone 3 Tauri shell exposes visualization navigation and ChartPreviewP
   assert.match(shellHtml, /结果可视化/);
   assert.match(shellHtml, /设置/);
   assert.match(shellHtml, /运行控制/);
+});
+
+test("TauriDesktopClient logs malformed wire events and propagates listener exceptions", async () => {
+  const mock = create_mock_transport({});
+  const client = createTauriDesktopClient(mock.transport);
+
+  const warnings: unknown[][] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args);
+  };
+
+  try {
+    let simReceived = 0;
+    const simError = new Error("simulation listener boom");
+    await client.onSimulationEvent(() => {
+      simReceived += 1;
+      throw simError;
+    });
+
+    let exportReceived = 0;
+    const exportError = new Error("export listener boom");
+    await client.onExportEvent(() => {
+      exportReceived += 1;
+      throw exportError;
+    });
+
+    // Malformed payloads are diagnosed and ignored without invoking listener
+    mock.emit(SIMULATION_EVENT_NAME, { invalid: true });
+    mock.emit(EXPORT_EVENT_NAME, { invalid: true });
+    assert.equal(simReceived, 0);
+    assert.equal(exportReceived, 0);
+    assert.equal(warnings.length, 2);
+
+    // Valid payloads let listener business errors propagate instead of swallowing them
+    assert.throws(
+      () =>
+        mock.emit(SIMULATION_EVENT_NAME, {
+          taskId: 1,
+          seq: 1,
+          snapshot: {
+            taskId: 1,
+            seq: 1,
+            status: "starting",
+            stage: "loadingConfig",
+            completedRuns: 0,
+            totalRuns: 10,
+            totalResult: null,
+            resultFilename: null,
+            message: null,
+            cancelRetryable: false,
+          },
+        }),
+      (err) => err === simError,
+    );
+    assert.equal(simReceived, 1);
+
+    assert.throws(
+      () =>
+        mock.emit(EXPORT_EVENT_NAME, {
+          type: "preparationReady",
+          reservationId: "res-1",
+        }),
+      (err) => err === exportError,
+    );
+    assert.equal(exportReceived, 1);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
