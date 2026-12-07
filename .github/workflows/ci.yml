@@ -270,8 +270,33 @@ jobs:
           $versionOut | Select-Object -First 2
           "GACHASIMULATE_EXTERNAL_FFMPEG=$ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Ensure WebView2 Evergreen Runtime is available
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/ensure_webview2_runtime.ps1 -InstallIfMissing
+
       - name: Verify installed resources, workbench UI, and 4K PNG/MP4 export
-        run: pnpm run test:installed:ui
+        id: installed-ui
+        shell: pwsh
+        run: |
+          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          Write-Host "Elevated installed UI host: $elevated"
+          if ($elevated) { $env:GACHASIMULATE_WEBVIEW2_MACHINE_POLICY = '1' }
+          pnpm run test:installed:ui
+
+      - name: Report Windows application crashes during installed UI checks
+        if: failure() && steps.installed-ui.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{
+            LogName = 'Application'
+            Id = 1000, 1001
+            StartTime = (Get-Date).AddMinutes(-10)
+          } -ErrorAction SilentlyContinue |
+            Where-Object Message -Match 'gachasimulate\.exe|msedgewebview2\.exe' |
+            Select-Object -First 5 TimeCreated, ProviderName, Message |
+            Format-List
 
       - name: Package FFmpeg compliance materials for the verified Tauri installer
         shell: pwsh
