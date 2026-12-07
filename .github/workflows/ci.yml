@@ -233,70 +233,8 @@ jobs:
           cargo clippy -p gachasimulate-tauri --all-targets -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test -p gachasimulate-tauri; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Provision external FFmpeg decoder for installed UI export checks
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $headers = @{
-            'User-Agent' = 'GachaSimulate-CI'
-            'Accept' = 'application/vnd.github+json'
-          }
-          if ($env:GITHUB_TOKEN) {
-            $headers['Authorization'] = "Bearer $($env:GITHUB_TOKEN)"
-          }
-          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest' -Headers $headers -MaximumRetryCount 3 -RetryIntervalSec 5
-          $asset = $release.assets | Where-Object { $_.name -match '^ffmpeg-n\d+.*-win64-gpl\.zip$' } | Select-Object -First 1
-          if (-not $asset) {
-            $asset = $release.assets | Where-Object { $_.name -like '*-win64-gpl.zip' -and $_.name -notlike '*-shared*' } | Select-Object -First 1
-          }
-          if (-not $asset) {
-            throw 'Unable to locate a win64-gpl.zip FFmpeg asset in BtbN/FFmpeg-Builds latest release.'
-          }
-          $outDir = Join-Path $env:RUNNER_TEMP 'external-ffmpeg'
-          $zipPath = Join-Path $env:RUNNER_TEMP $asset.name
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          Invoke-WebRequest -Uri $asset.browser_download_url -Headers $headers -OutFile $zipPath -MaximumRetryCount 3 -RetryIntervalSec 5
-          Expand-Archive -Path $zipPath -DestinationPath $outDir -Force
-          $ffmpeg = (Get-ChildItem -Path $outDir -Filter 'ffmpeg.exe' -Recurse | Select-Object -First 1).FullName
-          if (-not $ffmpeg) {
-            throw 'Extracted BtbN FFmpeg archive did not contain ffmpeg.exe.'
-          }
-          $versionOut = & $ffmpeg -version
-          if ($LASTEXITCODE -ne 0) {
-            throw "Provisioned FFmpeg failed -version check with exit code $LASTEXITCODE."
-          }
-          $versionOut | Select-Object -First 2
-          "GACHASIMULATE_EXTERNAL_FFMPEG=$ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Ensure WebView2 Evergreen Runtime is available
-        shell: pwsh
-        timeout-minutes: 5
-        run: ./scripts/ensure_webview2_runtime.ps1 -InstallIfMissing
-
-      - name: Verify installed resources, workbench UI, and 4K PNG/MP4 export
-        id: installed-ui
-        shell: pwsh
-        run: |
-          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-          $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-          Write-Host "Elevated installed UI host: $elevated"
-          if ($elevated) { $env:GACHASIMULATE_WEBVIEW2_MACHINE_POLICY = '1' }
-          pnpm run test:installed:ui
-
-      - name: Report Windows application crashes during installed UI checks
-        if: failure() && steps.installed-ui.outcome == 'failure'
-        shell: pwsh
-        run: |
-          Get-WinEvent -FilterHashtable @{
-            LogName = 'Application'
-            Id = 1000, 1001
-            StartTime = (Get-Date).AddMinutes(-10)
-          } -ErrorAction SilentlyContinue |
-            Where-Object Message -Match 'gachasimulate\.exe|msedgewebview2\.exe' |
-            Select-Object -First 5 TimeCreated, ProviderName, Message |
-            Format-List
+      - name: Verify installed executables, FFmpeg, and license materials
+        run: pnpm run test:package:tauri:win
 
       - name: Package FFmpeg compliance materials for the verified Tauri installer
         shell: pwsh

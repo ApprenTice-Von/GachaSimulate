@@ -427,55 +427,6 @@ function comparePngAndMp4TerminalFrames(pngPath, mp4Path) {
   return Number(diff57.toFixed(3));
 }
 
-function exchangeWebView2MachinePolicy(appExe, settings) {
-  return JSON.parse(
-    runPwsh(
-      String.raw`
-$ErrorActionPreference = 'Stop'
-$Root = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2'
-$Name = $env:GS_WEBVIEW2_APP
-$Settings = ConvertFrom-Json -InputObject $env:GS_WEBVIEW2_POLICY -AsHashtable
-$Previous = @{}
-foreach ($Setting in $Settings.Keys) {
-  $Key = Get-Item -LiteralPath (Join-Path $Root $Setting) -ErrorAction SilentlyContinue
-  $Previous[$Setting] = if ($Key -and $Key.GetValueNames() -contains $Name) {
-    @{
-      kind = $Key.GetValueKind($Name).ToString()
-      value = $Key.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
-    }
-  }
-}
-
-function Set-PolicyValues($Values) {
-  foreach ($Setting in $Values.Keys) {
-    $Path = Join-Path $Root $Setting
-    $Entry = $Values[$Setting]
-    if ($null -eq $Entry) {
-      $Key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
-      if ($Key -and $Key.GetValueNames() -contains $Name) {
-        Remove-ItemProperty -LiteralPath $Path -Name $Name
-      }
-    } else {
-      if (-not (Test-Path -LiteralPath $Path)) {
-        New-Item -Path $Path -Force | Out-Null
-      }
-      New-ItemProperty -LiteralPath $Path -Name $Name -PropertyType $Entry.kind -Value $Entry.value -Force | Out-Null
-    }
-  }
-}
-
-try { Set-PolicyValues $Settings }
-catch { Set-PolicyValues $Previous; throw }
-ConvertTo-Json -InputObject $Previous -Depth 4 -Compress
-`,
-      {
-        GS_WEBVIEW2_APP: path.basename(appExe),
-        GS_WEBVIEW2_POLICY: JSON.stringify(settings),
-      },
-    ).toString(),
-  );
-}
-
 async function waitForCdp(port, child, getSpawnError) {
   const timeoutMs = 20_000;
   const deadline = Date.now() + timeoutMs;
@@ -510,21 +461,11 @@ async function launchInstalledApp({
   dataDir,
   workerExe,
   ffmpegExe,
-  webview2Runtime,
   webview2Profile,
 }) {
   const port = await findFreePort();
   const isolatedPath = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`;
   const browserArguments = `--remote-debugging-port=${port}`;
-  const useMachinePolicy =
-    process.env.GACHASIMULATE_WEBVIEW2_MACHINE_POLICY === "1";
-  // WebView2 150+ ignores WEBVIEW2_* environment overrides for elevated hosts.
-  const previousPolicy = useMachinePolicy
-    ? exchangeWebView2MachinePolicy(appExe, {
-        AdditionalBrowserArguments: { kind: "String", value: browserArguments },
-        UserDataFolder: { kind: "String", value: webview2Profile },
-      })
-    : null;
   const child = spawn(appExe, [], {
     env: {
       ...process.env,
@@ -559,10 +500,8 @@ async function launchInstalledApp({
     const appState = `pid=${child.pid}, exit=${child.exitCode}, signal=${child.signalCode}`;
     child.kill();
     throw new Error(
-      `${error.message}\n${webview2Runtime}, ${appState}, machine policy=${useMachinePolicy}\nApp data: ${dataDir}\nWebView2 profile: ${webview2Profile}\nApp stderr: ${stderr.trim() || "(empty)"}`,
+      `${error.message}\n${appState}\nApp data: ${dataDir}\nWebView2 profile: ${webview2Profile}\nApp stderr: ${stderr.trim() || "(empty)"}`,
     );
-  } finally {
-    if (previousPolicy) exchangeWebView2MachinePolicy(appExe, previousPolicy);
   }
   const deadline = Date.now() + 15_000;
   let page = null;
@@ -731,15 +670,6 @@ exit 0
     if (packageOnly) {
       return `PASS: ${path.basename(installer)} installed with the expected executables, FFmpeg and license materials. The installed worker preserved the exact analysis total.`;
     }
-    const webview2Runtime = execFileSync(
-      "pwsh",
-      [
-        "-NoProfile",
-        "-File",
-        path.join(projectRoot, "scripts", "ensure_webview2_runtime.ps1"),
-      ],
-      { encoding: "utf8", windowsHide: true },
-    ).trim();
     await fs.mkdir(exportDir);
 
     const launchOptions = {
@@ -747,7 +677,6 @@ exit 0
       dataDir,
       workerExe,
       ffmpegExe,
-      webview2Runtime,
       webview2Profile: path.join(testRoot, "webview2"),
     };
 
@@ -1240,7 +1169,6 @@ exit 0
       {
         verdict: "PASS",
         installer: path.basename(installer),
-        webview2Runtime,
         officialId,
         loadedFontFamilies: loadedFamilies,
         h264Frame57MeanChannelDiff: h264MeanDiff,
