@@ -33,9 +33,9 @@ cargo test --workspace
 cargo clippy --workspace --exclude gachasimulate-tauri --all-targets -- -D warnings
 cargo test --workspace --exclude gachasimulate-tauri
 
-# 可选：针对配置仓库 dist 的全量 1E 配置包实测
+# 可选：对配置仓库 dist 中的所有配置包验证安装、编译和模拟
 $env:GACHASIMULATE_CONFIGS_DIST = "d:\codes\GachaSimulate-Configs\dist"
-cargo test -p gachasimulate-config-store -- --ignored
+cargo test -p gachasimulate-config-store -p gachasimulate-cli -- --ignored
 Remove-Item Env:GACHASIMULATE_CONFIGS_DIST -ErrorAction SilentlyContinue
 ```
 

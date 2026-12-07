@@ -21,7 +21,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "gachasimulate-1f-{label}-{}-{id}",
+            "gachasimulate-cli-{label}-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);
@@ -89,45 +89,6 @@ fn run_cli_simulate_and_analyze_dir(
     assert!(
         output.status.success(),
         "cli simulate failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    run_cli_analyze(gsr_path)
-}
-
-fn run_cli_simulate_and_analyze_zip(
-    id: &str,
-    zip_path: &Path,
-    termination_file: &str,
-    result_item: &str,
-    runs: u64,
-    seed: i64,
-    threads: usize,
-    gsr_path: &Path,
-) -> Analysis {
-    let output = Command::new(cli_bin())
-        .args([
-            "simulate",
-            "--package-zip",
-            id,
-            zip_path.to_str().unwrap(),
-            "--termination",
-            termination_file,
-            "--result-item",
-            result_item,
-            "--runs",
-            &runs.to_string(),
-            "--seed",
-            &seed.to_string(),
-            "--threads",
-            &threads.to_string(),
-            "--output",
-            gsr_path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "cli simulate --package-zip failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     run_cli_analyze(gsr_path)
@@ -432,16 +393,16 @@ fn zip_loader_rejects_duplicate_entries_and_symlinks() {
 
 #[test]
 #[ignore = "requires GACHASIMULATE_CONFIGS_DIST to point at GachaSimulate-Configs/dist"]
-fn official_1e_packages_validate_compile_simulate_and_analyze_end_to_end() {
+fn official_packages_validate_compile_simulate_and_analyze_end_to_end() {
     let dist_dir = PathBuf::from(
         std::env::var("GACHASIMULATE_CONFIGS_DIST")
             .expect("GACHASIMULATE_CONFIGS_DIST must be set"),
     );
     let index = read_dist_index(&dist_dir).unwrap();
-    assert_eq!(index.configs.len(), 16);
+    assert!(!index.configs.is_empty());
 
     // Pinned statistical sanity windows (mean draw count) verified against the
-    // existing C++ engine and analytical expectations for representative official configs.
+    // C++ baseline and analytical expectations for representative official configs.
     let expected_mean_bounds: &[(&str, &str, u64, u64)] = &[
         (
             "sanguosha_mengzhihuilang_8_last24",
@@ -470,7 +431,7 @@ fn official_1e_packages_validate_compile_simulate_and_analyze_end_to_end() {
         ),
     ];
 
-    let temp = TempDir::new("official-1e");
+    let temp = TempDir::new("official-packages");
     let mut total_terminations = 0usize;
     let mut checked_bounds = 0usize;
     for entry in &index.configs {
@@ -490,16 +451,33 @@ fn official_1e_packages_validate_compile_simulate_and_analyze_end_to_end() {
             let gsr = temp
                 .path()
                 .join(format!("{}-{total_terminations}.gsr", entry.id));
-            let analysis = run_cli_simulate_and_analyze_zip(
-                &entry.id,
-                &zip_path,
-                &termination.file,
-                "draw_count",
-                2_000,
-                123,
-                4,
-                &gsr,
+            let output = Command::new(cli_bin())
+                .args([
+                    "simulate",
+                    "--package-zip",
+                    &entry.id,
+                    zip_path.to_str().unwrap(),
+                    "--termination",
+                    &termination.file,
+                    "--result-item",
+                    "draw_count",
+                    "--runs",
+                    "2000",
+                    "--seed",
+                    "123",
+                    "--threads",
+                    "4",
+                    "--output",
+                    gsr.to_str().unwrap(),
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "cli simulate --package-zip failed: {}",
+                String::from_utf8_lossy(&output.stderr)
             );
+            let analysis = run_cli_analyze(&gsr);
             assert_eq!(analysis.totals.runs, "2000");
             let mean: u64 = analysis.statistic.mean.parse().unwrap();
             let p50: u64 = analysis.statistic.p50.parse().unwrap();
@@ -521,6 +499,5 @@ fn official_1e_packages_validate_compile_simulate_and_analyze_end_to_end() {
             }
         }
     }
-    assert_eq!(total_terminations, 34);
     assert_eq!(checked_bounds, expected_mean_bounds.len());
 }

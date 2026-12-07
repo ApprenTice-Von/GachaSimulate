@@ -208,7 +208,7 @@ async function flush_microtasks(turns = 10): Promise<void> {
   }
 }
 
-test("3D dual-format export draws frame 57 once, enforces 1-frame backpressure, and isolates snapshot across later edits", async () => {
+test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and isolates snapshot across later edits", async () => {
   const h = create_fake_harness();
   let current_model = make_model("初始保存标题");
   let save_waited = false;
@@ -301,7 +301,7 @@ test("3D dual-format export draws frame 57 once, enforces 1-frame backpressure, 
   }
 });
 
-test("3D PNG-only export skips shared buffer allocation and renders only frame 57", async () => {
+test("PNG-only export skips shared buffer allocation and renders only frame 57", async () => {
   const h = create_fake_harness();
   const controller = new TauriExportWorkflowController(h.client, {
     get_saved_model: () => make_model("静帧测试"),
@@ -340,7 +340,7 @@ test("3D PNG-only export skips shared buffer allocation and renders only frame 5
   }
 });
 
-test("3D cancel mid-export stops frame loop immediately, releases resources, and handles cleanupBlocked retry", async () => {
+test("cancel mid-export stops frame loop immediately, releases resources, and handles cleanupBlocked retry", async () => {
   const h = create_fake_harness();
   let release_frame_2!: () => void;
   const frame_2_reached = new Promise<void>((r) => {
@@ -415,7 +415,7 @@ test("3D cancel mid-export stops frame loop immediately, releases resources, and
   }
 });
 
-test("3D overwrite confirmation and renderer encoding failure report failExportTask", async () => {
+test("overwrite confirmation and renderer encoding failure report failExportTask", async () => {
   const h = create_fake_harness();
   h.set_destination_response({
     status: "overwriteRequired",
@@ -455,7 +455,7 @@ test("3D overwrite confirmation and renderer encoding failure report failExportT
   }
 });
 
-test("3D startup cleanup blocked exposes retry and exit even without prior started event", async () => {
+test("startup cleanup blocked exposes retry and exit even without prior started event", async () => {
   const h = create_fake_harness();
   let blocked_snapshot: ExportTaskSnapshot = {
     activeReservationId: null,
@@ -538,7 +538,7 @@ test("3D startup cleanup blocked exposes retry and exit even without prior start
   }
 });
 
-test("3D Strict Mode double-init and reconnect keeps single WebView2 SharedBuffer listener and releases late buffers", async () => {
+test("Strict Mode double-init and reconnect keeps single WebView2 SharedBuffer listener and releases late buffers", async () => {
   type Listener = (event: {
     additionalData?: unknown;
     getBuffer(): ArrayBuffer;
@@ -650,7 +650,7 @@ test("3D Strict Mode double-init and reconnect keeps single WebView2 SharedBuffe
   }
 });
 
-test("3D rejected cancelExport restores started flow and keeps active runner producing to finish", async () => {
+test("rejected cancelExport restores started flow and keeps active runner producing to finish", async () => {
   const h = create_fake_harness();
   let release_png!: () => void;
   const png_started = new Promise<void>((resolve) => {
@@ -731,7 +731,7 @@ test("3D rejected cancelExport restores started flow and keeps active runner pro
   }
 });
 
-test("3D cancel crossing task acceptance launches runner if task cancel rejects while host stays running", async () => {
+test("cancel crossing task acceptance launches runner if task cancel rejects while host stays running", async () => {
   const h = create_fake_harness();
   let resolve_destination!: (res: ExportDestinationSelection) => void;
   let cancel_calls = 0;
@@ -813,7 +813,7 @@ test("3D cancel crossing task acceptance launches runner if task cancel rejects 
   }
 });
 
-test("3D destination Returned during active cancellation does not hijack cancelling flow back to editing", async () => {
+test("destination Returned during active cancellation does not hijack cancelling flow back to editing", async () => {
   const h = create_fake_harness();
   let resolve_destination!: (res: ExportDestinationSelection) => void;
   const client = {

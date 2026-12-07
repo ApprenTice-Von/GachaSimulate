@@ -659,7 +659,7 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
   );
 });
 
-test("Milestone 3 Tauri shell exposes visualization navigation and ChartPreviewPage preserves 9007199254740993 reading", async () => {
+test("Tauri shell exposes visualization navigation and ChartPreviewPage preserves 9007199254740993 reading", async () => {
   const candidate = load_fixture<ResultCandidateSession>(
     "result-candidate-large-total.json",
   );

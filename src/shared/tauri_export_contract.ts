@@ -121,8 +121,6 @@ export type DesktopExportEvent =
     }
   | { type: "cleanupCompleted"; taskId: string };
 
-export type DesktopExportEvents = { [EXPORT_EVENT_NAME]: DesktopExportEvent };
-
 export type ExportTaskSnapshot = {
   activeReservationId: string | null;
   activeTaskId: string | null;
@@ -272,8 +270,6 @@ export function validateExportPreparationAccepted(
 
 export const validateExportDestinationRequest =
   validateExportPreparationAccepted;
-export const validateExportOverwriteConfirmRequest =
-  validateExportDestinationRequest;
 
 export function validateExportDestinationSelection(
   value: unknown,
@@ -308,23 +304,9 @@ export function validateExportFrameAck(value: unknown): ExportFrameAck {
   return value as ExportFrameAck;
 }
 
-export function validatePushExportVideoFrameRequest(
-  value: unknown,
-): PushExportVideoFrameRequest {
-  checkFields(value, { ...task, frameIndex: u32, byteLength: u32 });
-  return value as PushExportVideoFrameRequest;
-}
-
 export function validateExportTaskRequest(value: unknown): ExportTaskRequest {
   checkFields(value, task);
   return value as ExportTaskRequest;
-}
-
-export const validateExportFinishRequest = validateExportTaskRequest;
-
-export function validateExportFailRequest(value: unknown): ExportFailRequest {
-  checkFields(value, { ...task, message: string });
-  return value as ExportFailRequest;
 }
 
 export function validateExportCancelRequest(
@@ -351,13 +333,6 @@ const terminal = {
   residualFiles: strings,
 };
 const terminalOptional = { cleanupMessage: string };
-
-export function validateExportTerminalDetails(
-  value: unknown,
-): ExportTerminalDetails {
-  checkFields(value, terminal, terminalOptional);
-  return value as ExportTerminalDetails;
-}
 
 export function validateDesktopExportEvent(value: unknown): DesktopExportEvent {
   const tag = { type: string };

@@ -884,7 +884,7 @@ fn update_and_uninstall_recheck_simulation_after_waiting_for_the_shared_gate() {
 
 #[test]
 #[ignore = "requires GACHASIMULATE_CONFIGS_DIST to point at GachaSimulate-Configs/dist"]
-fn real_1e_packages_install_and_compile_when_dist_is_supplied() {
+fn official_packages_install_and_compile_when_dist_is_supplied() {
     let dist = PathBuf::from(
         std::env::var_os("GACHASIMULATE_CONFIGS_DIST")
             .expect("GACHASIMULATE_CONFIGS_DIST must point at GachaSimulate-Configs/dist"),
