@@ -548,8 +548,13 @@ async function launchInstalledApp({
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
 
+  let browser;
   try {
     await waitForCdp(port, child, () => spawnError);
+    // WebView2 can reject browser-context overrides such as download behavior.
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
+      noDefaults: true,
+    });
   } catch (error) {
     const appState = `pid=${child.pid}, exit=${child.exitCode}, signal=${child.signalCode}`;
     child.kill();
@@ -559,7 +564,6 @@ async function launchInstalledApp({
   } finally {
     if (previousPolicy) exchangeWebView2MachinePolicy(appExe, previousPolicy);
   }
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const deadline = Date.now() + 15_000;
   let page = null;
   while (Date.now() < deadline) {
