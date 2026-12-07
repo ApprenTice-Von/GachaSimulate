@@ -70,11 +70,13 @@ pnpm run build:tauri:renderer
 
 打包前须完成固定 FFmpeg 构建及材料检查。发布流程统一见 [scripts README](<../scripts/README.md#发布流程>)。
 
+CI 必须通过 `test:package:tauri:win`。需要验收真实界面或 4K 导出时，在本地 Windows 桌面运行 `test:installed:ui`。
+
 ```powershell
 # 准备 npm + Rust 许可证材料、暂存 worker 并生成 Tauri NSIS 安装包
 pnpm run package:tauri:win
 
-# 只验证包内主程序、worker、FFmpeg 和许可证时使用
+# 静默安装并检查主程序、worker、FFmpeg 和许可证
 pnpm run test:package:tauri:win
 
 # 完整验收包含包内资源检查，并在独立 Windows 桌面驱动真实 WebView2 界面
