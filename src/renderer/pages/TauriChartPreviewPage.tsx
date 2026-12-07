@@ -1,12 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  BarChart3,
-  Check,
-  Copy,
-  Layers,
-  TrendingUp,
-} from "lucide-react";
+import { ArrowLeft, Check, Copy, TrendingUp } from "lucide-react";
 import type {
   CurveViewModel,
   ExactStatisticMetric,
@@ -152,24 +145,6 @@ export function TauriChartPreviewPage({
             >
               <TrendingUp size={15} strokeWidth={1.8} aria-hidden="true" />
               <span className="inspector-chart-name">累计分布 (CDF)</span>
-            </button>
-            <button
-              type="button"
-              className="inspector-chart-item inspector-chart-item--planned"
-              disabled
-            >
-              <BarChart3 size={15} strokeWidth={1.8} aria-hidden="true" />
-              <span className="inspector-chart-name">概率分布 / 直方图</span>
-              <span className="inspector-planned-badge">规划中</span>
-            </button>
-            <button
-              type="button"
-              className="inspector-chart-item inspector-chart-item--planned"
-              disabled
-            >
-              <Layers size={15} strokeWidth={1.8} aria-hidden="true" />
-              <span className="inspector-chart-name">达成路径拆解</span>
-              <span className="inspector-planned-badge">规划中</span>
             </button>
           </div>
         </div>

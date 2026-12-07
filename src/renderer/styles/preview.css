@@ -332,28 +332,11 @@
     font-weight: 600;
   }
 
-  .inspector-chart-item--planned {
-    color: var(--workbench-text-faint);
-    cursor: not-allowed;
-    opacity: 0.72;
-  }
-
   .inspector-chart-name {
     flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .inspector-planned-badge {
-    border: 1px solid var(--workbench-border);
-    border-radius: 0;
-    color: var(--workbench-text-faint);
-    flex-shrink: 0;
-    font-size: 11px;
-    line-height: 1.2;
-    padding: 1px 5px;
     white-space: nowrap;
   }
 
