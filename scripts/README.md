@@ -24,6 +24,8 @@
 | [test_tauri_installed_ui.ps1](test_tauri_installed_ui.ps1) | 在独立 Windows 桌面上运行安装版 UI 验收，保留真实 WebView2 和原生对话框。 |
 | [verify_tauri_installed_workbench.mjs](verify_tauri_installed_workbench.mjs) | 确认当前用户无已有安装后，静默安装一次并检查包内资源。完整模式通过 Playwright CDP 验证真实 WebView2、Canvas 展示与编辑、PNG/MP4 导出、取消和 `WM_CLOSE` 退出。`--package-only` 完成资源校验后卸载。 |
 
+`ensure_webview2_runtime.ps1` 读取 Windows 注册表中的 Evergreen Runtime 版本。CI 在验收前用 `-InstallIfMissing` 补齐缺少的 Runtime。验收使用独立的 WebView2 数据目录，启动失败时报告 Runtime 版本、应用进程状态和最后一次 CDP 探测结果。在提权的 CI 进程中，验收通过仅应用于 `GachaSimulate.exe` 的 WebView2 机器策略设置 CDP 和数据目录，并在每次启动检查后恢复原值。
+
 应用许可证的生成和包内验证共用 `application_licenses.mjs` 的材料准备逻辑。`node scripts/application_licenses.mjs --include-rust --verify <目录>` 按策略及当前实际生产依赖重新计算期望材料，核对完整文件集合和内容，不修改目标目录。
 
 #### 发布流程

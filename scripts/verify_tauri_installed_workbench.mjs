@@ -427,38 +427,138 @@ function comparePngAndMp4TerminalFrames(pngPath, mp4Path) {
   return Number(diff57.toFixed(3));
 }
 
-async function waitForCdp(port, timeoutMs = 20_000) {
+function exchangeWebView2MachinePolicy(appExe, settings) {
+  return JSON.parse(
+    runPwsh(
+      String.raw`
+$ErrorActionPreference = 'Stop'
+$Root = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2'
+$Name = $env:GS_WEBVIEW2_APP
+$Settings = ConvertFrom-Json -InputObject $env:GS_WEBVIEW2_POLICY -AsHashtable
+$Previous = @{}
+foreach ($Setting in $Settings.Keys) {
+  $Key = Get-Item -LiteralPath (Join-Path $Root $Setting) -ErrorAction SilentlyContinue
+  $Previous[$Setting] = if ($Key -and $Key.GetValueNames() -contains $Name) {
+    @{
+      kind = $Key.GetValueKind($Name).ToString()
+      value = $Key.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
+    }
+  }
+}
+
+function Set-PolicyValues($Values) {
+  foreach ($Setting in $Values.Keys) {
+    $Path = Join-Path $Root $Setting
+    $Entry = $Values[$Setting]
+    if ($null -eq $Entry) {
+      $Key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+      if ($Key -and $Key.GetValueNames() -contains $Name) {
+        Remove-ItemProperty -LiteralPath $Path -Name $Name
+      }
+    } else {
+      if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -Path $Path -Force | Out-Null
+      }
+      New-ItemProperty -LiteralPath $Path -Name $Name -PropertyType $Entry.kind -Value $Entry.value -Force | Out-Null
+    }
+  }
+}
+
+try { Set-PolicyValues $Settings }
+catch { Set-PolicyValues $Previous; throw }
+ConvertTo-Json -InputObject $Previous -Depth 4 -Compress
+`,
+      {
+        GS_WEBVIEW2_APP: path.basename(appExe),
+        GS_WEBVIEW2_POLICY: JSON.stringify(settings),
+      },
+    ).toString(),
+  );
+}
+
+async function waitForCdp(port, child, getSpawnError) {
+  const timeoutMs = 20_000;
   const deadline = Date.now() + timeoutMs;
+  let lastProbe = "no response";
   while (Date.now() < deadline) {
+    const spawnError = getSpawnError();
+    if (spawnError) throw spawnError;
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(
+        `Installed app exited before CDP was ready (code=${child.exitCode}, signal=${child.signalCode})`,
+      );
+    }
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        signal: AbortSignal.timeout(1_000),
+      });
+      await response.body?.cancel();
       if (response.ok) return;
-    } catch {
-      // wait
+      lastProbe = `HTTP ${response.status}`;
+    } catch (error) {
+      lastProbe = error.cause?.code ?? error.message;
     }
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error(`Timed out waiting for WebView2 CDP on port ${port}`);
+  throw new Error(
+    `Timed out waiting for WebView2 CDP on port ${port} after ${timeoutMs} ms (last probe: ${lastProbe})`,
+  );
 }
 
-async function launchInstalledApp({ appExe, dataDir, workerExe, ffmpegExe }) {
+async function launchInstalledApp({
+  appExe,
+  dataDir,
+  workerExe,
+  ffmpegExe,
+  webview2Runtime,
+  webview2Profile,
+}) {
   const port = await findFreePort();
   const isolatedPath = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`;
+  const browserArguments = `--remote-debugging-port=${port}`;
+  const useMachinePolicy =
+    process.env.GACHASIMULATE_WEBVIEW2_MACHINE_POLICY === "1";
+  // WebView2 150+ ignores WEBVIEW2_* environment overrides for elevated hosts.
+  const previousPolicy = useMachinePolicy
+    ? exchangeWebView2MachinePolicy(appExe, {
+        AdditionalBrowserArguments: { kind: "String", value: browserArguments },
+        UserDataFolder: { kind: "String", value: webview2Profile },
+      })
+    : null;
   const child = spawn(appExe, [], {
     env: {
       ...process.env,
       Path: isolatedPath,
       PATH: isolatedPath,
       GACHASIMULATE_DATA_DIR: dataDir,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      WEBVIEW2_USER_DATA_FOLDER: webview2Profile,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArguments,
     },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let spawnError;
+  let stderr = "";
+  child.once("error", (error) => {
+    spawnError = error;
+  });
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-4096);
   });
   const exited = new Promise((resolve) => {
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
 
-  await waitForCdp(port);
+  try {
+    await waitForCdp(port, child, () => spawnError);
+  } catch (error) {
+    const appState = `pid=${child.pid}, exit=${child.exitCode}, signal=${child.signalCode}`;
+    child.kill();
+    throw new Error(
+      `${error.message}\n${webview2Runtime}, ${appState}, machine policy=${useMachinePolicy}\nApp data: ${dataDir}\nWebView2 profile: ${webview2Profile}\nApp stderr: ${stderr.trim() || "(empty)"}`,
+    );
+  } finally {
+    if (previousPolicy) exchangeWebView2MachinePolicy(appExe, previousPolicy);
+  }
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const deadline = Date.now() + 15_000;
   let page = null;
@@ -627,15 +727,28 @@ exit 0
     if (packageOnly) {
       return `PASS: ${path.basename(installer)} installed with the expected executables, FFmpeg and license materials. The installed worker preserved the exact analysis total.`;
     }
+    const webview2Runtime = execFileSync(
+      "pwsh",
+      [
+        "-NoProfile",
+        "-File",
+        path.join(projectRoot, "scripts", "ensure_webview2_runtime.ps1"),
+      ],
+      { encoding: "utf8", windowsHide: true },
+    ).trim();
     await fs.mkdir(exportDir);
 
-    // 2. First launch: fonts, zero CSP/console errors, live HTTPS refresh + install, root lock
-    const first = await launchInstalledApp({
+    const launchOptions = {
       appExe,
       dataDir,
       workerExe,
       ffmpegExe,
-    });
+      webview2Runtime,
+      webview2Profile: path.join(testRoot, "webview2"),
+    };
+
+    // 2. First launch: fonts, zero CSP/console errors, live HTTPS refresh + install, root lock
+    const first = await launchInstalledApp(launchOptions);
     let officialId = "";
     let loadedFamilies = [];
     try {
@@ -722,12 +835,7 @@ exit 0
       "utf8",
     );
 
-    const second = await launchInstalledApp({
-      appExe,
-      dataDir,
-      workerExe,
-      ffmpegExe,
-    });
+    const second = await launchInstalledApp(launchOptions);
     let editedGsrPath = "";
     let h264MeanDiff = 0;
     try {
@@ -1087,12 +1195,7 @@ exit 0
     }
 
     // 4. Third launch: reopen the edited GSR via native file dialog and verify persisted DisplayConfig!
-    const third = await launchInstalledApp({
-      appExe,
-      dataDir,
-      workerExe,
-      ffmpegExe,
-    });
+    const third = await launchInstalledApp(launchOptions);
     try {
       await third.page.getByTestId("nav-result-visualize").click();
       const openDlg = driveNativeFileDialogAsync(
@@ -1133,6 +1236,7 @@ exit 0
       {
         verdict: "PASS",
         installer: path.basename(installer),
+        webview2Runtime,
         officialId,
         loadedFontFamilies: loadedFamilies,
         h264Frame57MeanChannelDiff: h264MeanDiff,
