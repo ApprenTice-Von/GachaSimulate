@@ -238,13 +238,7 @@
     color: var(--workbench-text-muted);
   }
 
-  .workbench-button--link {
-    background: transparent;
-    color: var(--workbench-link);
-  }
-
   .workbench-button--secondary:hover:not(:disabled),
-  .workbench-button--link:hover:not(:disabled),
   .workbench-button--ghost:hover:not(:disabled) {
     background: var(--workbench-hover);
   }
@@ -253,14 +247,6 @@
     min-height: 28px;
     min-width: 28px;
     padding: 4px var(--workbench-space-sm);
-  }
-
-  .workbench-button--inline {
-    border: 0;
-    font-size: var(--workbench-font-meta);
-    gap: var(--workbench-space-2xs);
-    min-height: 0;
-    padding: 3px 2px;
   }
 
   .workbench-button:disabled {

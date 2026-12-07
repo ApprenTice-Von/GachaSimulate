@@ -82,18 +82,6 @@ export type ConfigRepositoryState = {
   localError: string | null;
 };
 
-export type TerminationSource = { file: string; content: string };
-export type ConfigSnapshot = {
-  manifestYaml: string;
-  configYaml: string;
-  terminations: TerminationSource[];
-};
-export type ResolvedConfigSnapshot = {
-  source: ConfigSource;
-  configId: string;
-  snapshot: ConfigSnapshot;
-};
-
 export type SimulationCommandRequest = {
   configSource: ConfigSource;
   configId: string;

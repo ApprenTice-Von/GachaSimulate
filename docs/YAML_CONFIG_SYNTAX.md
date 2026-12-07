@@ -96,8 +96,7 @@ manifest 或 `result_item`：先完整校验一次 `config.yaml`，失败时返�
 
 仓库分发所需的 manifest 字节长度、命名和文件集合限制由
 `gachasimulate-config` 仓库协议校验在上述 Compiler 语法校验之上施加，不属于模拟
-YAML 语义，详见 [配置仓库协议](CONFIG_REPOSITORY.md)。旧版 C++/TS 过渡期的 JSON IR
-已归档至 [IR](archived/IR.md)。
+YAML 语义，详见 [配置仓库协议](CONFIG_REPOSITORY.md)。
 
 ## 基础结构
 

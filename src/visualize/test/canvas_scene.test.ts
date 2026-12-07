@@ -200,7 +200,7 @@ function create_mock_canvas_context(): {
   return { ctx, texts };
 }
 
-test("3B Canvas scene renders full 3840x2160 fixture with exact editable field rects and constrained markers", () => {
+test("Canvas scene renders full 3840x2160 fixture with exact editable field rects and constrained markers", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
@@ -274,7 +274,7 @@ test("3B Canvas scene renders full 3840x2160 fixture with exact editable field r
   assert.ok(drawn_strings.includes("分布索引"));
 });
 
-test("3B Canvas scene handles single-point CDF, overlapping markers, long Chinese text, and 9007199254740993 exact total", () => {
+test("Canvas scene handles single-point CDF, overlapping markers, long Chinese text, and 9007199254740993 exact total", () => {
   const single_point_analysis: Analysis = {
     result_item: { id: "item_b", name: "超长名称测试物品" },
     totals: { runs: "3", result: "9007199254740993" },
@@ -361,7 +361,7 @@ test("3B Canvas scene handles single-point CDF, overlapping markers, long Chines
   assert.ok(u64_ticks.every((t) => /^\d+$/.test(t.label)));
 });
 
-test("3B large exact X-axis ticks stay within plot and canvas bounds in preview and full scene", () => {
+test("large exact X-axis ticks stay within plot and canvas bounds in preview and full scene", () => {
   const huge_analysis: Analysis = {
     result_item: { id: "draw_count", name: "抽数" },
     totals: { runs: "1", result: "9615384615384615384" },
@@ -452,7 +452,7 @@ test("3B large exact X-axis ticks stay within plot and canvas bounds in preview 
   }
 });
 
-test("3B hidden_fields suppresses only edited text while editable rects stay stable", () => {
+test("hidden_fields suppresses only edited text while editable rects stay stable", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
@@ -492,7 +492,7 @@ test("3B hidden_fields suppresses only edited text while editable rects stay sta
   assert.ok(drawn.includes("模拟结果分布"));
 });
 
-test("3B terminal frames 57, 58, 59 produce identical draw commands and CDF preview uses 2800x1400", () => {
+test("terminal frames 57, 58, 59 produce identical draw commands and CDF preview uses 2800x1400", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
@@ -529,7 +529,7 @@ test("3B terminal frames 57, 58, 59 produce identical draw commands and CDF prev
   );
 });
 
-test("3B compute_canvas_marker_views preserves MIN right-prefer and MAX left-prefer", () => {
+test("compute_canvas_marker_views preserves MIN right-prefer and MAX left-prefer", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
@@ -545,7 +545,7 @@ test("3B compute_canvas_marker_views preserves MIN right-prefer and MAX left-pre
   assert.ok(max_view.label_x <= max_view.x);
 });
 
-test("3B result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% right labels cleanly", () => {
+test("result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% right labels cleanly", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
@@ -593,7 +593,7 @@ test("3B result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% r
   ]);
 });
 
-test("3B staircase geometry caches per (points, plot), skips hidden curve frames, and preserves path-length reveal", () => {
+test("staircase geometry caches per (points, plot), skips hidden curve frames, and preserves path-length reveal", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
