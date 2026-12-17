@@ -1,5 +1,7 @@
 # GachaSimulate
 
+简体中文 | [English](<README.en.md>)
+
 可配置的 Monte Carlo 抽卡模拟与结果可视化桌面工具，用于分析抽卡规则下的物品数量分布、分位数与终止原因。
 
 ## 亮点
