@@ -65,6 +65,10 @@
    - 统一 `components.css` 中的 `.segmented-control`、搜索框与输入框样式（消除 `preview.css` 覆写冲突）；抽取共享 Canvas 缩放 Hook 供 `CanvasSceneViewport` 与 `CanvasChartPreview` 共用。
    - 移除 `visualize-a11y-summary` 及所有零引用 Props、幽灵类名、死 CSS 变量、`src/visualize/styles/tokens.css` 冗余文件与重复常量。
 
+3. **高基数 CDF 阶梯折线按像素列抽稀**
+   - 涉及：`src/visualize/canvas/cdf_chart.ts`。
+   - 在 `build_staircase_vertices` 中对落在同一像素列（如 0.5px 栅格）内的连续单调阶梯点合并，仅保留进入该列的首 `y` 与离开该列的末 `y`，在 4K 画面视觉等价的前提下将顶点数封顶在数千以内，避免统计大跨度积分/货币类物品时 60 帧动画与导出提交数十万次亚像素 `lineTo`；同步核验 `stroke_partial_polyline` 与分位揭示帧同步精度。
+
 ## 阶段五：维护脚本、测试套件与 CI 精简
 
 1. **拆分 CI 包检查与精简安装版 UI 验收脚本**
@@ -76,10 +80,6 @@
 3. **清理残留夹具与慢测试**
    - 清理无生产消费方的 `benchmark/cases/` 与 `test-fixtures/configs/`（补充少量独特语法组合进 `gachasimulate-config/tests/`），统一官方配置环境变量为 `GACHASIMULATE_CONFIGS_DIST`。
    - 为 `gsr` 早停提供 `pub(crate)` 参数化限额入口替代 Debug 600 万条记录/64 MiB 慢单测；删除 `types/src/tests.rs` 测标准库/Mock 的用例；将 `tauri_export_workflow.test.ts` 的 `flush_microtasks(150)` 改为显式完成信号。
-
-## 待确认项
-
-- **高基数 CDF 折线像素列抽稀**（`src/visualize/canvas/cdf_chart.ts`）：待确认常规及极端配置是否会统计数万去重值物品，决定是否引入按像素列合并顶点优化。
 
 ## 关联常驻文档（完成后同步）
 
