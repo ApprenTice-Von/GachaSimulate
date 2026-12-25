@@ -16,14 +16,46 @@ import type { DisplayField } from "../../visualize/types/display_config";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../../visualize/constants";
 import type { CurveViewModel } from "../../visualize/data/curve_model";
 
-const ALL_EDITABLE_FIELDS: ReadonlySet<DisplayField> = new Set<DisplayField>([
+const EDITABLE_FIELD_KEYS: readonly DisplayField[] = [
   "title",
   "subtitle",
   "target",
   "result_item_name",
   "result_item_unit",
   "note",
-]);
+];
+
+const ALL_EDITABLE_FIELDS: ReadonlySet<DisplayField> = new Set<DisplayField>(
+  EDITABLE_FIELD_KEYS,
+);
+
+function editable_field_rects_equal(
+  prev: EditableFieldRectMap | null,
+  next: EditableFieldRectMap,
+): boolean {
+  if (prev === next) return true;
+  if (!prev) return false;
+  for (const key of EDITABLE_FIELD_KEYS) {
+    const a = prev[key];
+    const b = next[key];
+    if (
+      a.field !== b.field ||
+      a.x !== b.x ||
+      a.y !== b.y ||
+      a.width !== b.width ||
+      a.height !== b.height ||
+      a.font_size !== b.font_size ||
+      a.font_weight !== b.font_weight ||
+      a.font_family !== b.font_family ||
+      a.line_height !== b.line_height ||
+      a.color !== b.color ||
+      a.text_align !== b.text_align
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export interface CanvasSceneControls {
   readonly replay: () => void;
@@ -74,6 +106,7 @@ export function CanvasSceneViewport({
   const [is_animating, set_is_animating] = useState(
     () => !editing && !prefers_reduced_motion(),
   );
+  const animating_ref = useRef(!editing && !prefers_reduced_motion());
   const elapsed_ref = useRef<number>(
     editing || prefers_reduced_motion() ? ANIMATION_TOTAL_MS : 0,
   );
@@ -135,59 +168,72 @@ export function CanvasSceneViewport({
         elapsed_ms,
         hidden_fields: editing ? ALL_EDITABLE_FIELDS : undefined,
         scale: target_w / CANVAS_WIDTH,
+        include_editable_rects: editing,
       });
-      set_editable_rects((prev) =>
-        JSON.stringify(prev) === JSON.stringify(result.editable_rects)
-          ? prev
-          : result.editable_rects,
-      );
+      if (editing && result.editable_rects) {
+        const next_rects = result.editable_rects;
+        set_editable_rects((prev) =>
+          editable_field_rects_equal(prev, next_rects) ? prev : next_rects,
+        );
+      }
     },
     [data, editing, scale],
   );
 
-  // Drive interactive animation or snap to terminal state when editing / reduced-motion.
+  const draw_frame_ref = useRef(draw_frame);
+  useLayoutEffect(() => {
+    draw_frame_ref.current = draw_frame;
+  }, [draw_frame]);
+
+  // Drive interactive animation lifecycle; depends ONLY on [editing, replay_nonce].
+  // Static and edit-mode terminal redraws are owned exclusively by the effect below.
   useEffect(() => {
     if (editing || prefers_reduced_motion()) {
       elapsed_ref.current = ANIMATION_TOTAL_MS;
+      animating_ref.current = false;
       set_is_animating(false);
-      draw_frame(ANIMATION_TOTAL_MS);
       return;
     }
 
-    if (replay_nonce === 0 && elapsed_ref.current >= ANIMATION_TOTAL_MS) {
-      draw_frame(ANIMATION_TOTAL_MS);
+    if (elapsed_ref.current >= ANIMATION_TOTAL_MS) {
+      animating_ref.current = false;
+      set_is_animating(false);
       return;
     }
 
     let raf_id = 0;
     let start_ts: number | null = null;
+    animating_ref.current = true;
     set_is_animating(true);
     elapsed_ref.current = 0;
-    draw_frame(0);
+    draw_frame_ref.current(0);
 
     const step = (ts: number) => {
       if (start_ts === null) start_ts = ts;
       const elapsed = Math.min(ANIMATION_TOTAL_MS, ts - start_ts);
       elapsed_ref.current = elapsed;
-      draw_frame(elapsed);
+      draw_frame_ref.current(elapsed);
       if (elapsed < ANIMATION_TOTAL_MS) {
         raf_id = window.requestAnimationFrame(step);
       } else {
+        animating_ref.current = false;
         set_is_animating(false);
       }
     };
     raf_id = window.requestAnimationFrame(step);
     return () => {
+      animating_ref.current = false;
       if (raf_id) window.cancelAnimationFrame(raf_id);
     };
-  }, [editing, replay_nonce, draw_frame, fonts_ready]);
+  }, [editing, replay_nonce]);
 
-  // Redraw at current timestamp when data, scale, or fonts change without restarting replay.
+  // Exclusively handle non-animating draws (edit mode, reduced-motion, completed state,
+  // resize, data changes, font readiness, and entering/exiting edit mode).
   useEffect(() => {
-    if (!is_animating) {
-      draw_frame(elapsed_ref.current);
+    if (!is_animating && !animating_ref.current) {
+      draw_frame_ref.current(elapsed_ref.current);
     }
-  }, [data, scale, fonts_ready, is_animating, draw_frame]);
+  }, [data, editing, scale, fonts_ready, is_animating]);
 
   const replay = useCallback(() => {
     if (editing || prefers_reduced_motion()) return;

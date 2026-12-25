@@ -6,6 +6,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  DISPLAY_CONFIG_JSON_BYTE_LIMIT,
   SIMULATION_EVENT_NAME,
   displayConfigForMissingSidecar,
   type DesktopCommand,
@@ -657,6 +658,108 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
     controller.get_snapshot().draft?.title,
     largeCandidate.fields.title,
   );
+});
+
+test("TauriResultSessionController supports clearing result_item_name in edit mode, validates on save submission, and preserves read boundary validation", async () => {
+  const candidate = load_fixture<ResultCandidateSession>(
+    "result-candidate-large-total.json",
+  );
+  const invalidReadCandidate: ResultCandidateSession = {
+    ...candidate,
+    sessionId: "session-empty-name",
+    fields: { ...candidate.fields, result_item_name: "" },
+    display: { ...candidate.display, result_item_name: "" },
+  };
+  let nextSelect: ResultCandidateSession | null = candidate;
+
+  const mock = create_mock_transport({
+    select_gsr_result: () => nextSelect,
+    confirm_result_session: () => ({
+      confirmed: true,
+      activeSessionId: nextSelect?.sessionId ?? null,
+    }),
+    save_result_fields: (args) => {
+      const req = (
+        args as {
+          request: {
+            sessionId: string;
+            fields: ResultCandidateSession["fields"];
+          };
+        }
+      ).request;
+      return {
+        sessionId: req.sessionId,
+        display: {
+          ...displayConfigForMissingSidecar(req.fields.result_item_name),
+          ...req.fields,
+        },
+      };
+    },
+    discard_result_draft: () => undefined,
+  });
+  const client = createTauriDesktopClient(mock.transport);
+  const controller = new TauriResultSessionController(client);
+
+  assert.equal(await controller.select_result(), true);
+  const originalName = candidate.fields.result_item_name;
+
+  // 1. Clearing result_item_name in edit mode updates draft & preview without throwing or desyncing.
+  controller.change_field("result_item_name", "");
+  assert.equal(controller.get_snapshot().draft?.result_item_name, "");
+  assert.equal(controller.get_snapshot().preview?.result_item.name, "");
+  assert.equal(controller.get_snapshot().model?.result_item.name, originalName);
+  assert.equal(controller.get_snapshot().save_error, null);
+
+  // 2. Saving while result_item_name is empty surfaces inline error without IPC or crashing.
+  await assert.rejects(() => controller.save(), /统计物品名称不能为空/);
+  assert.match(
+    controller.get_snapshot().save_error ?? "",
+    /统计物品名称不能为空/,
+  );
+  assert.equal(controller.get_snapshot().draft?.result_item_name, "");
+  assert.equal(controller.get_snapshot().preview?.result_item.name, "");
+  assert.equal(controller.get_snapshot().saving, false);
+  assert.equal(
+    mock.calls.filter((c) => c.command === "save_result_fields").length,
+    0,
+  );
+
+  // 3. Re-typing result_item_name and saving succeeds and clears inline error.
+  controller.change_field("result_item_name", "抽数");
+  assert.equal(controller.get_snapshot().draft?.result_item_name, "抽数");
+  assert.equal(controller.get_snapshot().preview?.result_item.name, "抽数");
+  await controller.save();
+  assert.equal(controller.get_snapshot().save_error, null);
+  assert.equal(controller.get_snapshot().model?.result_item.name, "抽数");
+  assert.equal(
+    mock.calls.filter((c) => c.command === "save_result_fields").length,
+    1,
+  );
+
+  // 4. Exceeding 16 MiB UTF-8 byte limit does not throw in change_field, and fails at save submission without IPC.
+  controller.change_field("note", "a".repeat(DISPLAY_CONFIG_JSON_BYTE_LIMIT));
+  assert.equal(
+    controller.get_snapshot().draft?.note.length,
+    DISPLAY_CONFIG_JSON_BYTE_LIMIT,
+  );
+  await assert.rejects(() => controller.save(), /16 MiB/);
+  assert.match(controller.get_snapshot().save_error ?? "", /16 MiB/);
+  assert.equal(
+    mock.calls.filter((c) => c.command === "save_result_fields").length,
+    1,
+  );
+  assert.equal(await controller.discard_draft(), true);
+  assert.equal(controller.get_snapshot().save_error, null);
+
+  // 5. External read/import boundary still rejects empty result_item_name and keeps the active session intact.
+  nextSelect = invalidReadCandidate;
+  assert.equal(await controller.select_result(), false);
+  assert.equal(
+    controller.get_snapshot().result?.sessionId,
+    candidate.sessionId,
+  );
+  assert.equal(controller.get_snapshot().model?.result_item.name, "抽数");
+  assert.ok(controller.get_snapshot().load_error);
 });
 
 test("Tauri shell exposes visualization navigation and ChartPreviewPage preserves 9007199254740993 reading", async () => {

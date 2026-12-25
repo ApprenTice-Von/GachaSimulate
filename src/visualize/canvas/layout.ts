@@ -371,8 +371,9 @@ export function compute_editable_field_rects(
     CurveViewModel,
     "result_item" | "total_result_text" | "result_item_unit"
   >,
+  precomputed_meta?: TopMetaRowLayout,
 ): EditableFieldRectMap {
-  const meta = compute_top_meta_layout(ctx, data);
+  const meta = precomputed_meta ?? compute_top_meta_layout(ctx, data);
   const meta_row_0 = SCENE_GEOMETRY.meta_rows[0];
   const meta_row_2 = SCENE_GEOMETRY.meta_rows[2];
 

@@ -3,7 +3,6 @@ import {
   parse_canonical_u64,
   validate_and_parse_analysis,
 } from "./analysis";
-import { validate_display_config } from "./validate_display_config";
 import type { Analysis, TerminationReason } from "../types/analysis";
 import type { MarkerKey, MarkerWeight, StatisticKey } from "../types/cdf";
 import type { DisplayConfig } from "../types/display_config";
@@ -220,9 +219,8 @@ export function prepare_curve_data(input: Analysis): PreparedCurveData {
 
 export function apply_curve_display(
   data: PreparedCurveData,
-  input_display: DisplayConfig,
+  display: DisplayConfig,
 ): CurveViewModel {
-  const display = validate_display_config(input_display);
   const result_item = {
     id: data.result_item.id,
     name: display.result_item_name,

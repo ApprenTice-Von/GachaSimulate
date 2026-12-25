@@ -12,6 +12,7 @@ import {
   parse_u64_bigint,
   prepare_curve_data,
 } from "../data/curve_model";
+import { validate_display_config } from "../data/validate_display_config";
 import type { Analysis } from "../types/analysis";
 
 const LARGE_TOTAL_CANDIDATE_PATH = resolve(
@@ -141,5 +142,24 @@ test("curve model rejects u64 overflows, zero runs, and non-canonical integers",
       ...analysis,
       values: ["1", "9".repeat(200_000)],
     }),
+  );
+});
+
+test("apply_curve_display allows temporary empty result_item_name for edit preview while validate_display_config still rejects it", () => {
+  const analysis = load_large_total_analysis();
+  const prepared = prepare_curve_data(analysis);
+  const draft_display = {
+    ...displayConfigForMissingSidecar(analysis.result_item.name),
+    result_item_name: "",
+  };
+
+  const preview = apply_curve_display(prepared, draft_display);
+  assert.equal(preview.result_item.id, analysis.result_item.id);
+  assert.equal(preview.result_item.name, "");
+  assert.equal(preview.axis_title, "结束时的");
+
+  assert.throws(
+    () => validate_display_config(draft_display),
+    /result_item_name/,
   );
 });

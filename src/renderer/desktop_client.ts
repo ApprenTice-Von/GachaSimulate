@@ -1,7 +1,6 @@
 import {
   SHUTDOWN_ERROR_EVENT_NAME,
   SIMULATION_EVENT_NAME,
-  validateDisplayConfig,
   validateResultCandidateSessionWithParsed,
   validateSimulationTaskEvent,
   validateSimulationTaskSnapshot,
@@ -14,6 +13,7 @@ import {
   type DesktopError,
   type DesktopErrorCode,
   type DiscardResultDraftRequest,
+  type DisplayConfig,
   type InstalledConfig,
   type ResultCandidateSession,
   type SaveResultFieldsRequest,
@@ -184,9 +184,16 @@ function validateSavedResultFields(value: unknown): SavedResultFields {
   if (typeof record.sessionId !== "string" || !record.sessionId) {
     throw new DesktopCommandError("sidecar", "invalid saved result sessionId");
   }
+  if (
+    !record.display ||
+    typeof record.display !== "object" ||
+    Array.isArray(record.display)
+  ) {
+    throw new DesktopCommandError("sidecar", "invalid saved result display");
+  }
   return {
     sessionId: record.sessionId,
-    display: validateDisplayConfig(record.display),
+    display: record.display as DisplayConfig,
   };
 }
 

@@ -18,8 +18,13 @@ import {
 } from "../visualize/data/curve_model";
 import type { Analysis } from "../visualize/types/analysis";
 import type { DisplayConfig } from "../visualize/types/display_config";
-import type { Canvas2DContext } from "../visualize/canvas";
+import { resolve_export_frame_state } from "../visualize/animation/export_frame";
 import {
+  render_visualize_scene,
+  type Canvas2DContext,
+} from "../visualize/canvas";
+import {
+  TauriExportRunner,
   type DetachedExportCanvas,
   type SharedBufferLease,
   type SharedBufferRegistry,
@@ -864,4 +869,134 @@ test("destination Returned during active cancellation does not hijack cancelling
   } finally {
     disconnect();
   }
+});
+
+test("TauriExportRunner default render path skips editable_rects and matches full scene draw output", async () => {
+  const create_recording_context = () => {
+    const ops: string[] = [];
+    const measured: string[] = [];
+    const state_stack: Array<{
+      font: string;
+      globalAlpha: number;
+      textAlign: CanvasTextAlign;
+      textBaseline: CanvasTextBaseline;
+    }> = [];
+    const parse_font_size = (font: string): number => {
+      const match = /(\d+(?:\.\d+)?)px/.exec(font);
+      return match ? Number(match[1]) : 36;
+    };
+    const ctx: Canvas2DContext = {
+      fillStyle: "#000",
+      strokeStyle: "#000",
+      lineWidth: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+      miterLimit: 10,
+      globalAlpha: 1,
+      font: "400 36px SourceHanSansSC",
+      textAlign: "left",
+      textBaseline: "alphabetic",
+      save() {
+        state_stack.push({
+          font: this.font,
+          globalAlpha: this.globalAlpha,
+          textAlign: this.textAlign,
+          textBaseline: this.textBaseline,
+        });
+      },
+      restore() {
+        const prev = state_stack.pop();
+        if (prev) {
+          this.font = prev.font;
+          this.globalAlpha = prev.globalAlpha;
+          this.textAlign = prev.textAlign;
+          this.textBaseline = prev.textBaseline;
+        }
+      },
+      scale() {},
+      translate() {},
+      rotate() {},
+      beginPath() {},
+      closePath() {},
+      moveTo(x, y) {
+        ops.push(`moveTo:${x.toFixed(2)},${y.toFixed(2)}`);
+      },
+      lineTo(x, y) {
+        ops.push(`lineTo:${x.toFixed(2)},${y.toFixed(2)}`);
+      },
+      arc(x, y, r) {
+        ops.push(`arc:${x.toFixed(2)},${y.toFixed(2)},${r}`);
+      },
+      rect() {},
+      clip() {},
+      fill() {},
+      stroke() {},
+      fillRect(x, y, w, h) {
+        ops.push(`fillRect:${x},${y},${w},${h}:${String(this.fillStyle)}`);
+      },
+      strokeRect(x, y, w, h) {
+        ops.push(`strokeRect:${x},${y},${w},${h}:${String(this.strokeStyle)}`);
+      },
+      clearRect() {},
+      setLineDash() {},
+      createLinearGradient() {
+        return { addColorStop() {} };
+      },
+      fillText(text, x, y) {
+        ops.push(
+          `fillText:${text}@${x.toFixed(2)},${y.toFixed(2)}:${this.font}:${this.globalAlpha.toFixed(3)}`,
+        );
+      },
+      strokeText() {},
+      measureText(text) {
+        measured.push(text);
+        const size = parse_font_size(this.font);
+        let width = 0;
+        for (const ch of text) {
+          width += ch.charCodeAt(0) > 0x7f ? size * 0.95 : size * 0.58;
+        }
+        return {
+          width,
+          actualBoundingBoxAscent: size * 0.78,
+          actualBoundingBoxDescent: size * 0.22,
+        };
+      },
+    };
+    return { ctx, ops, measured };
+  };
+
+  const model = make_model("导出路径一致性验证");
+  const export_rec = create_recording_context();
+  const h = create_fake_harness();
+  const runner = new TauriExportRunner(h.client, {
+    waitForFonts: async () => {},
+    sharedBuffers: h.sharedBuffers,
+    createCanvas: () => ({
+      width: 3840,
+      height: 2160,
+      getContext: () => export_rec.ctx,
+      readRgba: () => new Uint8ClampedArray(0),
+      encodePng: async () => make_fake_png_bytes(),
+      dispose() {},
+    }),
+  });
+
+  await runner.start({
+    taskId: "task-default-render",
+    formats: ["png"],
+    snapshot: model,
+  });
+
+  const reference_rec = create_recording_context();
+  const frame_state = resolve_export_frame_state(EXPORT_PNG_FRAME);
+  const reference_result = render_visualize_scene(reference_rec.ctx, model, {
+    elapsed_ms: frame_state.elapsed_ms,
+    include_editable_rects: true,
+  });
+
+  assert.ok(reference_result.editable_rects);
+  assert.deepEqual(export_rec.ops, reference_rec.ops);
+  assert.equal(export_rec.measured.filter((t) => t === "模拟目标：").length, 1);
+  assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
+  assert.deepEqual(h.finished_tasks, ["task-default-render"]);
 });

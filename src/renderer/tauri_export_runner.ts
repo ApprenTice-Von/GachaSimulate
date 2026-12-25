@@ -354,7 +354,10 @@ export class TauriExportRunner {
     this.render_frame =
       options.renderFrame ??
       ((ctx, snapshot, elapsedMs) => {
-        render_visualize_scene(ctx, snapshot, { elapsed_ms: elapsedMs });
+        render_visualize_scene(ctx, snapshot, {
+          elapsed_ms: elapsedMs,
+          include_editable_rects: false,
+        });
       });
   }
 

@@ -18,6 +18,7 @@ import {
   quantile_reveal_frames_curve,
   SCENE_GEOMETRY,
   type EditableFieldRectMap,
+  type TopMetaRowLayout,
 } from "./layout";
 import {
   draw_grouped_number,
@@ -40,10 +41,12 @@ export interface RenderVisualizeSceneOptions {
   readonly hidden_fields?: ReadonlySet<DisplayField>;
   /** Output scale factor applied on top of 3840x2160 design coordinates. Defaults to 1. */
   readonly scale?: number;
+  /** Whether to construct editable overlay field rects. Defaults to true. */
+  readonly include_editable_rects?: boolean;
 }
 
 export interface RenderVisualizeSceneResult {
-  readonly editable_rects: EditableFieldRectMap;
+  readonly editable_rects: EditableFieldRectMap | null;
   readonly marker_views: readonly CanvasMarkerView[];
 }
 
@@ -89,10 +92,10 @@ function draw_top_bar(
   ctx: Canvas2DContext,
   data: CurveViewModel,
   progress: AnimationProgress,
+  meta_layout: TopMetaRowLayout,
   hidden_fields?: ReadonlySet<DisplayField>,
 ): void {
   const geo = SCENE_GEOMETRY;
-  const meta_layout = compute_top_meta_layout(ctx, data);
 
   // Title + coral red accent bar
   const title_prog = progress.title_area(0);
@@ -740,8 +743,12 @@ export function render_visualize_scene(
     CANVAS_HEIGHT - SCENE_GEOMETRY.border,
   );
 
-  const editable_rects = compute_editable_field_rects(ctx, data);
-  draw_top_bar(ctx, data, progress, options.hidden_fields);
+  const meta_layout = compute_top_meta_layout(ctx, data);
+  const editable_rects =
+    options.include_editable_rects === false
+      ? null
+      : compute_editable_field_rects(ctx, data, meta_layout);
+  draw_top_bar(ctx, data, progress, meta_layout, options.hidden_fields);
   const marker_views = draw_cdf_chart(
     ctx,
     data,

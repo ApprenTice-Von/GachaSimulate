@@ -212,6 +212,7 @@ test("Canvas scene renders full 3840x2160 fixture with exact editable field rect
   });
 
   // Editable field rects cover all 6 DisplayConfig fields inside the 3840x2160 canvas
+  assert.ok(result.editable_rects);
   const field_keys = Object.keys(result.editable_rects).sort();
   assert.deepEqual(field_keys, [
     "note",
@@ -556,6 +557,7 @@ test("result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% righ
   });
 
   // result_item_name rect has generous width (>= 120 design px) for edit overlay
+  assert.ok(res.editable_rects);
   assert.ok(res.editable_rects.result_item_name.width >= 120);
 
   // Check standalone preview Y-axis labels
@@ -678,4 +680,85 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
   const full_strokes = record_curve_path(1, 1);
   assert.equal(full_strokes.length, 1);
   assert.deepEqual(full_strokes[0], cached_a.vertices);
+});
+
+test("render_visualize_scene computes top-meta layout once per frame and supports skipping editable_rects", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+
+  const create_recording_ctx = () => {
+    const base = create_mock_canvas_context();
+    const ops: string[] = [];
+    const measured: string[] = [];
+    const orig_fill_rect = base.ctx.fillRect.bind(base.ctx);
+    const orig_stroke_rect = base.ctx.strokeRect.bind(base.ctx);
+    const orig_fill_text = base.ctx.fillText.bind(base.ctx);
+    const orig_move_to = base.ctx.moveTo.bind(base.ctx);
+    const orig_line_to = base.ctx.lineTo.bind(base.ctx);
+    const orig_arc = base.ctx.arc.bind(base.ctx);
+    const orig_measure = base.ctx.measureText.bind(base.ctx);
+
+    base.ctx.fillRect = (x, y, w, h) => {
+      ops.push(`fillRect:${x},${y},${w},${h}:${String(base.ctx.fillStyle)}`);
+      orig_fill_rect(x, y, w, h);
+    };
+    base.ctx.strokeRect = (x, y, w, h) => {
+      ops.push(
+        `strokeRect:${x},${y},${w},${h}:${String(base.ctx.strokeStyle)}`,
+      );
+      orig_stroke_rect(x, y, w, h);
+    };
+    base.ctx.fillText = (text, x, y, max_w) => {
+      ops.push(
+        `fillText:${text}@${x.toFixed(2)},${y.toFixed(2)}:${base.ctx.font}:${base.ctx.globalAlpha.toFixed(3)}`,
+      );
+      orig_fill_text(text, x, y, max_w);
+    };
+    base.ctx.moveTo = (x, y) => {
+      ops.push(`moveTo:${x.toFixed(2)},${y.toFixed(2)}`);
+      orig_move_to(x, y);
+    };
+    base.ctx.lineTo = (x, y) => {
+      ops.push(`lineTo:${x.toFixed(2)},${y.toFixed(2)}`);
+      orig_line_to(x, y);
+    };
+    base.ctx.arc = (x, y, r, s, e) => {
+      ops.push(`arc:${x.toFixed(2)},${y.toFixed(2)},${r}`);
+      orig_arc(x, y, r, s, e);
+    };
+    base.ctx.measureText = (text) => {
+      measured.push(text);
+      return orig_measure(text);
+    };
+    return { ...base, ops, measured };
+  };
+
+  const with_rects = create_recording_ctx();
+  const res_with = render_visualize_scene(with_rects.ctx, model, {
+    elapsed_ms: ANIMATION_TOTAL_MS,
+    include_editable_rects: true,
+  });
+
+  const without_rects = create_recording_ctx();
+  const res_without = render_visualize_scene(without_rects.ctx, model, {
+    elapsed_ms: ANIMATION_TOTAL_MS,
+    include_editable_rects: false,
+  });
+
+  assert.ok(res_with.editable_rects);
+  assert.equal(res_without.editable_rects, null);
+  assert.deepEqual(res_without.marker_views, res_with.marker_views);
+  assert.deepEqual(without_rects.ops, with_rects.ops);
+  assert.deepEqual(without_rects.texts, with_rects.texts);
+
+  // compute_top_meta_layout measures "模拟目标：" and "累计" exactly once per frame
+  assert.equal(with_rects.measured.filter((t) => t === "模拟目标：").length, 1);
+  assert.equal(with_rects.measured.filter((t) => t === "累计").length, 1);
+  assert.equal(
+    without_rects.measured.filter((t) => t === "模拟目标：").length,
+    1,
+  );
+  assert.equal(without_rects.measured.filter((t) => t === "累计").length, 1);
 });

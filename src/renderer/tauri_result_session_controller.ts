@@ -4,6 +4,7 @@ import {
 } from "../shared/result_editor";
 import {
   validateDisplayConfig,
+  type DisplayConfig,
   type ResultCandidateSession,
 } from "../shared/tauri_desktop_contract";
 import {
@@ -12,7 +13,11 @@ import {
   type CurveViewModel,
   type PreparedCurveData,
 } from "../visualize/data/curve_model";
-import { toDesktopError, type TauriDesktopClient } from "./desktop_client";
+import {
+  DesktopCommandError,
+  toDesktopError,
+  type TauriDesktopClient,
+} from "./desktop_client";
 
 export type TauriResultSessionState = Readonly<{
   result: ResultCandidateSession | null;
@@ -45,6 +50,17 @@ export function display_fields_equal(
   right: DisplayFields,
 ): boolean {
   return DISPLAY_FIELD_KEYS.every((key) => left[key] === right[key]);
+}
+
+function validate_save_display(display: DisplayConfig): void {
+  if (display.result_item_name.length === 0) {
+    throw new DesktopCommandError("sidecar", "统计物品名称不能为空。");
+  }
+  try {
+    validateDisplayConfig(display);
+  } catch (reason) {
+    throw new DesktopCommandError("sidecar", toDesktopError(reason).message);
+  }
 }
 
 /**
@@ -275,6 +291,10 @@ export class TauriResultSessionController {
         if (this.session !== session) {
           throw new Error("result session has changed");
         }
+        validate_save_display({
+          ...session.result.display,
+          ...fields,
+        });
         const saved = await this.client.saveResultFields({
           sessionId: session.result.sessionId,
           fields,
@@ -283,7 +303,7 @@ export class TauriResultSessionController {
         if (saved.sessionId !== session.result.sessionId) {
           throw new Error("result session has changed");
         }
-        const display = validateDisplayConfig(saved.display);
+        const display = saved.display;
         const saved_fields = Object.fromEntries(
           DISPLAY_FIELD_KEYS.map((key) => [key, display[key]]),
         ) as DisplayFields;
