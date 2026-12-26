@@ -41,7 +41,7 @@ CDF 使用弱边框和四角定位标记，统计栏和达成路径使用顶部�
 
 图表顶部为题签与 marker 标签分别保留空间，二者不得重叠。MIN 标签优先放在端点右上方，MAX 标签优先放在端点左上方；标签按实际字体、基线和描边的完整边界约束在标题下方与图表内部，不以文字锚点或固定字符宽度估算代替边界检查。三个宿主共享相同的标签布局与字体就绪后的测量规则。
 
-结果画布保持固定设计坐标，由 [canvas constants](../src/visualize/constants.ts) 维护画布尺寸，[scene layout](../src/visualize/view/scene_layout.ts) 与 [Canvas 2D layout](../src/visualize/canvas/layout.ts) 维护共享画面与导出宿主的画布和图表设计尺寸。桌面端按宿主可用区域等比缩小并双向居中，窗口变化时重新适配，不放大超过原始尺寸，不提供手动缩放。宿主间距以 [preview styles](../src/visualize/styles/preview.css) 为准。该规则不用于整个桌面工作空间。
+结果画布保持固定设计坐标，由 [canvas constants](../src/visualize/constants.ts) 维护画布尺寸，[scene layout](../src/visualize/view/scene_layout.ts) 与 [Canvas 2D layout](../src/visualize/canvas/layout.ts) 维护共享画面与导出宿主的画布和图表设计尺寸。桌面端由 `CanvasSceneViewport` 与 `CanvasChartPreview` 共用 [useFittedCanvasScale](../src/renderer/hooks/useFittedCanvasScale.ts) 按宿主可用区域等比缩小并双向居中、等待内置字体就绪并同步 `devicePixelRatio` 背板尺寸，窗口变化时重新适配，不放大超过原始尺寸，不提供手动缩放；交互画布不渲染额外的隐藏无障碍摘要 DOM。单帧渲染（`render_visualize_scene`）每帧仅计算一次页头元信息布局（`compute_top_meta_layout`）并复用于顶部绘制与编辑框定位，导出路径跳过编辑框矩形构造。宿主间距以 [preview styles](../src/visualize/styles/preview.css) 为准。该规则不用于整个桌面工作空间。
 
 CDF 和下方的达成路径分布占左列，右侧统计面板跨两行，上下边缘与左列对齐。页头与主体共用列边界。标题和元信息位于同一行，副标题与最后一行元信息贴齐下缘。
 
@@ -61,7 +61,7 @@ CDF 曲线、坐标、marker 和统计指标组成同一套阅读层级。网格
 
 ## 动效与导出一致性
 
-动效用于引导信息出现和建立阅读顺序，保持克制。按阶梯曲线的实际绘制长度确定首次跨过 50% 和 95% 的时间；对应标记、引导线与右栏最终读数同步淡入。一次跳跃跨过两个分位时，在较高分位处同时揭示；曲线起点已达到的分位从起笔时开始揭示。曲线下的淡色面在曲线绘制完成后淡入，不先于曲线展示完整形状。共享动画采用 linear、ease-out quadratic 和 ease-out cubic 三类缓动，由各时间段明确选择；具体时长与进度计算集中维护在动画实现中。
+动效用于引导信息出现和建立阅读顺序，保持克制。按阶梯曲线的实际绘制长度确定首次跨过 50% 和 95% 的时间；对应标记、引导线与右栏最终读数同步淡入。一次跳跃跨过两个分位时，在较高分位处同时揭示；曲线起点已达到的分位从起笔时开始揭示。绘制高基数 CDF 时，阶梯折线按 0.5px 像素列合并同列连续单调阶梯点（保留起止锚点、直角阶梯形态与曼哈顿总长），避免冗余顶点拖慢渲染；同时 P50 / P95 分位揭示帧计算仍基于原始 `ExactCDFPoint` 精确阶梯点，确保分位跨越时机不因抽稀偏移。曲线下的淡色面在曲线绘制完成后淡入，不先于曲线展示完整形状。共享动画采用 linear、ease-out quadratic 和 ease-out cubic 三类缓动，由各时间段明确选择；具体时长与进度计算集中维护在动画实现中。
 
 有独立内容动画的容器不得再对祖先 opacity 做动画。面板背景、边框和阴影使用与内容并列的 surface 层，避免父子透明度叠乘导致内容意外变暗。
 

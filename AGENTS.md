@@ -26,9 +26,9 @@
 
 ## 修改边界
 
-- 修改 YAML 语法或配置合法性时，按 `docs/YAML_CONFIG_SYNTAX.md` 同步检查 `crates/gachasimulate-config` 与相关测试。
+- 修改 YAML 语法或配置合法性时，按 `docs/YAML_CONFIG_SYNTAX.md` 同步检查 `crates/gachasimulate-config` 与相关测试，并保持 `crates/gachasimulate-config` 与 `crates/gachasimulate-types` 跨平台可编译。
 - 修改配置仓库 index、manifest 或包文件集合时，按 `docs/CONFIG_REPOSITORY.md` 检查 `crates/gachasimulate-config`、`crates/gachasimulate-config-store` 及相关测试。
-- 修改单次模拟语义时，先对齐 `docs/YAML_CONFIG_SYNTAX.md` 中的执行顺序，再检查 `crates/gachasimulate-runtime` 和行为测试。
+- 修改单次模拟语义、GSR 编解码或 Analysis 分析实现时，先对齐 `docs/YAML_CONFIG_SYNTAX.md` 中的执行顺序及 `docs/GSR.md`、`docs/ANALYSIS.md` 契约，再检查 `crates/gachasimulate-engine` 和行为测试。
 - 修改 CLI、worker 或保存结果时，确认启动请求选择 `result_item`、分块 GSR、Analysis 和独立 DisplayConfig `*.visualize.json` sidecar 契约，并验证 Tauri 展示与 Canvas 导出仍能消费 `Analysis + DisplayConfig`。
 - 修改 Tauri 命令、事件、配置扫描、模拟任务或导出生命周期时，保持 `ARCHITECTURE.md` 中的宿主与前端信任边界，并同步更新 `crates/gachasimulate-desktop-contract`、`src/shared/tauri_*_contract.ts` 与相关测试。
 - 修改 UI 视觉、布局或交互时，遵循 `docs/WORKBENCH_DESIGN.md` 与 `docs/VISUALIZATION_DESIGN.md` 的设计原则与交互不变量；修改 CDF、marker、统计展示、动画或 Canvas 导出时，同时保持 `ARCHITECTURE.md` 中的共享 Canvas 2D 与导出边界。

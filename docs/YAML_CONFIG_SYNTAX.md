@@ -2,7 +2,7 @@
 
 本文档定义 `config.yaml` 和 `termination*.yaml` 的配置语法。
 
-配置文件使用 YAML mapping/list 结构，由 Rust `gachasimulate-config` 校验并编译为内存程序，再由 `gachasimulate-runtime` 执行模拟。
+配置文件使用 YAML mapping/list 结构，由 Rust `gachasimulate-config` 校验并编译为内存程序，再由 `gachasimulate-engine` 执行模拟。
 
 ## 词法约定
 
@@ -23,11 +23,13 @@ PositiveNumber = Number where value > 0
 
 约束：
 
+- 仅支持单文档 YAML 1.2，禁止 YAML alias。
 - `ItemId`、`PoolId`、`RuleId` 必须使用 ASCII 字母、数字、下划线，且不能以数字开头。
 - ID 不允许中文、空白、连字符、点号或其他符号。
-- `ItemName` 用于展示，允许中文和空格，但必须是非空字符串。
+- `ItemName` 用于展示，允许中文和空格，但必须是非空字符串；`manifest.name`、`manifest.terminations[].name` 等非空字符串判断使用标准 Unicode 空白裁剪（`str::trim()`）。
 - `Reason` 是 `terminate` 的原因文本，允许包含空格和中文，但必须非空。
-- YAML 的 `true`/`false` 不属于 number/integer。
+- 所有映射键（mapping key）必须是 YAML 字符串标量，不允许未加引号的布尔标量（如 `true`/`false`）或数字标量作为键。
+- YAML 的 `true`/`false` 不属于 number/integer；要求整数的字段（如 `schema_version`、`retain`、`retained_items`）必须使用严格 YAML 整数标量（固定位宽整数解析），不接受整值浮点（如 `1.0`）。
 - action、condition、reason 是 YAML 字符串；包含 `: `、`#`、前后空格等 YAML 特殊内容时应加引号。
 
 ## 文件结构

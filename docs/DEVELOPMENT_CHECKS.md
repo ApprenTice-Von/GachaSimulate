@@ -33,7 +33,15 @@ cargo test --workspace
 cargo clippy --workspace --exclude gachasimulate-tauri --all-targets -- -D warnings
 cargo test --workspace --exclude gachasimulate-tauri
 
-# 可选：对配置仓库 dist 中的所有配置包验证安装、编译和模拟
+# 检查跨平台配置 crate（不启用可选 zip 特性，对应 Ubuntu/Linux CI 编译边界）
+cargo test -p gachasimulate-config --no-default-features
+
+# 可选：对配置仓库展开后的原始源码目录校验全部配置包与编译（api.rs）
+$env:GACHASIMULATE_OFFICIAL_CONFIGS = "d:\codes\GachaSimulate-Configs"
+cargo test -p gachasimulate-config -- --ignored
+Remove-Item Env:GACHASIMULATE_OFFICIAL_CONFIGS -ErrorAction SilentlyContinue
+
+# 可选：对配置仓库打包产物 dist（含 index.json 与 ZIP）验证安装、编译和模拟
 $env:GACHASIMULATE_CONFIGS_DIST = "d:\codes\GachaSimulate-Configs\dist"
 cargo test -p gachasimulate-config-store -p gachasimulate-cli -- --ignored
 Remove-Item Env:GACHASIMULATE_CONFIGS_DIST -ErrorAction SilentlyContinue
@@ -48,9 +56,8 @@ Remove-Item Env:GACHASIMULATE_CONFIGS_DIST -ErrorAction SilentlyContinue
 actionlint
 pnpm run test:markdown:links
 
-# 第三方许可证（npm + Rust 运行时 crate）、维护脚本、格式、静态规则与类型
+# 第三方许可证（npm + Rust 运行时 crate）、格式、静态规则与类型
 pnpm run test:application-licenses
-pnpm run test:maintenance
 pnpm run format:check
 pnpm run lint
 pnpm run typecheck
@@ -76,13 +83,13 @@ CI 必须通过 `test:package:tauri:win`。需要验收真实界面或 4K 导出
 # 准备 npm + Rust 许可证材料、暂存 worker 并生成 Tauri NSIS 安装包
 pnpm run package:tauri:win
 
-# 静默安装并检查主程序、worker、FFmpeg 和许可证
+# 静默安装并检查主程序、worker、FFmpeg 和许可证（独立无 Playwright 依赖的 scripts/verify_tauri_windows_package.mjs）
 pnpm run test:package:tauri:win
 
-# 完整验收包含包内资源检查，并在独立 Windows 桌面驱动真实 WebView2 界面
-# （需联网访问官方配置仓库、准备用于解码校验 MP4 帧的外部 ffmpeg.exe
-#   —— 通过 GACHASIMULATE_EXTERNAL_FFMPEG 指定或放在 PATH 中，
-#   且不得存在已安装的 HKCU 实例）
+# 在独立 Windows 桌面执行离线单次冷启动核心 UI 冒烟验收
+# （包含包内资源检查、本地配置模拟、原位编辑保存、单次 4K PNG/MP4 导出与
+#   随仓 ffprobe 元数据校验及 WM_CLOSE 正常退出；不依赖 GitHub 外网或外部 ffmpeg.exe，
+#   但当前用户不得存在已安装的 HKCU 实例）
 pnpm run test:installed:ui
 
 # 仅在格式检查失败时执行，再重新运行 format:check
@@ -93,11 +100,11 @@ pnpm run format
 
 ## 按影响范围选择
 
-- YAML 语法、配置编译或配置仓库协议：`cargo fmt`、`cargo clippy`、`cargo test -p gachasimulate-config -p gachasimulate-config-store`。
-- 模拟运行时、分块 GSR 或 Analysis 生成：`cargo fmt`、`cargo clippy`、`cargo test -p gachasimulate-runtime -p gachasimulate-gsr -p gachasimulate-cli`。
+- YAML 语法、配置编译或配置仓库协议：`cargo fmt`、`cargo clippy`、`cargo test -p gachasimulate-config --no-default-features`、`cargo test -p gachasimulate-config -p gachasimulate-config-store`。
+- 模拟引擎（运行时、分块 GSR 与 Analysis 生成）：`cargo fmt`、`cargo clippy`、`cargo test -p gachasimulate-engine -p gachasimulate-cli`。
 - Tauri 桌面命令、工作进程、结果会话、导出宿主或 WebView2 SharedBuffer：`cargo fmt`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`pnpm run test:desktop`、`pnpm run typecheck`。
 - [Analysis](<ANALYSIS.md>) 或 [DisplayConfig](<DISPLAY_CONFIG.md>) 输入契约：同步核对 Schema、semantic validator、Rust/TS 类型和 fixture，执行 `pnpm run test:visualize`、`pnpm run test:desktop`、`cargo test --workspace` 与 `pnpm run typecheck`。
 - Canvas 2D 画面、CDF、marker、统计展示、动画或导出帧泵：`pnpm run test:visualize`、`pnpm run test:desktop`、`pnpm run lint`、`pnpm run typecheck`、`pnpm run build:tauri:renderer`，并在安装版验收中检查真实 PNG/MP4 成品。
 - npm 生产依赖、字体或 Rust 运行时 crate：`pnpm run test:application-licenses`、`pnpm run package:tauri:win`、`pnpm run test:package:tauri:win`。
-- 工程维护脚本：`pnpm run test:maintenance`；FFmpeg 构建另按 [scripts README](../scripts/README.md) 执行源码、构建和材料检查。
+- 工程维护脚本：按改动脚本执行 `pnpm run test:application-licenses`、`pnpm run test:markdown:links` 或 `pnpm run test:tauri:renderer:dev`；FFmpeg 构建另按 [scripts README](../scripts/README.md) 执行源码、构建和材料检查。
 - 文档：核对命令与实现状态，执行 `pnpm run test:markdown:links`。

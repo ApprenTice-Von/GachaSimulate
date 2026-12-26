@@ -33,8 +33,8 @@
 
 ## 读取与校验
 
-紧凑 JSON 正文按 UTF-8 编码最多为 64 MiB。CLI 末尾的一个平台换行（`LF` 或 `CRLF`）不计入上限。
+紧凑 JSON 正文按 UTF-8 编码最多为 64 MiB（`MAX_ANALYSIS_JSON_BYTES`）。CLI 末尾的一个平台换行（`LF` 或 `CRLF`）不计入上限。
 
-JSON Schema（[`analysis.schema.json`](schemas/analysis.schema.json)）定义字段、类型和局部取值范围，并在单元测试中通过 Ajv 交叉验证。运行时校验器 `validate_analysis` 是零 `eval` 的 TypeScript 校验函数，在实现相同结构约束的基础上另外检查两个数组的长度和单调性、最后一个累计占比以及终止原因百分比之和。各统计量由 Rust `gachasimulate-gsr` analyzer 计算，读取端不重新计算。
+JSON Schema（[`analysis.schema.json`](schemas/analysis.schema.json)）定义字段、类型和局部取值范围。Rust 侧由 `gachasimulate-engine` 的 `analyze_gsr_file_with_json` / `analyze_gsr_reader_with_json` 在流式读取 GSR 时执行输出字节下界早停，并在收尾阶段通过 `Analysis::to_bounded_json_bytes` 单次有界序列化产出紧凑 JSON 并精确校验 64 MiB 上限；反序列化严格按字段类型校验（例如 `termination_reason[].proportion` 必须为 `0..=100` 的 `u8` 整数，不接受整值浮点）。各统计量由 Rust `gachasimulate-engine` analyzer 计算，读取端不重新计算。
 
-构建可视化模型时，规范无符号整数字符串以 `BigInt` 精确解析（最高支持 `u64::MAX`），避免超过 `Number.MAX_SAFE_INTEGER` 时发生精度损失。展示字段单独读取，见 [DisplayConfig](DISPLAY_CONFIG.md)。修改格式时同步检查 Schema、校验函数、TypeScript 类型与共享测试数据，验证命令见 [Development Checks](DEVELOPMENT_CHECKS.md)。
+前端可信内部 IPC 通道直接透传 Rust 产出的 `Analysis` 对象，不再在传输层做逐字段重复校验；构建可视化模型时，`prepare_curve_data` 调用零 `eval` 的 TypeScript 校验与解析函数 `validate_and_parse_analysis`，在校验结构约束、两数组长度与严格单调性、末尾累计占比为 `1` 及终止原因百分比之和为 `100` 的同时，将规范无符号整数字符串以 `BigInt` 精确解析（最高支持 `u64::MAX`），避免超过 `Number.MAX_SAFE_INTEGER` 时发生精度损失。展示字段单独读取，见 [DisplayConfig](DISPLAY_CONFIG.md)。修改格式时同步检查 Schema、校验函数、TypeScript 类型与共享测试数据，验证命令见 [Development Checks](DEVELOPMENT_CHECKS.md)。

@@ -1,6 +1,6 @@
 # 架构简化、缺陷修复与测试瘦身开发计划
 
-状态：进行中（待按阶段实施）
+状态：已完成（阶段一至阶段五及常驻文档同步全部落地）
 
 本文档面向新会话中的开发者与 Coding Agent，提供可直接执行的分阶段改造规格、已拍板的架构边界、精确文件与符号清单、防回归护栏及验证方式。
 
@@ -234,3 +234,14 @@ pnpm build
 - [WORKBENCH_DESIGN.md](../WORKBENCH_DESIGN.md)
 - [VISUALIZATION_DESIGN.md](../VISUALIZATION_DESIGN.md)
 - [scripts/README.md](../../scripts/README.md)
+
+## 八、完成记录
+
+| 阶段 | 提交 | 摘要 |
+| --- | --- | --- |
+| 阶段一 | `bbb910f` | 修复编辑态清空统计物品名崩溃并消除保存链路重复校验；修复 `CanvasSceneViewport` 重播后缩放异常重启、编辑态双倍重绘及单帧重复计算页头布局。 |
+| 阶段二 | `779d9e3` | 简化 `ExportHost` 直接原子提交与清理、合并单步导出目录握手、O(1) 模拟结果复核与单次 Analysis 序列化、瘦身 `gachasimulate-config-store`、前端本地放弃编辑草稿及非阻塞有限超时关窗。 |
+| 阶段三 | `2a64201` | 合并 `gachasimulate-runtime` 与 `gachasimulate-gsr` 为 `gachasimulate-engine`，保持 `gachasimulate-config` 与 `gachasimulate-types` 跨平台可编译，清理重复校验、JS 历史兼容与死代码。 |
+| 阶段四 | `7bb1193` | 收敛内部 IPC 校验、移除 `ajv` 与隐藏无障碍摘要 DOM、抽离 `useFittedCanvasScale`、统一工作台样式并实现高基数 CDF 0.5px 像素列抽稀。 |
+| 阶段五 | `72c9c94` | 拆分无 Playwright 的包校验脚本、精简离线单次冷启动 UI 冒烟、CI 双缓存 FFmpeg 二进制与构建证据、清理低收益维护测试与残留夹具。 |
+| 常驻文档同步 | 本次变更 | 同步更新上述全部常驻文档及本计划状态，并通过 `pnpm run test:markdown:links` 校验。 |

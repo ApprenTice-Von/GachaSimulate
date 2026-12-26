@@ -15,21 +15,22 @@
 
 | 文件                                                         | 职责                                                         |
 | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| [application_licenses.mjs](application_licenses.mjs)         | 从实际 npm 生产依赖生成确定性的应用许可证材料；传入 `--include-rust` 时同步通过 `cargo metadata --locked --filter-platform x86_64-pc-windows-msvc` 盘点 Tauri 主程序与 worker 的 Rust 运行时 crate 许可证，按版本化策略拒绝未复核许可证、缺失正文和版本失配。 |
+| [application_licenses.mjs](application_licenses.mjs)         | 从实际 npm 生产依赖与 Rust 运行时 crate（通过 `cargo metadata --locked --filter-platform x86_64-pc-windows-msvc` 盘点 Tauri 主程序与 worker）生成确定性的应用许可证材料，按版本化策略拒绝未复核许可证、缺失正文和版本失配。 |
 | [application_licenses.test.mjs](application_licenses.test.mjs) | 使用固定 fixture 验证 npm 与 Rust 许可证生成、排序、拒绝路径和版本覆盖，并检查当前真实生产依赖树。 |
 | [application_licenses_policy.json](application_licenses_policy.json) | 应用许可证生成器允许的 npm/Rust 表达式、精确版本人工覆盖和静态材料映射。 |
 | [stage_tauri_worker.ps1](stage_tauri_worker.ps1)             | 构建并将 `gachasimulate-worker` 暂存为 Tauri `externalBin` 所需的 Windows target-triple 侧车文件名。 |
-| [check_tauri_windows_package.ps1](check_tauri_windows_package.ps1) | 校验安装目录中的主程序、worker、FFmpeg 和许可证。在隔离 `PATH` 下核对 FFmpeg 版本及随包 worker 的大整数分析。 |
+| [check_tauri_windows_package.ps1](check_tauri_windows_package.ps1) | 校验安装目录中的主程序、worker、FFmpeg 和预期许可证文件（存在且非空）。在隔离 `PATH` 下核对 FFmpeg 版本及随包 worker 的大整数分析。 |
+| [verify_tauri_windows_package.mjs](verify_tauri_windows_package.mjs) | 独立无 Playwright 依赖的安装包校验脚本（由 `pnpm run test:package:tauri:win` 执行）：确认当前用户无已有 HKCU 安装后静默安装一次，调用 `check_tauri_windows_package.ps1` 检查包内资源，完成后尽力卸载清理。 |
 | [test_tauri_installed_ui.ps1](test_tauri_installed_ui.ps1) | 在独立 Windows 桌面上运行安装版 UI 验收，保留真实 WebView2 和原生对话框。 |
-| [verify_tauri_installed_workbench.mjs](verify_tauri_installed_workbench.mjs) | 确认当前用户无已有安装后，静默安装一次并检查包内资源。完整模式通过 Playwright CDP 验证真实 WebView2、Canvas 展示与编辑、PNG/MP4 导出、取消和 `WM_CLOSE` 退出。`--package-only` 完成资源校验后卸载。 |
+| [verify_tauri_installed_workbench.mjs](verify_tauri_installed_workbench.mjs) | 复用 `verify_tauri_windows_package.mjs` 完成安装与包内资源校验后，通过 Playwright CDP 执行单次冷启动的离线核心冒烟验收（本地配置模拟 → 原位编辑与 sidecar 保存 → 单次 4K PNG/MP4 导出与随仓 `ffprobe` 元数据校验 → `WM_CLOSE` 正常退出；不依赖外网访问 GitHub 或外部 `ffmpeg.exe`），完成后卸载清理。 |
 
 完整 UI 验收可在本地 Windows 桌面按需运行。它使用独立的 WebView2 数据目录，CDP 连接失败时报告应用进程状态及错误详情。
 
-应用许可证的生成和包内验证共用 `application_licenses.mjs` 的材料准备逻辑。`node scripts/application_licenses.mjs --include-rust --verify <目录>` 按策略及当前实际生产依赖重新计算期望材料，核对完整文件集合和内容，不修改目标目录。
+应用许可证的生成与策略校验共用 `application_licenses.mjs` 的材料准备逻辑。`node scripts/application_licenses.mjs --verify <目录>` 按策略及当前实际 npm/Rust 生产依赖重新计算期望材料，核对完整文件集合和内容，不修改目标目录；安装目录检查脚本 `check_tauri_windows_package.ps1` 仅核对策略声明的预期许可证文件全部存在且非空。
 
 #### 发布流程
 
-Windows 安装包包含 Tauri 桌面程序、`gachasimulate-worker` 和从固定源码构建的 FFmpeg。`main` 分支的 [CI](<../.github/workflows/ci.yml>) 构建 NSIS 安装包并运行 `pnpm run test:package:tauri:win`，验收通过后生成与安装包哈希绑定的 FFmpeg 合规包，将安装包、合规包及校验文件上传为 `windows-release-assets`。
+Windows 安装包包含 Tauri 桌面程序、`gachasimulate-worker` 和从固定源码构建的 FFmpeg。[CI](<../.github/workflows/ci.yml>) 的 `ffmpeg-windows` job 按源码锁、构建脚本与许可证文件哈希同时缓存 `build/ffmpeg/win32-x64/bin` 与 `build/ffmpeg/win32-x64/materials`（确保命中缓存时仍保留完整构建证据与合规包哈希绑定）；后续 `tauri-package-windows` 构建 NSIS 安装包并运行 `pnpm run test:package:tauri:win`，在 `main` 分支验收通过后生成与安装包哈希绑定的 FFmpeg 合规包，将安装包、合规包及校验文件上传为 `windows-release-assets`。
 
 [Release workflow](<../.github/workflows/release.yml>) 由 `v*` tag 触发，要求 tag 与根目录 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/Cargo.toml` 的版本一致，并验证该提交最近一次 push CI 已成功。它下载已有产物，创建 draft Release，上传完成后公开发布，不重新构建或重复检查；标签必须指向仍保有发布产物的成功 `main` CI 提交。
 
@@ -71,7 +72,6 @@ pnpm run build:ffmpeg:win -- `
   -FfmpegArchive "tmp/ffmpeg-build-inputs/$($lock.ffmpeg.archive_name)" `
   -ZlibArchive "tmp/ffmpeg-build-inputs/$($lock.zlib.archive_name)"
 
-pnpm run test:build:ffmpeg:win
 pnpm run package:ffmpeg:compliance
 pnpm run test:ffmpeg:compliance
 ```
