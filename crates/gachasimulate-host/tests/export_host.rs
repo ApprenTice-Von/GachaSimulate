@@ -1,9 +1,8 @@
 use std::{
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
         Arc, OnceLock,
     },
@@ -13,14 +12,14 @@ use std::{
 
 use gachasimulate_desktop_contract::{
     ConfigSnapshotProvider, ConfigSource, ConfirmResultSessionRequest, DesktopError,
-    DesktopErrorCode, DesktopExportEvent, ExportArtifact, ExportCancelReason, ExportCancelRequest,
-    ExportCleanupStatus, ExportDestinationSelection, ExportFormat, ExportOverwriteConfirmation,
-    ExportPreparationRequest, ExportPreparationStage, ExportTaskStatus, ExportTerminalDetails,
-    ResolvedConfigSnapshot, EXPORT_FPS, EXPORT_FRAME_COUNT, EXPORT_HEIGHT, EXPORT_PNG_FRAME,
-    EXPORT_RAW_FRAME_BYTES, EXPORT_WIDTH,
+    DesktopErrorCode, DesktopExportEvent, ExportArtifact, ExportCancelRequest,
+    ExportDestinationRequest, ExportDestinationSelection, ExportFormat,
+    ExportOverwriteConfirmation, ExportTaskStatus, ExportTerminalDetails, ResolvedConfigSnapshot,
+    EXPORT_FPS, EXPORT_FRAME_COUNT, EXPORT_HEIGHT, EXPORT_PNG_FRAME, EXPORT_RAW_FRAME_BYTES,
+    EXPORT_WIDTH,
 };
 use gachasimulate_host::{
-    export::{ExportFileOps, ExportHost, ExportHostOptions, RealExportFileOps},
+    export::{ExportHost, ExportHostOptions},
     DesktopHost, HostConfig, HostOpenTarget,
 };
 use tempfile::{tempdir, TempDir};
@@ -113,11 +112,7 @@ impl TestHost {
         assert!(confirmed.confirmed);
     }
 
-    fn small_export(
-        &self,
-        encoder: Option<&Path>,
-        file_ops: Arc<dyn ExportFileOps>,
-    ) -> (ExportHost, Receiver<DesktopExportEvent>) {
+    fn small_export(&self, encoder: Option<&Path>) -> (ExportHost, Receiver<DesktopExportEvent>) {
         let (send, receive) = mpsc::channel();
         let export = ExportHost::new(
             self.desktop.results.clone(),
@@ -128,7 +123,6 @@ impl TestHost {
                 event_sink: Some(Arc::new(move |event| {
                     let _ = send.send(event);
                 })),
-                file_ops,
                 opener: Some(self.opener.clone()),
             },
         )
@@ -136,42 +130,40 @@ impl TestHost {
         (export, receive)
     }
 
-    fn reserve(&self, export: &ExportHost, formats: Vec<ExportFormat>) -> String {
-        export
-            .prepare_export(ExportPreparationRequest {
-                session_id: self.session_id.clone(),
-                formats,
-                base_name: "result".into(),
-            })
-            .unwrap()
-            .reservation_id
+    fn request(&self, formats: Vec<ExportFormat>) -> ExportDestinationRequest {
+        ExportDestinationRequest {
+            session_id: self.session_id.clone(),
+            formats,
+            base_name: "result".into(),
+        }
     }
 
-    fn select(&self, export: &ExportHost, reservation_id: &str) -> ExportDestinationSelection {
+    fn select(
+        &self,
+        export: &ExportHost,
+        formats: Vec<ExportFormat>,
+    ) -> ExportDestinationSelection {
         export
-            .select_export_destination(reservation_id, Some(self.directory.clone()))
+            .select_export_destination(self.request(formats), Some(self.directory.clone()))
             .unwrap()
     }
 
     fn start(&self, export: &ExportHost, formats: Vec<ExportFormat>) -> String {
-        let reservation_id = self.reserve(export, formats);
-        let ExportDestinationSelection::Started { task_id } = self.select(export, &reservation_id)
-        else {
+        let ExportDestinationSelection::Started { task_id } = self.select(export, formats) else {
             panic!("expected a new task");
         };
         task_id
     }
 
     fn overwrite(&self, export: &ExportHost, formats: Vec<ExportFormat>, files: &[&str]) -> String {
-        let reservation_id = self.reserve(export, formats);
         assert_eq!(
-            self.select(export, &reservation_id),
+            self.select(export, formats),
             ExportDestinationSelection::OverwriteRequired {
                 files: files.iter().map(|name| (*name).into()).collect(),
             }
         );
         let ExportOverwriteConfirmation::Started { task_id } =
-            export.confirm_export_overwrite(&reservation_id).unwrap();
+            export.confirm_export_overwrite().unwrap();
         task_id
     }
 
@@ -232,7 +224,7 @@ fn details(event: DesktopExportEvent) -> ExportTerminalDetails {
 }
 
 fn cancel(export: &ExportHost, task: &str) -> Result<(), DesktopError> {
-    export.cancel_export(ExportCancelRequest::Task {
+    export.cancel_export(ExportCancelRequest {
         task_id: task.into(),
     })
 }
@@ -337,66 +329,58 @@ fn assert_video(ffprobe: &Path, file: &Path, width: u32, height: u32) {
 #[test]
 fn png_requires_confirmed_session_and_valid_frame_and_commits_atomically() {
     let host = TestHost::new(None, false);
-    let (export, events) = host.small_export(None, Arc::new(RealExportFileOps));
-    let request = ExportPreparationRequest {
-        session_id: host.session_id.clone(),
-        formats: vec![ExportFormat::Png],
-        base_name: "result".into(),
-    };
+    let (export, events) = host.small_export(None);
+    let request = host.request(vec![ExportFormat::Png]);
     assert_eq!(
-        export.prepare_export(request.clone()).unwrap_err().code,
+        export
+            .select_export_destination(request.clone(), Some(host.directory.clone()))
+            .unwrap_err()
+            .code,
         DesktopErrorCode::Conflict
     );
     host.confirm();
-    for request in [
-        ExportPreparationRequest {
+    for invalid_request in [
+        ExportDestinationRequest {
             base_name: "COM1".into(),
             ..request.clone()
         },
-        ExportPreparationRequest {
+        ExportDestinationRequest {
             formats: vec![ExportFormat::Png, ExportFormat::Png],
             ..request.clone()
         },
-        ExportPreparationRequest {
+        ExportDestinationRequest {
             session_id: String::new(),
             ..request.clone()
         },
     ] {
         assert_eq!(
-            export.prepare_export(request).unwrap_err().code,
+            export
+                .select_export_destination(invalid_request, Some(host.directory.clone()))
+                .unwrap_err()
+                .code,
             DesktopErrorCode::InvalidRequest
         );
     }
-    let reservation = host.reserve(&export, vec![ExportFormat::Png]);
-    assert_eq!(
-        export.get_export_state().active_reservation_id.as_deref(),
-        Some(reservation.as_str())
-    );
-    assert_eq!(
-        export.prepare_export(request).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    for stage in [
-        ExportPreparationStage::BuildingSnapshot,
-        ExportPreparationStage::AwaitingDestination,
-    ] {
-        assert_eq!(
-            events.recv_timeout(TIMEOUT).unwrap(),
-            DesktopExportEvent::PreparationStatus {
-                reservation_id: reservation.clone(),
-                stage
-            }
-        );
-    }
-    assert_eq!(
-        events.recv_timeout(TIMEOUT).unwrap(),
-        DesktopExportEvent::PreparationReady {
-            reservation_id: reservation.clone(),
-        }
-    );
-    let ExportDestinationSelection::Started { task_id } = host.select(&export, &reservation) else {
+    let ExportDestinationSelection::Started { task_id } =
+        host.select(&export, vec![ExportFormat::Png])
+    else {
         panic!("expected PNG task");
     };
+    assert_eq!(
+        events.recv_timeout(TIMEOUT).unwrap(),
+        DesktopExportEvent::Started {
+            task_id: task_id.clone(),
+            formats: vec![ExportFormat::Png],
+            base_name: "result".into(),
+        }
+    );
+    assert_eq!(
+        export
+            .select_export_destination(request, Some(host.directory.clone()))
+            .unwrap_err()
+            .code,
+        DesktopErrorCode::Conflict
+    );
     assert!(!export.video_frame_buffer_needed(&task_id).unwrap());
     assert_eq!(
         export.finish_frames(&task_id).unwrap_err().code,
@@ -416,17 +400,13 @@ fn png_requires_confirmed_session_and_valid_frame_and_commits_atomically() {
         .push_png(&task_id, EXPORT_PNG_FRAME, &wrong_dimensions)
         .unwrap_err();
     assert!(error.message.contains("64x64"));
-    let mut corrupt = PNG.to_vec();
-    corrupt[45] ^= 1;
-    for bytes in [&PNG[..32], &PNG[..PNG.len() - 2], &corrupt] {
-        assert_eq!(
-            export
-                .push_png(&task_id, EXPORT_PNG_FRAME, bytes)
-                .unwrap_err()
-                .code,
-            DesktopErrorCode::InvalidRequest
-        );
-    }
+    assert_eq!(
+        export
+            .push_png(&task_id, EXPORT_PNG_FRAME, &PNG[..32])
+            .unwrap_err()
+            .code,
+        DesktopErrorCode::InvalidRequest
+    );
     assert!(
         export
             .push_png(&task_id, EXPORT_PNG_FRAME, PNG)
@@ -455,7 +435,7 @@ fn png_requires_confirmed_session_and_valid_frame_and_commits_atomically() {
             file_name: "result.png".into()
         }]
     );
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Clean);
+    assert!(details.residual_files.is_empty());
     assert!(details.failed.is_empty());
     let snapshot = export.get_export_state();
     assert_eq!(snapshot.status, ExportTaskStatus::Completed);
@@ -467,62 +447,44 @@ fn png_requires_confirmed_session_and_valid_frame_and_commits_atomically() {
 }
 
 #[test]
-fn folder_return_reservation_cancellation_and_invalid_targets_release_admission() {
+fn folder_return_and_invalid_targets_do_not_lock_admission() {
     let host = TestHost::new(None, true);
     let export = &host.desktop.export;
-    let id = host.reserve(export, vec![ExportFormat::Png]);
     assert_eq!(
-        export.select_export_destination(&id, None).unwrap(),
+        export
+            .select_export_destination(host.request(vec![ExportFormat::Png]), None)
+            .unwrap(),
         ExportDestinationSelection::Returned {}
     );
     assert_eq!(
-        event(&host.events, |event| matches!(
-            event,
-            DesktopExportEvent::PreparationCancelled { .. }
-        )),
-        DesktopExportEvent::PreparationCancelled {
-            reservation_id: id,
-            reason: ExportCancelReason::DestinationReturned
-        }
-    );
-    let id = host.reserve(export, vec![ExportFormat::Png]);
-    export
-        .cancel_export(ExportCancelRequest::Reservation {
-            reservation_id: id.clone(),
-            reason: ExportCancelReason::Cancelled,
-        })
-        .unwrap();
-    assert_eq!(
-        event(&host.events, |event| matches!(
-            event,
-            DesktopExportEvent::PreparationCancelled { .. }
-        )),
-        DesktopExportEvent::PreparationCancelled {
-            reservation_id: id,
-            reason: ExportCancelReason::Cancelled
-        }
+        export.confirm_export_overwrite().unwrap_err().code,
+        DesktopErrorCode::Conflict
     );
 
     let target = host.directory.join("result.png");
     fs::create_dir(&target).unwrap();
-    let id = host.reserve(export, vec![ExportFormat::Png]);
     assert_eq!(
         export
-            .select_export_destination(&id, Some(host.directory.clone()))
+            .select_export_destination(
+                host.request(vec![ExportFormat::Png]),
+                Some(host.directory.clone()),
+            )
             .unwrap_err()
             .code,
         DesktopErrorCode::InvalidRequest
     );
     assert!(target.is_dir());
-    let id = host.reserve(export, vec![ExportFormat::Png]);
     assert_eq!(
         export
-            .select_export_destination(&id, Some(host.root.path().join("missing")))
+            .select_export_destination(
+                host.request(vec![ExportFormat::Png]),
+                Some(host.root.path().join("missing")),
+            )
             .unwrap_err()
             .code,
         DesktopErrorCode::InvalidRequest
     );
-    assert_eq!(export.get_export_state().active_reservation_id, None);
+    assert_eq!(export.get_export_state().active_task_id, None);
 }
 
 #[test]
@@ -564,7 +526,7 @@ fn bundled_ffmpeg_dual_export_preserves_png_and_video_frame_order() {
         return;
     };
     let host = TestHost::new(None, true);
-    let (export, events) = host.small_export(Some(&ffmpeg), Arc::new(RealExportFileOps));
+    let (export, events) = host.small_export(Some(&ffmpeg));
     let task = host.start(&export, vec![ExportFormat::Mp4, ExportFormat::Png]);
     for frame in 0..EXPORT_FRAME_COUNT {
         let mut rgba = vec![0u8; 64 * 64 * 4];
@@ -641,84 +603,35 @@ fn bundled_ffmpeg_dual_export_preserves_png_and_video_frame_order() {
 }
 
 #[test]
-fn overwrite_verifies_existing_and_missing_targets_before_confirmation_and_commit() {
+fn overwrite_prompts_for_existing_files_and_replaces_atomically() {
     let host = TestHost::new(None, true);
-    let (export, events) = host.small_export(None, Arc::new(RealExportFileOps));
+    let (export, events) = host.small_export(None);
     host.write("result.png", b"old");
-    let reservation = host.reserve(&export, vec![ExportFormat::Png, ExportFormat::Mp4]);
-    assert_eq!(
-        host.select(&export, &reservation),
-        ExportDestinationSelection::OverwriteRequired {
-            files: vec!["result.png".into()]
-        }
-    );
-    host.write("result.mp4", b"appeared during confirmation");
-    assert_eq!(
-        export
-            .confirm_export_overwrite(&reservation)
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Conflict
-    );
-    assert_eq!(host.read("result.png"), b"old");
-    fs::remove_file(host.directory.join("result.mp4")).unwrap();
-
-    let reservation = host.reserve(&export, vec![ExportFormat::Png]);
-    assert!(matches!(
-        host.select(&export, &reservation),
-        ExportDestinationSelection::OverwriteRequired { .. }
-    ));
-    host.write("result.png", b"edited before confirmation");
-    assert_eq!(
-        export
-            .confirm_export_overwrite(&reservation)
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Conflict
-    );
-
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    host.write("result.png", b"edited externally after confirmation");
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
-        panic!("expected conflict event");
-    };
-    assert_eq!(details.failed, [ExportFormat::Png]);
-    assert!(details.saved.is_empty());
-    assert_eq!(
-        host.read("result.png"),
-        b"edited externally after confirmation"
-    );
-    assert!(host.temps().is_empty());
 
     let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
     export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
     export.finish_frames(&task).unwrap();
+    assert!(matches!(
+        terminal(&events),
+        DesktopExportEvent::Completed(_)
+    ));
     assert_eq!(host.read("result.png"), PNG);
     assert!(host.temps().is_empty());
 }
 
 #[test]
-fn second_target_conflict_keeps_first_artifact_and_authorizes_opening_its_directory() {
+fn second_target_failure_keeps_first_artifact_and_authorizes_opening_its_directory() {
     let host = TestHost::new(None, true);
     host.mode("success");
-    host.write("result.mp4", b"old mp4");
-    let (export, events) = host.small_export(Some(encoder_double()), Arc::new(RealExportFileOps));
-    let task = host.overwrite(
-        &export,
-        vec![ExportFormat::Mp4, ExportFormat::Png],
-        &["result.mp4"],
-    );
+    let (export, events) = host.small_export(Some(encoder_double()));
+    let task = host.start(&export, vec![ExportFormat::Mp4, ExportFormat::Png]);
     send_video(&export, &task, vec![0; 64 * 64 * 4]);
     export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    host.write("result.mp4", b"externally changed video");
+    // Create a directory at the second target so committing result.mp4 fails after result.png commits.
+    fs::create_dir(host.directory.join("result.mp4")).unwrap();
     assert_eq!(
         export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
+        DesktopErrorCode::Io
     );
     let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
         panic!("expected partial success");
@@ -732,7 +645,7 @@ fn second_target_conflict_keeps_first_artifact_and_authorizes_opening_its_direct
     );
     assert_eq!(details.failed, [ExportFormat::Mp4]);
     assert_eq!(host.read("result.png"), PNG);
-    assert_eq!(host.read("result.mp4"), b"externally changed video");
+    assert!(host.directory.join("result.mp4").is_dir());
     assert!(host.temps().is_empty());
 
     assert_eq!(
@@ -786,7 +699,7 @@ fn cancel_unblocks_a_4k_write_and_preserves_existing_target() {
     let DesktopExportEvent::Cancelled(details) = terminal(&host.events) else {
         panic!("expected cancelled");
     };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Clean);
+    assert!(details.residual_files.is_empty());
     assert!(details.saved.is_empty());
     assert_eq!(host.read("result.mp4"), b"old mp4");
     assert!(host.temps().is_empty());
@@ -818,286 +731,6 @@ fn encoder_crash_reports_a_bounded_stderr_tail_and_cleans_the_partial() {
     assert_eq!(host.read("result.mp4"), b"old mp4");
 }
 
-struct FileFaults {
-    publish: PublishFault,
-    block_backup_removal: AtomicBool,
-    block_partial_removal: AtomicBool,
-}
-
-enum PublishFault {
-    None,
-    Error,
-    Error1177LeavesBackup,
-    RaceReplacementThenExternalTarget,
-    RaceReplacementThenRollbackRace,
-    RaceReplacementThenRollbackRaceUndoFailsOnce,
-    RaceReplacementWithBlockedRollbackCaptureDelete,
-    RaceReplacementOnly,
-}
-
-impl ExportFileOps for FileFaults {
-    fn move_without_replacing(&self, from: &Path, to: &Path) -> io::Result<()> {
-        RealExportFileOps.move_without_replacing(from, to)
-    }
-
-    fn replace_existing(
-        &self,
-        target: &Path,
-        replacement: &Path,
-        backup: Option<&Path>,
-    ) -> io::Result<()> {
-        let rep_name = replacement.to_string_lossy();
-        if rep_name.ends_with(".partial.png") {
-            match self.publish {
-                PublishFault::None => {}
-                PublishFault::Error => return Err(io::Error::other("injected publish failure")),
-                PublishFault::Error1177LeavesBackup => {
-                    // Simulate Win32 ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 (1177):
-                    // original target was moved to backup, partial was NOT moved, target is absent.
-                    if let Some(backup) = backup {
-                        RealExportFileOps.move_without_replacing(target, backup)?;
-                    }
-                    return Err(io::Error::from_raw_os_error(1177));
-                }
-                PublishFault::RaceReplacementOnly
-                | PublishFault::RaceReplacementWithBlockedRollbackCaptureDelete => {
-                    // Simulate another process replacing `target` in the narrow window
-                    // between verify() and ReplaceFileW.
-                    let raced = target.with_file_name("raced-temp.png");
-                    fs::write(&raced, b"raced external PNG")?;
-                    RealExportFileOps.replace_existing(target, &raced, None)?;
-                }
-                PublishFault::RaceReplacementThenExternalTarget => {
-                    // Simulate a raced file displaced into backup AND a third external file
-                    // replacing `target` before rollback's identity check.
-                    let raced = target.with_file_name("raced-temp.png");
-                    fs::write(&raced, b"raced external PNG")?;
-                    RealExportFileOps.replace_existing(target, &raced, None)?;
-                    RealExportFileOps.replace_existing(target, replacement, backup)?;
-                    let third = target.with_file_name("third-temp.png");
-                    fs::write(&third, b"external replacement")?;
-                    RealExportFileOps.replace_existing(target, &third, None)?;
-                    return Ok(());
-                }
-                PublishFault::RaceReplacementThenRollbackRace
-                | PublishFault::RaceReplacementThenRollbackRaceUndoFailsOnce => {
-                    // Only inject the initial race on the first publication pass.
-                    if !self.block_backup_removal.swap(true, Ordering::AcqRel) {
-                        let raced = target.with_file_name("raced-temp.png");
-                        fs::write(&raced, b"raced external PNG")?;
-                        RealExportFileOps.replace_existing(target, &raced, None)?;
-                    }
-                }
-            }
-        } else if rep_name.ends_with(".backup.png")
-            && matches!(
-                self.publish,
-                PublishFault::RaceReplacementThenRollbackRace
-                    | PublishFault::RaceReplacementThenRollbackRaceUndoFailsOnce
-            )
-        {
-            // Simulate a third party replacing `target` AFTER clean_backup()'s identity check
-            // and right before rollback's ReplaceFileW executes.
-            if !self.block_partial_removal.swap(true, Ordering::AcqRel) {
-                let third = target.with_file_name("third-late-temp.png");
-                fs::write(&third, b"third party file after id check")?;
-                RealExportFileOps.replace_existing(target, &third, None)?;
-            }
-        } else if rep_name.ends_with(".rollback.png")
-            && matches!(
-                self.publish,
-                PublishFault::RaceReplacementThenRollbackRaceUndoFailsOnce
-            )
-            && self.block_backup_removal.load(Ordering::Acquire)
-        {
-            // Block undo-swap while `block_backup_removal` is true; clear it to let retry succeed.
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "undo-swap temporarily blocked",
-            ));
-        }
-        RealExportFileOps.replace_existing(target, replacement, backup)
-    }
-
-    fn remove_file(&self, path: &Path) -> io::Result<()> {
-        let name = path.to_string_lossy();
-        if matches!(
-            self.publish,
-            PublishFault::RaceReplacementWithBlockedRollbackCaptureDelete
-        ) {
-            if name.ends_with(".rollback.png") && self.block_partial_removal.load(Ordering::Acquire)
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "rollback capture temporarily locked",
-                ));
-            }
-        } else if !matches!(
-            self.publish,
-            PublishFault::RaceReplacementThenRollbackRace
-                | PublishFault::RaceReplacementThenRollbackRaceUndoFailsOnce
-        ) {
-            if name.ends_with(".backup.png") && self.block_backup_removal.load(Ordering::Acquire) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "backup cannot be removed",
-                ));
-            }
-            if name.contains(".partial.") && self.block_partial_removal.load(Ordering::Acquire) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "partial cannot be removed",
-                ));
-            }
-        }
-        RealExportFileOps.remove_file(path)
-    }
-}
-
-#[test]
-fn failed_publish_rolls_back_original_target_and_removes_the_partial() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::Error,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(false),
-    });
-    let (export, events) = host.small_export(None, files);
-    host.write("result.png", b"previous PNG");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Io
-    );
-    assert!(matches!(
-        terminal(&events),
-        DesktopExportEvent::Failed { .. }
-    ));
-    assert_eq!(host.read("result.png"), b"previous PNG");
-    assert!(host.temps().is_empty());
-}
-
-#[test]
-fn raced_replacement_during_publish_is_atomically_restored_without_missing_target() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::RaceReplacementOnly,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(false),
-    });
-    let (export, events) = host.small_export(None, files);
-    host.write("result.png", b"original PNG");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
-        panic!("expected conflict failure");
-    };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Clean);
-    assert_eq!(host.read("result.png"), b"raced external PNG");
-    assert!(host.temps().is_empty());
-}
-
-#[test]
-fn rollback_keeps_the_backup_when_a_new_target_prevents_restoring_it() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::RaceReplacementThenExternalTarget,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(false),
-    });
-    let (export, events) = host.small_export(None, files);
-    host.write("result.png", b"original PNG");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
-        panic!("expected rollback to be blocked");
-    };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
-    assert_eq!(details.residual_files.len(), 1);
-    assert_eq!(host.read(&details.residual_files[0]), b"raced external PNG");
-    assert_eq!(host.read("result.png"), b"external replacement");
-
-    fs::remove_file(host.directory.join("result.png")).unwrap();
-    export.retry_cleanup(&task).unwrap();
-    assert_eq!(host.read("result.png"), b"raced external PNG");
-    assert!(host.temps().is_empty());
-}
-
-#[test]
-fn backup_cleanup_is_retryable_and_keeps_the_committed_artifact() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::None,
-        block_backup_removal: AtomicBool::new(true),
-        block_partial_removal: AtomicBool::new(false),
-    });
-    let (export, events) = host.small_export(None, files.clone());
-    host.write("result.png", b"previous PNG");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    export.finish_frames(&task).unwrap();
-    let DesktopExportEvent::Completed(details) = terminal(&events) else {
-        panic!("expected saved artifact");
-    };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
-    assert_eq!(details.residual_files.len(), 1);
-    assert!(details.residual_files[0].ends_with(".backup.png"));
-    let snapshot = export.get_export_state();
-    assert_eq!(snapshot.status, ExportTaskStatus::CleanupBlocked);
-    assert_eq!(snapshot.active_task_id.as_deref(), Some(task.as_str()));
-    assert_eq!(snapshot.residual_files, details.residual_files);
-    assert_eq!(
-        export
-            .prepare_export(ExportPreparationRequest {
-                session_id: host.session_id.clone(),
-                formats: vec![ExportFormat::Png],
-                base_name: "result".into(),
-            })
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Conflict
-    );
-
-    assert_eq!(
-        export.retry_cleanup(&task).unwrap_err().code,
-        DesktopErrorCode::CleanupBlocked
-    );
-    assert!(matches!(
-        events.recv_timeout(TIMEOUT).unwrap(),
-        DesktopExportEvent::CleanupRetrying { .. }
-    ));
-    assert!(matches!(
-        events.recv_timeout(TIMEOUT).unwrap(),
-        DesktopExportEvent::CleanupFailed { .. }
-    ));
-    files.block_backup_removal.store(false, Ordering::Release);
-    export.retry_cleanup(&task).unwrap();
-    assert!(matches!(
-        events.recv_timeout(TIMEOUT).unwrap(),
-        DesktopExportEvent::CleanupRetrying { .. }
-    ));
-    assert_eq!(
-        events.recv_timeout(TIMEOUT).unwrap(),
-        DesktopExportEvent::CleanupCompleted { task_id: task }
-    );
-    assert_eq!(host.read("result.png"), PNG);
-    assert_eq!(
-        export.get_export_state().status,
-        ExportTaskStatus::Completed
-    );
-    assert!(host.temps().is_empty());
-    host.reserve(&export, vec![ExportFormat::Png]);
-}
-
 #[test]
 fn shutdown_unblocks_encoder_and_cleans_files() {
     let host = TestHost::new(Some(encoder_double()), true);
@@ -1108,7 +741,7 @@ fn shutdown_unblocks_encoder_and_cleans_files() {
         let writer =
             scope.spawn(|| export.push_video_frame(&task, 0, &vec![0; EXPORT_RAW_FRAME_BYTES]));
         wait_for(&host.directory.join("reading"));
-        host.desktop.shutdown().unwrap();
+        host.desktop.shutdown();
         assert_eq!(
             writer.join().unwrap().unwrap_err().code,
             DesktopErrorCode::Cancelled
@@ -1122,11 +755,10 @@ fn shutdown_unblocks_encoder_and_cleans_files() {
     assert!(!host.directory.join("result.mp4").exists());
     assert_eq!(
         export
-            .prepare_export(ExportPreparationRequest {
-                session_id: host.session_id.clone(),
-                formats: vec![ExportFormat::Png],
-                base_name: "result".into(),
-            })
+            .select_export_destination(
+                host.request(vec![ExportFormat::Png]),
+                Some(host.directory.clone()),
+            )
             .unwrap_err()
             .code,
         DesktopErrorCode::Conflict
@@ -1136,7 +768,7 @@ fn shutdown_unblocks_encoder_and_cleans_files() {
 #[test]
 fn cancel_unblocks_encoder_finalization() {
     let host = TestHost::new(None, true);
-    let (export, events) = host.small_export(Some(encoder_double()), Arc::new(RealExportFileOps));
+    let (export, events) = host.small_export(Some(encoder_double()));
     host.mode("block-finalizing");
     let task = host.start(&export, vec![ExportFormat::Mp4]);
     send_video(&export, &task, vec![0; 64 * 64 * 4]);
@@ -1158,39 +790,55 @@ fn cancel_unblocks_encoder_finalization() {
 
 #[cfg(windows)]
 #[test]
-fn shutdown_reports_a_locked_partial_and_blocked_exit_requires_the_task_id() {
+fn locked_partial_reports_residual_without_blocking_shutdown_or_export_slot() {
     use std::os::windows::fs::OpenOptionsExt;
 
     let host = TestHost::new(Some(encoder_double()), true);
     let export = &host.desktop.export;
     host.mode("block-write");
-    let task = host.start(export, vec![ExportFormat::Mp4]);
+
+    // First verify cancelling with a locked partial reports the residual file and releases the slot.
+    let first_task = host.start(export, vec![ExportFormat::Mp4]);
+    let first_partial = host.temps().pop().unwrap();
+    let first_lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&first_partial)
+        .unwrap();
+    cancel(export, &first_task).unwrap();
+    let DesktopExportEvent::Cancelled(first_details) = terminal(&host.events) else {
+        panic!("expected cancelled");
+    };
+    assert_eq!(
+        first_details.residual_files,
+        [first_partial.file_name().unwrap().to_str().unwrap()]
+    );
+    assert!(first_details.cleanup_message.is_some());
+    assert_eq!(export.get_export_state().active_task_id, None);
+    assert_eq!(
+        export.get_export_state().status,
+        ExportTaskStatus::Cancelled
+    );
+    drop(first_lock);
+    let _ = fs::remove_file(&first_partial);
+
+    // Next verify shutdown with a locked partial succeeds without blocking window close.
+    let _second_task = host.start(export, vec![ExportFormat::Mp4]);
     let partial = host.temps().pop().unwrap();
     let lock = fs::OpenOptions::new()
         .read(true)
         .share_mode(3)
         .open(&partial)
         .unwrap();
-    assert_eq!(
-        host.desktop.shutdown().unwrap_err().code,
-        DesktopErrorCode::CleanupBlocked
-    );
+    host.desktop.shutdown();
     let DesktopExportEvent::Cancelled(details) = terminal(&host.events) else {
         panic!("expected cancelled");
     };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
     assert_eq!(
         details.residual_files,
         [partial.file_name().unwrap().to_str().unwrap()]
     );
-    assert_eq!(
-        host.desktop
-            .allow_exit_from_cleanup_blocked("other-task")
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Conflict
-    );
-    host.desktop.allow_exit_from_cleanup_blocked(&task).unwrap();
+    assert!(details.cleanup_message.is_some());
     assert!(partial.exists());
     drop(lock);
 }
@@ -1198,7 +846,7 @@ fn shutdown_reports_a_locked_partial_and_blocked_exit_requires_the_task_id() {
 #[test]
 fn dual_export_streams_distinct_frame_pixels_in_exact_order() {
     let host = TestHost::new(None, true);
-    let (export, events) = host.small_export(Some(encoder_double()), Arc::new(RealExportFileOps));
+    let (export, events) = host.small_export(Some(encoder_double()));
     host.mode("verify-frame-order");
     let task = host.start(&export, vec![ExportFormat::Mp4, ExportFormat::Png]);
     for frame in 0..EXPORT_FRAME_COUNT {
@@ -1225,265 +873,20 @@ fn dual_export_streams_distinct_frame_pixels_in_exact_order() {
 }
 
 #[test]
-fn startup_spawn_failure_with_blocked_partial_cleanup_exposes_retry_without_preparation_failed() {
+fn startup_spawn_failure_cleans_partial_and_releases_export_slot() {
     let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::None,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(true),
-    });
     let bad_ffmpeg = host.root.path().join("bad-ffmpeg.exe");
     fs::write(&bad_ffmpeg, b"not a valid executable").unwrap();
-    let (export, events) = host.small_export(Some(&bad_ffmpeg), files.clone());
-    let reservation = host.reserve(&export, vec![ExportFormat::Mp4]);
+    let (export, _events) = host.small_export(Some(&bad_ffmpeg));
     let err = export
-        .select_export_destination(&reservation, Some(host.directory.clone()))
+        .select_export_destination(
+            host.request(vec![ExportFormat::Mp4]),
+            Some(host.directory.clone()),
+        )
         .unwrap_err();
     assert_eq!(err.code, DesktopErrorCode::Io);
-
-    let mut received = Vec::new();
-    let blocked_task_id = loop {
-        let ev = events.recv_timeout(TIMEOUT).unwrap();
-        assert!(
-            !matches!(ev, DesktopExportEvent::PreparationFailed { .. }),
-            "blocked startup cleanup must not emit PreparationFailed: {ev:?}"
-        );
-        if let DesktopExportEvent::Failed { details, .. } = &ev {
-            assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
-            break details.task_id.clone();
-        }
-        received.push(ev);
-    };
-    let _ = received;
     let snapshot = export.get_export_state();
-    assert_eq!(snapshot.status, ExportTaskStatus::CleanupBlocked);
-    assert_eq!(snapshot.active_reservation_id, None);
-    assert_eq!(
-        snapshot.active_task_id.as_deref(),
-        Some(blocked_task_id.as_str())
-    );
-    assert_eq!(snapshot.residual_files.len(), 1);
-
-    files.block_partial_removal.store(false, Ordering::Release);
-    export.retry_cleanup(&blocked_task_id).unwrap();
-    assert_eq!(export.get_export_state().status, ExportTaskStatus::Failed);
-    assert!(host.temps().is_empty());
-}
-
-#[cfg(windows)]
-#[test]
-fn overwrite_rejects_same_metadata_file_replacement_via_windows_file_id() {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::fs::MetadataExt;
-    use std::os::windows::io::AsRawHandle;
-
-    #[repr(C)]
-    struct FileTime {
-        low: u32,
-        high: u32,
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn SetFileTime(
-            file: *mut c_void,
-            creation: *const FileTime,
-            access: *const FileTime,
-            write: *const FileTime,
-        ) -> i32;
-        fn SetFileAttributesW(file_name: *const u16, file_attributes: u32) -> i32;
-    }
-
-    let host = TestHost::new(None, true);
-    let (export, events) = host.small_export(None, Arc::new(RealExportFileOps));
-    let target = host.directory.join("result.png");
-    fs::write(&target, b"OLD_DATA_16BYTES").unwrap();
-    let orig_meta = fs::metadata(&target).unwrap();
-    let orig_created = orig_meta.creation_time();
-    let orig_modified = orig_meta.last_write_time();
-    let orig_attrs = orig_meta.file_attributes();
-
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-
-    // Replace target with a brand-new file of the EXACT same size and restore
-    // creation time, modified time, and Win32 attributes.
-    let replacement = host.directory.join("spoofed.png");
-    fs::write(&replacement, b"NEW_DATA_16BYTES").unwrap();
-    {
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .open(&replacement)
-            .unwrap();
-        let created_ft = FileTime {
-            low: orig_created as u32,
-            high: (orig_created >> 32) as u32,
-        };
-        let modified_ft = FileTime {
-            low: orig_modified as u32,
-            high: (orig_modified >> 32) as u32,
-        };
-        unsafe {
-            assert_ne!(
-                SetFileTime(
-                    file.as_raw_handle().cast(),
-                    &created_ft,
-                    std::ptr::null(),
-                    &modified_ft,
-                ),
-                0
-            );
-        }
-    }
-    let wide: Vec<u16> = replacement.as_os_str().encode_wide().chain([0]).collect();
-    unsafe {
-        assert_ne!(SetFileAttributesW(wide.as_ptr(), orig_attrs), 0);
-    }
-    fs::remove_file(&target).unwrap();
-    fs::rename(&replacement, &target).unwrap();
-
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    assert!(matches!(
-        terminal(&events),
-        DesktopExportEvent::Failed { .. }
-    ));
-    // Unconfirmed replacement must remain untouched!
-    assert_eq!(host.read("result.png"), b"NEW_DATA_16BYTES");
-    assert!(host.temps().is_empty());
-}
-
-#[test]
-fn replace_file_error_1177_tracks_and_restores_original_from_backup() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::Error1177LeavesBackup,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(false),
-    });
-    let (export, events) = host.small_export(None, files);
-    host.write("result.png", b"original before 1177");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Io
-    );
-    let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
-        panic!("expected failure");
-    };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Clean);
-    // Original file MUST be restored from backup rather than left absent!
-    assert_eq!(host.read("result.png"), b"original before 1177");
-    assert!(host.temps().is_empty());
-}
-
-#[test]
-fn rollback_race_preserves_third_party_file_arriving_after_id_check() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::RaceReplacementThenRollbackRace,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(false),
-    });
-    let (export, events) = host.small_export(None, files);
-    host.write("result.png", b"original PNG");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
-        panic!("expected rollback to be blocked preserving third party file");
-    };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
-    // Third party file arriving after clean_backup()'s ID check MUST remain intact at target!
-    assert_eq!(host.read("result.png"), b"third party file after id check");
-    // And the displaced raced file must still be retained in backup for cleanup retry!
-    assert_eq!(details.residual_files.len(), 1);
-    assert_eq!(host.read(&details.residual_files[0]), b"raced external PNG");
-
-    fs::remove_file(host.directory.join("result.png")).unwrap();
-    export.retry_cleanup(&task).unwrap();
-    assert_eq!(host.read("result.png"), b"raced external PNG");
-    assert!(host.temps().is_empty());
-}
-
-#[test]
-fn rollback_race_preserves_third_party_file_even_when_undo_swap_fails() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::RaceReplacementThenRollbackRaceUndoFailsOnce,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(false),
-    });
-    let (export, events) = host.small_export(None, files.clone());
-    host.write("result.png", b"original PNG");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
-        panic!("expected cleanup_blocked preserving third party file");
-    };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
-    // CRITICAL: third-party file in `.rollback.png` MUST NOT be deleted by cleanup_files!
-    let rollback_name = details
-        .residual_files
-        .iter()
-        .find(|name| name.ends_with(".rollback.png"))
-        .expect("expected retained rollback capture containing third party file");
-    assert_eq!(host.read(rollback_name), b"third party file after id check");
-
-    // Unblock undo-swap and retry cleanup -> restores third-party file to target while retaining backup!
-    files.block_backup_removal.store(false, Ordering::Release);
-    assert_eq!(
-        export.retry_cleanup(&task).unwrap_err().code,
-        DesktopErrorCode::CleanupBlocked
-    );
-    assert_eq!(host.read("result.png"), b"third party file after id check");
-    assert!(!host.directory.join(rollback_name).exists());
-
-    // Once user clears target, second retry restores the displaced raced file cleanly.
-    fs::remove_file(host.directory.join("result.png")).unwrap();
-    export.retry_cleanup(&task).unwrap();
-    assert_eq!(host.read("result.png"), b"raced external PNG");
-    assert!(host.temps().is_empty());
-}
-
-#[test]
-fn transient_failure_removing_owned_rollback_capture_is_retryable() {
-    let host = TestHost::new(None, true);
-    let files = Arc::new(FileFaults {
-        publish: PublishFault::RaceReplacementWithBlockedRollbackCaptureDelete,
-        block_backup_removal: AtomicBool::new(false),
-        block_partial_removal: AtomicBool::new(true),
-    });
-    let (export, events) = host.small_export(None, files.clone());
-    host.write("result.png", b"original PNG");
-    let task = host.overwrite(&export, vec![ExportFormat::Png], &["result.png"]);
-    export.push_png(&task, EXPORT_PNG_FRAME, PNG).unwrap();
-    assert_eq!(
-        export.finish_frames(&task).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    let DesktopExportEvent::Failed { details, .. } = terminal(&events) else {
-        panic!("expected cleanup_blocked");
-    };
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
-    assert_eq!(host.read("result.png"), b"raced external PNG");
-    assert_eq!(details.residual_files.len(), 1);
-    assert!(details.residual_files[0].ends_with(".rollback.png"));
-
-    // Unblock delete -> retry_cleanup succeeds cleanly without getting trapped in Restore!
-    files.block_partial_removal.store(false, Ordering::Release);
-    export.retry_cleanup(&task).unwrap();
-    assert_eq!(host.read("result.png"), b"raced external PNG");
+    assert_eq!(snapshot.status, ExportTaskStatus::Failed);
+    assert_eq!(snapshot.active_task_id, None);
     assert!(host.temps().is_empty());
 }

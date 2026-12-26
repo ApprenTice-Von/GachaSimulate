@@ -120,12 +120,10 @@ export function TauriExportWorkflow({
   const actions: ExportDialogActions = {
     set_base_name: controller.set_base_name,
     toggle_format: controller.toggle_format,
-    start_preparation: () => void controller.start_preparation(context),
+    start_export: () => void controller.start_export(context),
     cancel_or_return: controller.cancel_or_return,
     confirm_overwrite: controller.confirm_overwrite,
     confirm_cancel: controller.confirm_cancel,
-    retry_cleanup: controller.retry_cleanup,
-    exit_after_cleanup: controller.exit_after_cleanup,
   };
 
   use_focus_trap(

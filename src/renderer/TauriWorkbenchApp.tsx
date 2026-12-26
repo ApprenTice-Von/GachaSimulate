@@ -9,8 +9,6 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { AlertBanner } from "./components/AlertBanner";
-import { Button } from "./components/Button";
 import { ResultErrorBoundary } from "./components/ResultErrorBoundary";
 import { WorkbenchIcon } from "./components/WorkbenchIcon";
 import type { TauriDesktopClient } from "./desktop_client";
@@ -69,8 +67,6 @@ function WorkbenchShell({
   simulation_controller,
   result_controller,
   result_session,
-  shutdown_error,
-  on_dismiss_shutdown_error,
   export_active,
   open_export,
 }: {
@@ -83,8 +79,6 @@ function WorkbenchShell({
   simulation_controller: TauriSimulationController;
   result_controller: TauriResultSessionController;
   result_session: TauriResultSessionState;
-  shutdown_error: string | null;
-  on_dismiss_shutdown_error: () => void;
   export_active: boolean;
   open_export: () => void;
 }) {
@@ -161,25 +155,12 @@ function WorkbenchShell({
         </nav>
       </aside>
       <main className="renderer-main">
-        {shutdown_error && (
-          <AlertBanner className="shell-shutdown-alert">
-            <span>无法关闭应用：{shutdown_error}</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              onClick={on_dismiss_shutdown_error}
-            >
-              知道了
-            </Button>
-          </AlertBanner>
-        )}
         <div className="renderer-content">
           <TauriSimulationPage
             active={active_page === "simulation"}
             client={client}
             controller={simulation_controller}
-            result_loading={result_session.loading || result_session.discarding}
+            result_loading={result_session.loading}
             on_view_result={async () => {
               if (!(await result_controller.open_simulation_result())) {
                 throw new Error(
@@ -248,33 +229,11 @@ export function TauriWorkbenchApp({
   const [result_controller] = useState(
     () => new TauriResultSessionController(client),
   );
-  const [shutdown_error, set_shutdown_error] = useState<string | null>(null);
 
   useEffect(() => {
     void simulation_controller.connect().catch(() => undefined);
     return () => simulation_controller.disconnect();
   }, [simulation_controller]);
-
-  useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | null = null;
-    void client
-      .onShutdownError((error) => {
-        if (active) set_shutdown_error(error.message);
-      })
-      .then((fn) => {
-        if (active) {
-          unlisten = fn;
-        } else {
-          fn();
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [client]);
 
   const result_session = useSyncExternalStore(
     result_controller.subscribe,
@@ -312,8 +271,6 @@ export function TauriWorkbenchApp({
           simulation_controller={simulation_controller}
           result_controller={result_controller}
           result_session={result_session}
-          shutdown_error={shutdown_error}
-          on_dismiss_shutdown_error={() => set_shutdown_error(null)}
           export_active={export_active}
           open_export={open_export}
         />

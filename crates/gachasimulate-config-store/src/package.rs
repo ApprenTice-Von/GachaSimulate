@@ -1,8 +1,7 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
 use std::io::{self, Cursor, Write};
 use std::path::Path;
-use std::time::SystemTime;
 
 use gachasimulate_config::{validate_config_files, validate_config_package};
 use gachasimulate_desktop_contract::{
@@ -53,95 +52,26 @@ fn check_yaml_name(name: &str) -> Result<(), DesktopError> {
     Ok(())
 }
 
-pub(crate) fn is_link(metadata: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        // FILE_ATTRIBUTE_REPARSE_POINT also detects Windows junctions.
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.is_symlink()
-    }
-}
-
 pub(crate) fn require_directory(path: &Path) -> io::Result<()> {
-    directory_metadata(path).map(|_| ())
-}
-
-fn directory_metadata(path: &Path) -> io::Result<Metadata> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_dir() || is_link(&metadata) {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "path must be a real directory",
+            "path must be a directory",
         ));
     }
-    Ok(metadata)
-}
-
-#[derive(PartialEq, Eq)]
-struct EntryStamp {
-    len: u64,
-    modified: SystemTime,
-    created: Option<SystemTime>,
-    #[cfg(unix)]
-    unix_identity: (u64, u64, i64, i64),
-}
-
-impl EntryStamp {
-    fn new(metadata: &Metadata) -> io::Result<Self> {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        Ok(Self {
-            len: metadata.len(),
-            modified: metadata.modified()?,
-            created: metadata.created().ok(),
-            #[cfg(unix)]
-            unix_identity: (
-                metadata.dev(),
-                metadata.ino(),
-                metadata.ctime(),
-                metadata.ctime_nsec(),
-            ),
-        })
-    }
-
-    fn regular_file(metadata: &Metadata) -> io::Result<Self> {
-        if !metadata.is_file() || is_link(metadata) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "path must be a regular file",
-            ));
-        }
-        Self::new(metadata)
-    }
-}
-
-fn changed() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "configuration changed while being read",
-    )
+    Ok(())
 }
 
 pub(crate) fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-    let before = EntryStamp::regular_file(&fs::symlink_metadata(path)?)?;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_SHARE_READ blocks concurrent open writers that can defer timestamp updates;
-        // FILE_FLAG_OPEN_REPARSE_POINT opens a substituted link itself.
-        options.share_mode(0x0000_0001);
-        options.custom_flags(0x0020_0000);
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "path must be a regular file",
+        ));
     }
-    let file = options.open(path)?;
-    if before != EntryStamp::regular_file(&file.metadata()?)? {
-        return Err(changed());
-    }
+    let file = File::open(path)?;
     let bytes = read_up_to(&file, limit)?;
     if bytes.len() as u64 > limit {
         return Err(io::Error::new(
@@ -149,116 +79,29 @@ pub(crate) fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
             format!("file exceeds {limit} bytes"),
         ));
     }
-    if bytes.len() as u64 != before.len
-        || before != EntryStamp::regular_file(&file.metadata()?)?
-        || before != EntryStamp::regular_file(&fs::symlink_metadata(path)?)?
-    {
-        return Err(changed());
-    }
     Ok(bytes)
 }
 
 pub(crate) fn read_directory(directory: &Path) -> Result<Vec<ConfigPackageBytes>, DesktopError> {
-    read_directory_with(directory, read_file)
-}
-
-fn read_directory_with(
-    directory: &Path,
-    mut read_entry: impl FnMut(&Path, u64) -> io::Result<Vec<u8>>,
-) -> Result<Vec<ConfigPackageBytes>, DesktopError> {
-    #[cfg(windows)]
-    let _ancestors = pin_directory_path(directory)?;
-    let canonical = checked_directory_path(directory)?;
-    let before = directory_stamp(directory)?;
-    let entries = directory_entries(directory)?;
-    let mut files = Vec::with_capacity(entries.len());
-    for (name, stamp) in &entries {
-        let path = directory.join(name);
-        if stamp != &file_stamp(&path)? {
-            return Err(io_error(&path, changed()));
-        }
-        let bytes = read_entry(&path, CONFIG_PACKAGE_FILE_SIZE_LIMIT)
-            .map_err(|error| io_error(&path, error))?;
-        if stamp != &file_stamp(&path)? {
-            return Err(io_error(&path, changed()));
-        }
-        files.push(ConfigPackageBytes {
-            path: name.clone(),
-            bytes,
-        });
-    }
-    if entries != directory_entries(directory)?
-        || before != directory_stamp(directory)?
-        || canonical != checked_directory_path(directory)?
-    {
-        return Err(io_error(directory, changed()));
-    }
-    Ok(files)
-}
-
-fn checked_directory_path(directory: &Path) -> Result<std::path::PathBuf, DesktopError> {
-    let ancestors: Vec<_> = directory.ancestors().collect();
-    for path in ancestors.into_iter().rev() {
-        require_directory(path).map_err(|error| io_error(path, error))?;
-    }
-    fs::canonicalize(directory).map_err(|error| io_error(directory, error))
-}
-
-#[cfg(windows)]
-fn pin_directory_path(directory: &Path) -> Result<Vec<File>, DesktopError> {
-    use std::os::windows::fs::OpenOptionsExt;
-    let ancestors: Vec<_> = directory.ancestors().collect();
-    ancestors
-        .into_iter()
-        .rev()
-        .map(|path| {
-            // Open the directory itself and keep it from being renamed or
-            // turned into a junction while the package path is in use.
-            let handle = OpenOptions::new()
-                .read(true)
-                .share_mode(0x1)
-                .custom_flags(0x0220_0000) // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
-                .open(path)
-                .map_err(|error| io_error(path, error))?;
-            let metadata = handle.metadata().map_err(|error| io_error(path, error))?;
-            if !metadata.is_dir() || is_link(&metadata) {
-                return Err(io_error(
-                    path,
-                    io::Error::new(io::ErrorKind::InvalidInput, "path must be a real directory"),
-                ));
-            }
-            Ok(handle)
-        })
-        .collect()
-}
-
-fn directory_stamp(path: &Path) -> Result<EntryStamp, DesktopError> {
-    directory_metadata(path)
-        .and_then(|metadata| EntryStamp::new(&metadata))
-        .map_err(|error| io_error(path, error))
-}
-
-fn file_stamp(path: &Path) -> Result<EntryStamp, DesktopError> {
-    fs::symlink_metadata(path)
-        .and_then(|metadata| EntryStamp::regular_file(&metadata))
-        .map_err(|error| io_error(path, error))
-}
-
-fn directory_entries(directory: &Path) -> Result<BTreeMap<String, EntryStamp>, DesktopError> {
+    require_directory(directory).map_err(|error| io_error(directory, error))?;
     let entries = fs::read_dir(directory).map_err(|error| io_error(directory, error))?;
-    let mut files = BTreeMap::new();
+    let mut files = Vec::new();
     for entry in entries {
         if files.len() == CONFIG_PACKAGE_FILE_LIMIT {
             return Err(repository_error("configuration package exceeds 64 files"));
         }
         let entry = entry.map_err(|error| io_error(directory, error))?;
-        let path = entry
+        let name = entry
             .file_name()
             .into_string()
             .map_err(|_| repository_error("configuration file name must be valid UTF-8"))?;
-        check_yaml_name(&path)?;
-        files.insert(path, file_stamp(&entry.path())?);
+        check_yaml_name(&name)?;
+        let path = entry.path();
+        let bytes = read_file(&path, CONFIG_PACKAGE_FILE_SIZE_LIMIT)
+            .map_err(|error| io_error(&path, error))?;
+        files.push(ConfigPackageBytes { path: name, bytes });
     }
+    files.sort_unstable_by(|left, right| left.path.cmp(&right.path));
     Ok(files)
 }
 
@@ -266,7 +109,7 @@ fn zip_error(error: zip::result::ZipError) -> DesktopError {
     repository_error(format!("invalid configuration ZIP: {error}"))
 }
 
-pub(crate) fn extract_zip(bytes: &[u8], directory: &Path) -> Result<(), DesktopError> {
+pub(crate) fn extract_zip(bytes: &[u8]) -> Result<Vec<ConfigPackageBytes>, DesktopError> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(zip_error)?;
     if archive.has_duplicate_names() {
         return Err(repository_error(
@@ -277,7 +120,6 @@ pub(crate) fn extract_zip(bytes: &[u8], directory: &Path) -> Result<(), DesktopE
         return Err(repository_error("configuration ZIP exceeds 64 entries"));
     }
 
-    // Check every name and mode before creating any files on disk.
     let mut names = Vec::with_capacity(archive.len());
     let mut folded = HashSet::new();
     for index in 0..archive.len() {
@@ -307,8 +149,8 @@ pub(crate) fn extract_zip(bytes: &[u8], directory: &Path) -> Result<(), DesktopE
         check_yaml_name(name)?;
     }
 
-    fs::create_dir(directory).map_err(|error| io_error(directory, error))?;
-    for (index, name) in names.iter().enumerate() {
+    let mut files = Vec::with_capacity(names.len());
+    for (index, name) in names.into_iter().enumerate() {
         let entry = archive.by_index(index).map_err(zip_error)?;
         let bytes = read_up_to(entry, CONFIG_PACKAGE_FILE_SIZE_LIMIT).map_err(|error| {
             repository_error(format!("could not extract ZIP entry {name}: {error}"))
@@ -316,37 +158,42 @@ pub(crate) fn extract_zip(bytes: &[u8], directory: &Path) -> Result<(), DesktopE
         if bytes.len() as u64 > CONFIG_PACKAGE_FILE_SIZE_LIMIT {
             return Err(repository_error(format!("ZIP entry {name} exceeds 1 MiB")));
         }
-        let path = directory.join(name);
+        files.push(ConfigPackageBytes { path: name, bytes });
+    }
+    Ok(files)
+}
+
+pub(crate) fn write_package_files(
+    directory: &Path,
+    files: &[ConfigPackageBytes],
+) -> Result<(), DesktopError> {
+    fs::create_dir(directory).map_err(|error| io_error(directory, error))?;
+    for file in files {
+        let path = directory.join(&file.path);
         File::create_new(&path)
-            .and_then(|mut file| {
-                file.write_all(&bytes)?;
-                file.sync_all()
-            })
+            .and_then(|mut handle| handle.write_all(&file.bytes))
             .map_err(|error| io_error(&path, error))?;
     }
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "../tests/support/package_read.rs"]
-mod tests;
-
 pub(crate) fn validate_snapshot(
     id: &str,
     source: ConfigSource,
-    files: Vec<ConfigPackageBytes>,
+    files: &[ConfigPackageBytes],
 ) -> Result<(InstalledConfig, ConfigSnapshot), DesktopError> {
     let manifest =
-        validate_config_package(id, &files).map_err(|error| repository_error(error.to_string()))?;
+        validate_config_package(id, files).map_err(|error| repository_error(error.to_string()))?;
     let mut files: HashMap<_, _> = files
-        .into_iter()
-        .map(|file| (file.path, file.bytes))
+        .iter()
+        .map(|file| (file.path.as_str(), file.bytes.as_slice()))
         .collect();
     let mut take_text = |name: &str| {
         let bytes = files
             .remove(name)
             .ok_or_else(|| repository_error(format!("missing configuration file: {name}")))?;
-        String::from_utf8(bytes)
+        std::str::from_utf8(bytes)
+            .map(str::to_owned)
             .map_err(|_| repository_error(format!("{name} must be valid UTF-8")))
     };
     let manifest_yaml = take_text(MANIFEST_FILE)?;

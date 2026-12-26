@@ -228,7 +228,6 @@ pub struct SimulationTaskSnapshot {
     pub total_result: Option<String>,
     pub result_filename: Option<String>,
     pub message: Option<String>,
-    pub cancel_retryable: bool,
 }
 
 impl Default for SimulationTaskSnapshot {
@@ -243,7 +242,6 @@ impl Default for SimulationTaskSnapshot {
             total_result: None,
             result_filename: None,
             message: None,
-            cancel_retryable: false,
         }
     }
 }

@@ -103,7 +103,7 @@ pub enum AnalysisValidationError {
     InvalidField { path: String, message: &'static str },
     #[error("Analysis JSON exceeds {limit} bytes")]
     JsonSizeExceeded { limit: usize },
-    #[error("could not measure Analysis JSON size: {0}")]
+    #[error("could not serialize Analysis JSON: {0}")]
     Serialization(#[source] serde_json::Error),
 }
 
@@ -167,22 +167,27 @@ impl Analysis {
         Ok(())
     }
 
-    /// Checks the decoded schema, distribution and reason shares, and compact
-    /// UTF-8 JSON size. The analyzer computes the reported statistics.
-    pub fn validate(&self) -> Result<(), AnalysisValidationError> {
-        self.validate_semantics()?;
-
-        let mut size = CompactJsonSize {
-            bytes: 0,
+    /// Serializes this `Analysis` into compact UTF-8 JSON bytes while enforcing
+    /// `MAX_ANALYSIS_JSON_BYTES` in a single pass.
+    pub fn to_bounded_json_bytes(&self) -> Result<Vec<u8>, AnalysisValidationError> {
+        let mut writer = BoundedJsonWriter {
+            bytes: Vec::new(),
             exceeded: false,
         };
-        match serde_json::to_writer(&mut size, self) {
-            Ok(()) => Ok(()),
-            Err(_) if size.exceeded => Err(AnalysisValidationError::JsonSizeExceeded {
+        match serde_json::to_writer(&mut writer, self) {
+            Ok(()) => Ok(writer.bytes),
+            Err(_) if writer.exceeded => Err(AnalysisValidationError::JsonSizeExceeded {
                 limit: MAX_ANALYSIS_JSON_BYTES,
             }),
             Err(error) => Err(AnalysisValidationError::Serialization(error)),
         }
+    }
+
+    /// Checks the decoded schema, distribution and reason shares, and compact
+    /// UTF-8 JSON size. The analyzer computes the reported statistics.
+    pub fn validate(&self) -> Result<(), AnalysisValidationError> {
+        self.validate_semantics()?;
+        self.to_bounded_json_bytes().map(|_| ())
     }
 
     fn validate_distribution(&self) -> Result<(), AnalysisValidationError> {
@@ -249,22 +254,77 @@ impl Analysis {
     }
 }
 
-struct CompactJsonSize {
-    bytes: usize,
+struct BoundedJsonWriter {
+    bytes: Vec<u8>,
     exceeded: bool,
 }
 
-impl io::Write for CompactJsonSize {
+impl io::Write for BoundedJsonWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if buf.len() > MAX_ANALYSIS_JSON_BYTES - self.bytes {
+        if buf.len() > MAX_ANALYSIS_JSON_BYTES - self.bytes.len() {
             self.exceeded = true;
             return Err(io::Error::other("Analysis JSON size limit exceeded"));
         }
-        self.bytes += buf.len();
+        self.bytes.extend_from_slice(buf);
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_analysis() -> Analysis {
+        Analysis {
+            result_item: AnalysisResultItem {
+                id: "draw_count".into(),
+                name: "抽数".into(),
+            },
+            totals: AnalysisTotals {
+                runs: "1".into(),
+                result: "1".into(),
+            },
+            values: vec!["1".into()],
+            cumulative: vec![1.0],
+            statistic: AnalysisStatistic {
+                p5: "1".into(),
+                p25: "1".into(),
+                p50: "1".into(),
+                p75: "1".into(),
+                p95: "1".into(),
+                min: "1".into(),
+                mean: "1".into(),
+                mean_level: 1.0,
+                max: "1".into(),
+            },
+            termination_reason: vec![TerminationReasonShare {
+                reason: "done".into(),
+                proportion: 100,
+            }],
+        }
+    }
+
+    #[test]
+    fn to_bounded_json_bytes_matches_serde_json_and_enforces_exact_limit() {
+        let mut analysis = sample_analysis();
+        analysis.result_item.name.clear();
+        let remaining = MAX_ANALYSIS_JSON_BYTES - serde_json::to_vec(&analysis).unwrap().len();
+        analysis.result_item.name = "a".repeat(remaining);
+
+        let bytes = analysis.to_bounded_json_bytes().unwrap();
+        assert_eq!(bytes.len(), MAX_ANALYSIS_JSON_BYTES);
+        assert_eq!(bytes, serde_json::to_vec(&analysis).unwrap());
+
+        analysis.result_item.name.push('a');
+        assert!(matches!(
+            analysis.to_bounded_json_bytes(),
+            Err(AnalysisValidationError::JsonSizeExceeded {
+                limit: MAX_ANALYSIS_JSON_BYTES
+            })
+        ));
     }
 }

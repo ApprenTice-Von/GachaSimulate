@@ -3,9 +3,6 @@
 mod download;
 mod package;
 mod storage;
-#[cfg(test)]
-#[path = "../tests/support/temp_dir.rs"]
-mod temp_dir;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -27,10 +24,12 @@ use url::Url;
 use download::{check_size, https_url};
 pub use download::{
     ConfigDownloader, HttpsConfigDownloader, CONFIG_DOWNLOAD_TIMEOUT, CONFIG_INDEX_DOWNLOAD_LIMIT,
-    CONFIG_REDIRECT_LIMIT, CONFIG_RETRY_AFTER_LIMIT, CONFIG_ZIP_DOWNLOAD_LIMIT,
-    OFFICIAL_CONFIG_INDEX_URL,
+    CONFIG_REDIRECT_LIMIT, CONFIG_ZIP_DOWNLOAD_LIMIT, OFFICIAL_CONFIG_INDEX_URL,
 };
-use package::{check_id, extract_zip, read_directory, require_directory, validate_snapshot};
+use package::{
+    check_id, extract_zip, read_directory, require_directory, validate_snapshot,
+    write_package_files,
+};
 use storage::Storage;
 
 pub const CONFIG_REFRESH_TTL: Duration = Duration::from_secs(300);
@@ -206,13 +205,11 @@ impl ConfigStore {
     pub fn uninstall_config(&self, id: &str) -> Result<ConfigRepositoryState, DesktopError> {
         let _operation = self.begin_change()?;
         check_id(id)?;
-        let stage = self.storage.stage()?;
-        let result = (|| {
+        {
             let _gate = self.lock_mutation()?;
             let _state = self.write_state()?;
-            self.storage.uninstall(&stage, id)
-        })();
-        Storage::finish(&stage, result)?;
+            self.storage.uninstall(id)?;
+        }
         self.get_config_repository_state()
     }
 
@@ -222,8 +219,6 @@ impl ConfigStore {
         directory: &Path,
     ) -> Result<ConfigRepositoryState, DesktopError> {
         let _operation = self.begin_change()?;
-        // Trailing slashes and `/.` can make symlink_metadata follow the
-        // final link on some platforms. Remove them before checking the path.
         let normalized: PathBuf = directory.components().collect();
         require_directory(&normalized).map_err(|error| {
             DesktopError::new(
@@ -283,11 +278,13 @@ impl ConfigStore {
             ));
         }
 
+        let files = extract_zip(&bytes)?;
+        validate_snapshot(id, ConfigSource::Installed, &files)?;
+
         let stage = self.storage.stage()?;
         let result = (|| {
             let staged_config = stage.join(id);
-            extract_zip(&bytes, &staged_config)?;
-            validate_snapshot(id, ConfigSource::Installed, read_directory(&staged_config)?)?;
+            write_package_files(&staged_config, &files)?;
             let _gate = self.lock_mutation()?;
             let _state = self.write_state()?;
             self.storage.commit_install(&stage, id, entry.sha256)
@@ -386,17 +383,7 @@ impl ConfigSnapshotProvider for ConfigStore {
         check_id(config_id)?;
         let state = self.read_state()?;
         let root = match source {
-            ConfigSource::Installed => {
-                if self.storage.has_pending(config_id)? {
-                    return Err(DesktopError::new(
-                        DesktopErrorCode::Conflict,
-                        format!(
-                            "configuration {config_id} has a pending transaction that requires recovery"
-                        ),
-                    ));
-                }
-                &self.storage.installed
-            }
+            ConfigSource::Installed => &self.storage.installed,
             ConfigSource::Local => state.local_directory.as_ref().ok_or_else(|| {
                 DesktopError::new(
                     DesktopErrorCode::NotFound,
@@ -405,8 +392,8 @@ impl ConfigSnapshotProvider for ConfigStore {
             })?,
         };
         require_directory(root).map_err(|error| io_error(root, error))?;
-        let (_, snapshot) =
-            validate_snapshot(config_id, source, read_directory(&root.join(config_id))?)?;
+        let files = read_directory(&root.join(config_id))?;
+        let (_, snapshot) = validate_snapshot(config_id, source, &files)?;
         Ok(ResolvedConfigSnapshot {
             source,
             config_id: config_id.into(),
@@ -425,7 +412,7 @@ fn scan(root: &Path, source: ConfigSource) -> Result<Vec<InstalledConfig>, Deskt
             continue;
         };
         let config =
-            read_directory(&entry.path()).and_then(|files| validate_snapshot(id, source, files));
+            read_directory(&entry.path()).and_then(|files| validate_snapshot(id, source, &files));
         if let Ok((config, _)) = config {
             configs.push(config);
         }

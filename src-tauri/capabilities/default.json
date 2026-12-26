@@ -23,8 +23,6 @@
     "allow-open-simulation-result",
     "allow-confirm-result-session",
     "allow-save-result-fields",
-    "allow-discard-result-draft",
-    "allow-prepare-export",
     "allow-select-export-destination",
     "allow-confirm-export-overwrite",
     "allow-push-export-video-frame",
@@ -32,9 +30,7 @@
     "allow-finish-export-frames",
     "allow-fail-export-task",
     "allow-cancel-export",
-    "allow-retry-export-cleanup",
     "allow-open-export-directory",
-    "allow-get-export-state",
-    "allow-exit-after-export-cleanup"
+    "allow-get-export-state"
   ]
 }

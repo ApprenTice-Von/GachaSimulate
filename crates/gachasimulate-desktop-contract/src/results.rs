@@ -268,27 +268,3 @@ pub struct SavedResultFields {
     pub session_id: String,
     pub display: DisplayConfig,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscardResultDraftRequest {
-    pub session_id: String,
-}
-
-impl<'de> Deserialize<'de> for DiscardResultDraftRequest {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Fields {
-            session_id: String,
-        }
-
-        let fields: Fields = deserialize_object_only(deserializer)?;
-        Ok(Self {
-            session_id: fields.session_id,
-        })
-    }
-}

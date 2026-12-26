@@ -16,9 +16,7 @@ export type ExportDialogActions = Pick<
   | "cancel_or_return"
   | "confirm_overwrite"
   | "confirm_cancel"
-  | "retry_cleanup"
-  | "exit_after_cleanup"
-> & { start_preparation: () => void };
+> & { start_export: () => void };
 
 export function ExportNoticeView({
   notice,
@@ -50,6 +48,11 @@ export function ExportNoticeView({
           <span className="export-notice-detail">
             失败：
             {notice.failed!.map((value) => value.toUpperCase()).join("、")}
+          </span>
+        )}
+        {Boolean(notice.residual_files?.length) && (
+          <span className="export-notice-detail">
+            残留临时文件：{notice.residual_files!.join("、")}
           </span>
         )}
       </div>
@@ -91,7 +94,7 @@ function ExportEditor({
 }) {
   const { base_name, formats, validation_error } = state;
   const { editing_focus } = flow;
-  const { set_base_name, toggle_format, cancel_or_return, start_preparation } =
+  const { set_base_name, toggle_format, cancel_or_return, start_export } =
     actions;
   return (
     <>
@@ -183,7 +186,7 @@ function ExportEditor({
           data-autofocus={editing_focus === "directory" || undefined}
           type="button"
           disabled={Boolean(validation_error)}
-          onClick={() => void start_preparation()}
+          onClick={() => void start_export()}
         >
           选择导出目录
         </Button>
@@ -201,13 +204,7 @@ export function ExportDialogContent({
 }) {
   const { flow, base_name, formats } = state;
   const { phase } = flow;
-  const {
-    cancel_or_return,
-    confirm_overwrite,
-    confirm_cancel,
-    retry_cleanup,
-    exit_after_cleanup,
-  } = actions;
+  const { cancel_or_return, confirm_overwrite, confirm_cancel } = actions;
   if (phase === "closed") return null;
   if (phase === "editing")
     return <ExportEditor state={state} flow={flow} actions={actions} />;
@@ -228,9 +225,7 @@ export function ExportDialogContent({
           <WorkbenchIcon icon={X} aria-hidden="true" size={15} />
         </Button>
       </header>
-      <p className="export-copy">
-        以下文件已存在。继续后会在提交每个产物前再次确认文件未被其他程序改动。
-      </p>
+      <p className="export-copy">以下文件已存在。继续后将直接覆盖同名文件。</p>
       <ul>
         {flow.overwrite_files.map((file) => (
           <li key={file}>{file}</li>
@@ -284,61 +279,6 @@ export function ExportDialogContent({
         </Button>
       </footer>
     </>
-  ) : phase === "cleanup_blocked" || phase === "cleanup_retrying" ? (
-    <>
-      <header className="export-heading">
-        <h2 className="export-title" id="export-dialog-title">
-          导出资源清理失败
-        </h2>
-      </header>
-      {flow.terminal && (
-        <div className="export-task-summary">
-          <strong>
-            {flow.terminal.type === "completed"
-              ? "文件已保存"
-              : flow.terminal.type === "cancelled"
-                ? "导出已取消"
-                : "导出失败"}
-          </strong>
-          {flow.terminal.saved.length > 0 && (
-            <span className="export-summary-meta">
-              已保存：
-              {flow.terminal.saved
-                .map(({ format }) => format.toUpperCase())
-                .join("、")}
-            </span>
-          )}
-        </div>
-      )}
-      <p className="export-validation">{flow.cleanup_error}</p>
-      {flow.residual_files.length > 0 && (
-        <ul aria-label="残留文件">
-          {flow.residual_files.map((file) => (
-            <li key={file}>{file}</li>
-          ))}
-        </ul>
-      )}
-      <footer className="export-actions">
-        <Button
-          data-testid="export-cleanup-exit-button"
-          type="button"
-          variant="secondary"
-          disabled={phase === "cleanup_retrying"}
-          onClick={exit_after_cleanup}
-        >
-          退出应用
-        </Button>
-        <Button
-          data-testid="export-cleanup-retry-button"
-          data-autofocus
-          type="button"
-          disabled={phase === "cleanup_retrying"}
-          onClick={retry_cleanup}
-        >
-          {phase === "cleanup_retrying" ? "正在清理…" : "重试清理"}
-        </Button>
-      </footer>
-    </>
   ) : (
     <>
       <header className="export-heading">
@@ -365,17 +305,17 @@ export function ExportDialogContent({
         {phase === "started" && (
           <>
             <p className="export-stage-copy">
-              {flow.progress.stage === "preparing"
+              {flow.stage === "preparing"
                 ? "正在准备导出画布"
-                : flow.progress.stage === "rendering"
+                : flow.stage === "rendering"
                   ? flow.progress.completed !== undefined && flow.progress.total
                     ? `正在渲染第 ${flow.progress.completed} / ${flow.progress.total} 帧`
                     : "正在渲染素材"
                   : flow.progress.format
-                    ? `正在提交 ${flow.progress.format.toUpperCase()}（${flow.progress.committed ?? 0} / ${flow.progress.artifact_total ?? formats.length}）`
+                    ? `正在提交 ${flow.progress.format.toUpperCase()}（${flow.progress.committed ?? 0} / ${flow.progress.artifactTotal ?? formats.length}）`
                     : "正在准备提交导出产物"}
             </p>
-            {flow.progress.stage === "rendering" &&
+            {flow.stage === "rendering" &&
             flow.progress.completed !== undefined &&
             flow.progress.total ? (
               <progress
@@ -383,10 +323,10 @@ export function ExportDialogContent({
                 value={flow.progress.completed}
                 aria-label="导出帧进度"
               />
-            ) : flow.progress.stage === "finalizing" &&
-              flow.progress.artifact_total !== undefined ? (
+            ) : flow.stage === "finalizing" &&
+              flow.progress.artifactTotal !== undefined ? (
               <progress
-                max={flow.progress.artifact_total}
+                max={flow.progress.artifactTotal}
                 value={flow.progress.committed ?? 0}
                 aria-label="导出产物提交进度"
               />

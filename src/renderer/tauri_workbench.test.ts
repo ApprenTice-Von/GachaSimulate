@@ -170,7 +170,6 @@ test("TauriSimulationController freezes readings on cancel and suppresses late c
     totalResult: null,
     resultFilename: null,
     message: null,
-    cancelRetryable: false,
   };
 
   const mock = create_mock_transport({
@@ -207,11 +206,8 @@ test("TauriSimulationController freezes readings on cancel and suppresses late c
   assert.equal(controller.get_snapshot().snapshot.status, "cancelling");
   assert.equal(controller.get_snapshot().snapshot.completedRuns, 1);
 
-  // Cleanup retry blocked -> retryable -> cancelled.
+  // Worker finishes cancellation -> cancelled.
   mock.emit(SIMULATION_EVENT_NAME, events.cancelRace.cancellationEvents[1]);
-  assert.equal(controller.get_snapshot().snapshot.cancelRetryable, true);
-  mock.emit(SIMULATION_EVENT_NAME, events.cancelRace.cancellationEvents[2]);
-  mock.emit(SIMULATION_EVENT_NAME, events.cancelRace.cancellationEvents[3]);
   assert.equal(controller.get_snapshot().snapshot.status, "cancelled");
   assert.equal(controller.get_snapshot().snapshot.completedRuns, 1);
   controller.disconnect();
@@ -417,7 +413,6 @@ test("TauriSimulationController preserves pending cancel across late start reply
     totalResult: null,
     resultFilename: null,
     message: null,
-    cancelRetryable: false,
   };
   const running = events.cancelRace.beforeCancel[1].snapshot;
 
@@ -583,7 +578,6 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
         },
       };
     },
-    discard_result_draft: () => undefined,
   });
   const client = createTauriDesktopClient(mock.transport);
   const controller = new TauriResultSessionController(client);
@@ -695,7 +689,6 @@ test("TauriResultSessionController supports clearing result_item_name in edit mo
         },
       };
     },
-    discard_result_draft: () => undefined,
   });
   const client = createTauriDesktopClient(mock.transport);
   const controller = new TauriResultSessionController(client);
@@ -853,7 +846,6 @@ test("TauriDesktopClient logs malformed wire events and propagates listener exce
             totalResult: null,
             resultFilename: null,
             message: null,
-            cancelRetryable: false,
           },
         }),
       (err) => err === simError,
@@ -863,8 +855,8 @@ test("TauriDesktopClient logs malformed wire events and propagates listener exce
     assert.throws(
       () =>
         mock.emit(EXPORT_EVENT_NAME, {
-          type: "preparationReady",
-          reservationId: "res-1",
+          type: "cancelling",
+          taskId: "task-1",
         }),
       (err) => err === exportError,
     );

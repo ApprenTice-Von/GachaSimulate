@@ -541,20 +541,11 @@ fn failed_updates_keep_the_previous_snapshot_and_successful_updates_replace_it()
     assert!(empty_staging(&root));
 
     http.serve(PACKAGE, new);
-    fs::remove_file(&sha_path).unwrap();
-    fs::create_dir(&sha_path).unwrap(); // A directory cannot be atomically replaced by a file.
-    let error = store.update_config("foo").unwrap_err();
-    assert_eq!(error.code, DesktopErrorCode::Io);
-    assert!(error.message.contains("foo.json"));
-    assert!(empty_staging(&root));
-    fs::remove_dir(&sha_path).unwrap();
-    fs::write(&sha_path, receipt).unwrap();
-
-    let restored = store
+    let preserved = store
         .resolve_snapshot(ConfigSource::Installed, "foo")
         .unwrap();
-    assert_eq!(restored, previous);
-    compile_snapshot(&restored.snapshot, "termination.yaml", "score").unwrap();
+    assert_eq!(preserved, previous);
+    compile_snapshot(&preserved.snapshot, "termination.yaml", "score").unwrap();
     assert_eq!(
         store.update_config("foo").unwrap().official[0].status,
         Installed
@@ -607,6 +598,7 @@ fn local_resolution_requires_a_bounded_flat_package_and_a_real_root() {
         );
     }
     store.set_local_config_directory(&local).unwrap();
+    assert!(!tmp.configs().join(".staging").exists());
     assert!(store.resolve_snapshot(ConfigSource::Local, "foo").is_ok());
 
     let extra = config.join("unknown.yaml");
@@ -647,64 +639,27 @@ fn local_resolution_requires_a_bounded_flat_package_and_a_real_root() {
     assert!(store.list_configs().unwrap().is_empty());
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(windows)]
 #[test]
-fn scans_and_resolution_reject_local_symlinks() {
-    #[cfg(unix)]
-    use std::os::unix::fs::{symlink as symlink_dir, symlink as symlink_file};
-    #[cfg(windows)]
-    use std::os::windows::fs::{symlink_dir, symlink_file};
-
+fn local_directory_allows_windows_junctions() {
     let tmp = TempDir::new();
-    let parent = tmp.0.join("parent");
-    let local = parent.join("local");
-    write_package(&local, "foo", 1);
-    let alias = tmp.0.join("alias");
-    if let Err(error) = symlink_dir(&local, &alias) {
-        #[cfg(windows)]
-        if error.raw_os_error() == Some(1314) {
-            // Windows requires Developer Mode or symbolic-link privilege.
-            return;
-        }
-        panic!("could not create directory symlink: {error}");
-    }
+    let target = tmp.0.join("target-local");
+    write_package(&target, "foo", 1);
+    let junction = tmp.0.join("junction-local");
+    let output = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "mklink /J failed");
+
     let store = ConfigStore::new(tmp.configs()).unwrap();
-    assert_eq!(
-        store.set_local_config_directory(&alias).unwrap_err().code,
-        DesktopErrorCode::InvalidRequest
-    );
-    assert_eq!(
-        store
-            .set_local_config_directory(&alias.join("."))
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::InvalidRequest
-    );
-    store.set_local_config_directory(&local).unwrap();
-
-    let yaml = local.join("foo/config.yaml");
-    let target = tmp.0.join("external.yaml");
-    fs::rename(&yaml, &target).unwrap();
-    symlink_file(&target, &yaml).unwrap();
-    assert!(store
-        .resolve_snapshot(ConfigSource::Local, "foo")
-        .unwrap_err()
-        .message
-        .contains("regular file"));
-    assert!(store.list_configs().unwrap().is_empty());
-    assert!(target.is_file());
-
-    fs::remove_file(&yaml).unwrap();
-    fs::rename(&target, &yaml).unwrap();
-    let moved = tmp.0.join("moved");
-    fs::rename(&parent, &moved).unwrap();
-    symlink_dir(&moved, &parent).unwrap();
-    assert!(fs::symlink_metadata(&local).unwrap().is_dir());
-    assert!(store
-        .resolve_snapshot(ConfigSource::Local, "foo")
-        .unwrap_err()
-        .message
-        .contains("real directory"));
+    let state = store.set_local_config_directory(&junction).unwrap();
+    assert_eq!(state.local_error, None);
+    assert_eq!(state.local_configs.len(), 1);
+    assert_eq!(state.local_configs[0].id, "foo");
+    assert!(store.resolve_snapshot(ConfigSource::Local, "foo").is_ok());
 }
 
 #[test]

@@ -1,27 +1,26 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Read, Seek, SeekFrom, Write},
+    io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
 use gachasimulate_desktop_contract::{
     Analysis, ConfirmResultSessionRequest, ConfirmResultSessionResponse, DesktopError,
-    DesktopErrorCode, DiscardResultDraftRequest, DisplayConfig, ResultCandidateSession,
-    SaveResultFieldsRequest, SavedResultFields, DISPLAY_CONFIG_JSON_BYTE_LIMIT,
+    DesktopErrorCode, DisplayConfig, ResultCandidateSession, SaveResultFieldsRequest,
+    SavedResultFields, DISPLAY_CONFIG_JSON_BYTE_LIMIT,
 };
 use gachasimulate_types::{CancelToken, MAX_ANALYSIS_JSON_BYTES};
 
 use crate::{
     desktop_error,
-    files::{remove_if_present, save_temp_path, sidecar_path, unique_id, ResultFiles},
+    files::{remove_if_present, save_temp_path, sidecar_path, unique_id},
     transport::{read_bounded, read_line, read_stderr, worker_command, PROCESS_POLL},
     HostConfig, SimulationHost,
 };
@@ -29,7 +28,6 @@ use crate::{
 pub struct ResultSessionHost {
     config: Arc<HostConfig>,
     simulation: SimulationHost,
-    files: Arc<Mutex<ResultFiles>>,
     state: Mutex<ResultState>,
     analyzer: Mutex<Option<AnalyzerProcess>>,
     saves: Mutex<()>,
@@ -39,48 +37,13 @@ pub struct ResultSessionHost {
 struct ResultState {
     pending: Option<Session>,
     active: Option<Session>,
-    save_error: Option<DesktopError>,
     opening: Option<CancelToken>,
     stopping: bool,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct GsrIdentity {
-    len: u64,
-    modified: Option<SystemTime>,
-    header: [u8; 48],
-    trailer: [u8; 24],
-}
-
-fn read_gsr_identity(path: &Path) -> io::Result<GsrIdentity> {
-    let mut file = File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() < 48 + 24 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "GSR file is missing or truncated",
-        ));
-    }
-    let mut header = [0u8; 48];
-    file.read_exact(&mut header)?;
-    file.seek(SeekFrom::End(-24))?;
-    let mut trailer = [0u8; 24];
-    file.read_exact(&mut trailer)?;
-    Ok(GsrIdentity {
-        len: metadata.len(),
-        modified: metadata.modified().ok(),
-        header,
-        trailer,
-    })
-}
-
 struct Session {
     id: String,
-    gsr_path: PathBuf,
-    gsr_identity: GsrIdentity,
     sidecar: PathBuf,
-    display: DisplayConfig,
-    revision: Arc<AtomicBool>,
 }
 
 impl ResultSessionHost {
@@ -93,15 +56,10 @@ impl ResultSessionHost {
             .map(|session| session.id.clone())
     }
 
-    pub(crate) fn new(
-        config: Arc<HostConfig>,
-        simulation: SimulationHost,
-        files: Arc<Mutex<ResultFiles>>,
-    ) -> Self {
+    pub(crate) fn new(config: Arc<HostConfig>, simulation: SimulationHost) -> Self {
         Self {
             config,
             simulation,
-            files,
             state: Mutex::default(),
             analyzer: Mutex::default(),
             saves: Mutex::default(),
@@ -161,39 +119,21 @@ impl ResultSessionHost {
 
         let mut analyzer = self.analyzer.lock().unwrap();
         check_open(&cancel)?;
-        self.stop_analyzer(&mut analyzer)?;
-        let (revision, gsr_identity) = {
-            let mut files = self.files.lock().unwrap();
-            let resolved = fs::canonicalize(path).map_err(|error| {
-                let code = if error.kind() == io::ErrorKind::NotFound {
-                    DesktopErrorCode::NotFound
-                } else {
-                    DesktopErrorCode::Io
-                };
-                desktop_error(code, error)
-            })?;
-            let identity = read_gsr_identity(path)
-                .map_err(|error| desktop_error(DesktopErrorCode::Analysis, error))?;
-            (files.revision(&resolved), identity)
-        };
+        self.stop_analyzer(&mut analyzer);
+        fs::metadata(path).map_err(|error| {
+            let code = if error.kind() == io::ErrorKind::NotFound {
+                DesktopErrorCode::NotFound
+            } else {
+                DesktopErrorCode::Io
+            };
+            desktop_error(code, error)
+        })?;
         let analysis = self.analyze(path, &cancel, &mut analyzer)?;
         check_open(&cancel)?;
-        let identity_after = read_gsr_identity(path)
-            .map_err(|error| desktop_error(DesktopErrorCode::Analysis, error))?;
-        if identity_after != gsr_identity {
-            return Err(DesktopError::new(
-                DesktopErrorCode::Conflict,
-                "GSR file changed while analyzing",
-            ));
-        }
 
         let sidecar = sidecar_path(path);
-        let display = {
-            let _files = self.files.lock().unwrap();
-            check_revision(&revision)?;
-            read_sidecar(&sidecar)?
-                .unwrap_or_else(|| DisplayConfig::for_missing_sidecar(&analysis.result_item.name))
-        };
+        let display = read_sidecar(&sidecar)?
+            .unwrap_or_else(|| DisplayConfig::for_missing_sidecar(&analysis.result_item.name));
         let candidate = ResultCandidateSession {
             session_id: unique_id()
                 .map_err(|error| desktop_error(DesktopErrorCode::Internal, error))?,
@@ -205,16 +145,10 @@ impl ResultSessionHost {
         candidate.validate_session_and_display()?;
 
         let mut state = self.state.lock().unwrap();
-        let _files = self.files.lock().unwrap();
         check_open(&cancel)?;
-        check_revision(&revision)?;
         state.pending = Some(Session {
             id: candidate.session_id.clone(),
-            gsr_path: path.to_path_buf(),
-            gsr_identity,
             sidecar,
-            display: candidate.display.clone(),
-            revision,
         });
         state.opening = None;
         Ok(candidate)
@@ -226,13 +160,12 @@ impl ResultSessionHost {
     ) -> Result<ConfirmResultSessionResponse, DesktopError> {
         let mut state = self.state.lock().unwrap();
         require_running(&state)?;
-        let _files = self.files.lock().unwrap();
-        let confirmed = state.pending.as_ref().is_some_and(|session| {
-            session.id == request.session_id && session.revision.load(Ordering::Relaxed)
-        });
+        let confirmed = state
+            .pending
+            .as_ref()
+            .is_some_and(|session| session.id == request.session_id);
         if confirmed {
             state.active = state.pending.take();
-            state.save_error = None;
         }
         Ok(ConfirmResultSessionResponse {
             confirmed,
@@ -245,75 +178,31 @@ impl ResultSessionHost {
         request: SaveResultFieldsRequest,
     ) -> Result<SavedResultFields, DesktopError> {
         let _save = self.saves.lock().unwrap();
-        let (gsr_path, gsr_identity, sidecar, revision) = {
+        let sidecar = {
             let state = self.state.lock().unwrap();
-            let active = require_session(&state, &request.session_id)?;
-            (
-                active.gsr_path.clone(),
-                active.gsr_identity.clone(),
-                active.sidecar.clone(),
-                active.revision.clone(),
-            )
+            require_session(&state, &request.session_id)?
+                .sidecar
+                .clone()
         };
         let display = DisplayConfig::from_fields(request.fields);
-        let prepared = check_revision(&revision).and_then(|()| prepare_sidecar(&sidecar, &display));
+        let mut temp = prepare_sidecar(&sidecar, &display)?;
 
         let mut state = self.state.lock().unwrap();
         require_session(&state, &request.session_id)?;
-        let _files = self.files.lock().unwrap();
-        let outcome = prepared.and_then(|mut temp| {
-            check_revision(&revision)?;
-            let current_identity = read_gsr_identity(&gsr_path).map_err(|_| {
-                DesktopError::new(
-                    DesktopErrorCode::Conflict,
-                    "GSR file is no longer available or changed after opening",
-                )
-            })?;
-            if current_identity != gsr_identity {
-                return Err(DesktopError::new(
-                    DesktopErrorCode::Conflict,
-                    "GSR file changed after opening",
-                ));
-            }
-            // Refuse to overwrite an invalid sidecar added after this session opened.
-            read_sidecar(&sidecar)?;
-            fs::rename(&temp.0, &sidecar)
-                .map_err(|error| desktop_error(DesktopErrorCode::Sidecar, error))?;
-            temp.0.clear();
-            Ok(())
-        });
-        match outcome {
-            Ok(()) => {
-                state.active.as_mut().unwrap().display = display.clone();
-                if state
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| pending.sidecar == sidecar)
-                {
-                    state.pending = None;
-                }
-                state.save_error = None;
-                Ok(SavedResultFields {
-                    session_id: request.session_id,
-                    display,
-                })
-            }
-            Err(error) => {
-                state.save_error = Some(error.clone());
-                Err(error)
-            }
+        fs::rename(&temp.0, &sidecar)
+            .map_err(|error| desktop_error(DesktopErrorCode::Sidecar, error))?;
+        temp.0.clear();
+        if state
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.sidecar == sidecar)
+        {
+            state.pending = None;
         }
-    }
-
-    pub fn discard_result_draft(
-        &self,
-        request: DiscardResultDraftRequest,
-    ) -> Result<(), DesktopError> {
-        let _save = self.saves.lock().unwrap();
-        let mut state = self.state.lock().unwrap();
-        require_session(&state, &request.session_id)?;
-        state.save_error = None;
-        Ok(())
+        Ok(SavedResultFields {
+            session_id: request.session_id,
+            display,
+        })
     }
 
     pub(crate) fn begin_shutdown(&self) {
@@ -324,15 +213,10 @@ impl ResultSessionHost {
         }
     }
 
-    pub(crate) fn finish_shutdown(&self) -> Result<(), DesktopError> {
+    pub(crate) fn finish_shutdown(&self) {
         let mut analyzer = self.analyzer.lock().unwrap();
-        let result = self.stop_analyzer(&mut analyzer);
+        self.stop_analyzer(&mut analyzer);
         let _save = self.saves.lock().unwrap();
-        result
-    }
-
-    pub(crate) fn resume_after_shutdown_error(&self) {
-        self.state.lock().unwrap().stopping = false;
     }
 
     fn analyze(
@@ -348,18 +232,18 @@ impl ResultSessionHost {
         let mut output = None;
         loop {
             if cancel.is_cancelled() {
-                self.stop_analyzer(slot)?;
+                self.stop_analyzer(slot);
                 return Err(cancelled_open());
             }
             if output.is_none() {
                 match worker.stdout.try_recv() {
                     Ok(Ok(bytes)) => output = Some(bytes),
                     Ok(Err(error)) => {
-                        self.stop_analyzer(slot)?;
+                        self.stop_analyzer(slot);
                         return Err(desktop_error(DesktopErrorCode::Analysis, error));
                     }
                     Err(TryRecvError::Disconnected) => {
-                        self.stop_analyzer(slot)?;
+                        self.stop_analyzer(slot);
                         return Err(DesktopError::new(
                             DesktopErrorCode::Analysis,
                             "Could not read analyzer stdout",
@@ -371,7 +255,7 @@ impl ResultSessionHost {
             let status = match worker.child.try_wait() {
                 Ok(status) => status,
                 Err(error) => {
-                    self.stop_analyzer(slot)?;
+                    self.stop_analyzer(slot);
                     return Err(desktop_error(DesktopErrorCode::Analysis, error));
                 }
             };
@@ -414,32 +298,45 @@ impl ResultSessionHost {
         }
     }
 
-    fn stop_analyzer(&self, slot: &mut Option<AnalyzerProcess>) -> Result<(), DesktopError> {
-        let Some(worker) = slot.as_mut() else {
-            return Ok(());
+    fn stop_analyzer(&self, slot: &mut Option<AnalyzerProcess>) {
+        let Some(mut worker) = slot.take() else {
+            return;
         };
-        let cleanup_error = |error| desktop_error(DesktopErrorCode::CleanupBlocked, error);
-        if worker.child.try_wait().map_err(cleanup_error)?.is_none() {
-            if let Err(error) = worker.child.kill() {
-                if worker.child.try_wait().map_err(cleanup_error)?.is_none() {
-                    return Err(cleanup_error(error));
+        let exited = match worker.child.try_wait() {
+            Ok(Some(_)) => true,
+            Ok(None) => {
+                if let Err(error) = worker.child.kill() {
+                    eprintln!("[gachasimulate-host] Could not force-kill analyzer: {error}");
                 }
-            }
-            let start = Instant::now();
-            while worker.child.try_wait().map_err(cleanup_error)?.is_none() {
-                if start.elapsed() >= self.config.force_kill_timeout {
-                    return Err(DesktopError::new(
-                        DesktopErrorCode::CleanupBlocked,
-                        "Analyzer did not exit after force kill",
-                    ));
+                let start = Instant::now();
+                let mut reaped = false;
+                while start.elapsed() < self.config.force_kill_timeout {
+                    match worker.child.try_wait() {
+                        Ok(Some(_)) => {
+                            reaped = true;
+                            break;
+                        }
+                        Ok(None) => thread::sleep(PROCESS_POLL),
+                        Err(error) => {
+                            eprintln!("[gachasimulate-host] Could not wait for analyzer: {error}");
+                            break;
+                        }
+                    }
                 }
-                thread::sleep(PROCESS_POLL);
+                if !reaped {
+                    eprintln!("[gachasimulate-host] Analyzer did not exit after force kill");
+                }
+                reaped
             }
+            Err(error) => {
+                eprintln!("[gachasimulate-host] Could not poll analyzer status: {error}");
+                false
+            }
+        };
+        if exited {
+            let _ = worker.stdout.recv();
+            let _ = worker.stderr.join();
         }
-        let worker = slot.take().unwrap();
-        let _ = worker.stdout.recv();
-        let _ = worker.stderr.join();
-        Ok(())
     }
 }
 
@@ -570,17 +467,6 @@ fn require_session<'a>(state: &'a ResultState, id: &str) -> Result<&'a Session, 
                 "Result session is no longer active",
             )
         })
-}
-
-fn check_revision(revision: &AtomicBool) -> Result<(), DesktopError> {
-    if revision.load(Ordering::Relaxed) {
-        Ok(())
-    } else {
-        Err(DesktopError::new(
-            DesktopErrorCode::Conflict,
-            "The GSR was replaced. Open the result again.",
-        ))
-    }
 }
 
 fn check_open(cancel: &CancelToken) -> Result<(), DesktopError> {

@@ -374,7 +374,7 @@ fn desktop_host_fresh_install_e2e_covers_config_store_simulation_and_cancel() {
     );
 
     // Clean shutdown and simulate full app restart on the same data_root.
-    host.shutdown().unwrap();
+    host.shutdown();
     drop(host);
     drop(store);
 
@@ -438,5 +438,5 @@ fn desktop_host_fresh_install_e2e_covers_config_store_simulation_and_cancel() {
             .confirmed
     );
 
-    restarted_host.shutdown().unwrap();
+    restarted_host.shutdown();
 }

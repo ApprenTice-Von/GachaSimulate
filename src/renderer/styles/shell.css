@@ -148,15 +148,6 @@
     min-width: 0;
   }
 
-  .shell-shutdown-alert {
-    align-items: center;
-    display: flex;
-    flex-shrink: 0;
-    gap: var(--workbench-space-sm);
-    justify-content: space-between;
-    margin: var(--workbench-space-sm) var(--workbench-page-pad-x) 0;
-  }
-
   .renderer-content {
     flex: 1;
     height: 100%;

@@ -9,10 +9,9 @@ use std::{
 use gachasimulate_config_store::{ConfigStore, ConfigStoreOptions};
 use gachasimulate_desktop_contract::{
     AppLink, CancelSimulationRequest, ConfigRepositoryState, ConfirmResultSessionRequest,
-    ConfirmResultSessionResponse, DesktopError, DesktopErrorCode, DiscardResultDraftRequest,
-    InstalledConfig, ResultCandidateSession, SaveResultFieldsRequest, SavedResultFields,
-    SimulationCommandRequest, SimulationStatus, SimulationTaskSnapshot, EXPORT_EVENT_NAME,
-    SIMULATION_EVENT_NAME,
+    ConfirmResultSessionResponse, DesktopError, DesktopErrorCode, InstalledConfig,
+    ResultCandidateSession, SaveResultFieldsRequest, SavedResultFields, SimulationCommandRequest,
+    SimulationStatus, SimulationTaskSnapshot, EXPORT_EVENT_NAME, SIMULATION_EVENT_NAME,
 };
 use gachasimulate_host::{DesktopHost, HostConfig, HostOpenTarget, SimulationHost};
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -22,8 +21,6 @@ use tauri_plugin_opener::OpenerExt;
 mod export_commands;
 #[cfg(windows)]
 mod shared_buffer;
-
-const SHUTDOWN_ERROR_EVENT_NAME: &str = "desktop://shutdown-error";
 
 pub struct AppState {
     pub config_store: Arc<ConfigStore>,
@@ -346,15 +343,6 @@ async fn save_result_fields(
     run_blocking(move || host.results.save_result_fields(request)).await
 }
 
-#[tauri::command]
-async fn discard_result_draft(
-    state: State<'_, AppState>,
-    request: DiscardResultDraftRequest,
-) -> Result<(), DesktopError> {
-    let host = state.host.clone();
-    run_blocking(move || host.results.discard_result_draft(request)).await
-}
-
 fn resolve_ffmpeg_binary(app: &tauri::App) -> PathBuf {
     if let Ok(explicit) = std::env::var("GACHASIMULATE_FFMPEG_PATH") {
         if !explicit.trim().is_empty() {
@@ -411,24 +399,20 @@ pub fn run() {
                 let window_handle = window.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = window_handle.state::<AppState>();
-                    let result = run_blocking(move || host.shutdown()).await;
+                    if let Err(error) =
+                        tauri::async_runtime::spawn_blocking(move || host.shutdown()).await
+                    {
+                        eprintln!("[gachasimulate-tauri] Shutdown task failed: {error}");
+                    }
                     #[cfg(windows)]
                     let _ = export_commands::release_inactive_buffers(
                         window_handle.app_handle(),
                         &state,
                     )
                     .await;
-                    match result {
-                        Ok(()) => {
-                            state.allow_close.store(true, Ordering::Release);
-                            if window_handle.destroy().is_err() {
-                                window_handle.app_handle().exit(0);
-                            }
-                        }
-                        Err(error) => {
-                            state.shutdown_in_progress.store(false, Ordering::Release);
-                            let _ = window_handle.emit(SHUTDOWN_ERROR_EVENT_NAME, &error);
-                        }
+                    state.allow_close.store(true, Ordering::Release);
+                    if window_handle.destroy().is_err() {
+                        window_handle.app_handle().exit(0);
                     }
                 });
             }
@@ -451,8 +435,6 @@ pub fn run() {
             open_simulation_result,
             confirm_result_session,
             save_result_fields,
-            discard_result_draft,
-            export_commands::prepare_export,
             export_commands::select_export_destination,
             export_commands::confirm_export_overwrite,
             export_commands::push_export_video_frame,
@@ -460,10 +442,8 @@ pub fn run() {
             export_commands::finish_export_frames,
             export_commands::fail_export_task,
             export_commands::cancel_export,
-            export_commands::retry_export_cleanup,
             export_commands::open_export_directory,
             export_commands::get_export_state,
-            export_commands::exit_after_export_cleanup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GachaSimulate Tauri application");

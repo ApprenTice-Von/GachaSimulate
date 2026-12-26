@@ -1,16 +1,6 @@
 [
   {
-    "type": "preparationStatus",
-    "reservationId": "reservation-42",
-    "stage": "buildingSnapshot"
-  },
-  {
-    "type": "preparationReady",
-    "reservationId": "reservation-42"
-  },
-  {
     "type": "started",
-    "reservationId": "reservation-42",
     "taskId": "export-42",
     "formats": ["mp4", "png"],
     "baseName": "抽卡模拟"
@@ -37,33 +27,8 @@
     "message": "Could not save PNG",
     "saved": [{ "format": "mp4", "fileName": "抽卡模拟.mp4" }],
     "failed": ["png"],
-    "cleanupStatus": "blocked",
     "residualFiles": [".export-42.partial.png"],
     "cleanupMessage": "Temporary PNG is still open"
-  },
-  {
-    "type": "cleanupRetrying",
-    "taskId": "export-42"
-  },
-  {
-    "type": "cleanupFailed",
-    "taskId": "export-42",
-    "message": "Temporary PNG is still open",
-    "residualFiles": [".export-42.partial.png"]
-  },
-  {
-    "type": "cleanupCompleted",
-    "taskId": "export-42"
-  },
-  {
-    "type": "preparationCancelled",
-    "reservationId": "reservation-43",
-    "reason": "destinationReturned"
-  },
-  {
-    "type": "preparationFailed",
-    "reservationId": "reservation-44",
-    "message": "Result session expired"
   },
   {
     "type": "cancelling",
@@ -74,7 +39,6 @@
     "taskId": "export-45",
     "saved": [],
     "failed": [],
-    "cleanupStatus": "clean",
     "residualFiles": []
   },
   {
@@ -82,7 +46,6 @@
     "taskId": "export-46",
     "saved": [{ "format": "png", "fileName": "抽卡模拟.png" }],
     "failed": [],
-    "cleanupStatus": "clean",
     "residualFiles": []
   }
 ]

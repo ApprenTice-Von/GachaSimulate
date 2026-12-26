@@ -57,7 +57,6 @@ function create_fake_harness() {
   const failed_tasks: Array<{ taskId: string; message: string }> = [];
   const cancelled_requests: ExportCancelRequest[] = [];
   const opened_dirs: string[] = [];
-  let retry_cleanup_calls = 0;
 
   let video_frame_gate: ((frame: number) => Promise<void>) | null = null;
   let fail_encode_png = false;
@@ -99,9 +98,6 @@ function create_fake_harness() {
   });
 
   const client = {
-    async prepareExport() {
-      return { reservationId: "res-1" };
-    },
     async selectExportDestination() {
       return destination_response;
     },
@@ -147,25 +143,18 @@ function create_fake_harness() {
     async cancelExport(req: ExportCancelRequest) {
       cancelled_requests.push(req);
     },
-    async retryExportCleanup() {
-      retry_cleanup_calls += 1;
-    },
     async openExportDirectory(req: { taskId: string }) {
       opened_dirs.push(req.taskId);
     },
     async getExportState(): Promise<ExportTaskSnapshot> {
       return {
-        activeReservationId: null,
         activeTaskId: null,
         status: "idle",
         stage: null,
         progress: null,
-        cleanupBlocked: false,
-        residualFiles: [],
         recentOpenableTaskId: null,
       };
     },
-    async exitAfterExportCleanup() {},
     async onExportEvent(listener: (event: DesktopExportEvent) => void) {
       event_listener = listener;
       return () => {
@@ -191,9 +180,6 @@ function create_fake_harness() {
     },
     get released_buffers() {
       return released_buffers;
-    },
-    get retry_cleanup_calls() {
-      return retry_cleanup_calls;
     },
     set_video_frame_gate(fn: ((frame: number) => Promise<void>) | null) {
       video_frame_gate = fn;
@@ -255,7 +241,7 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
       controller.open({ session_id: "sess-1", default_base_name: "result" }),
       true,
     );
-    await controller.start_preparation({
+    await controller.start_export({
       session_id: "sess-1",
       default_base_name: "result",
     });
@@ -294,7 +280,6 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
         { format: "png", fileName: "result.png" },
       ],
       failed: [],
-      cleanupStatus: "clean",
       residualFiles: [],
     });
     const snap = controller.get_snapshot();
@@ -325,7 +310,7 @@ test("PNG-only export skips shared buffer allocation and renders only frame 57",
     controller.open({ session_id: "sess-1", default_base_name: "frame" });
     controller.toggle_format("mp4"); // leave only png
     assert.deepEqual(controller.get_snapshot().formats, ["png"]);
-    await controller.start_preparation({
+    await controller.start_export({
       session_id: "sess-1",
       default_base_name: "frame",
     });
@@ -345,7 +330,7 @@ test("PNG-only export skips shared buffer allocation and renders only frame 57",
   }
 });
 
-test("cancel mid-export stops frame loop immediately, releases resources, and handles cleanupBlocked retry", async () => {
+test("cancel mid-export stops frame loop immediately, releases resources, and reports residual files in notice without blocking", async () => {
   const h = create_fake_harness();
   let release_frame_2!: () => void;
   const frame_2_reached = new Promise<void>((r) => {
@@ -374,7 +359,7 @@ test("cancel mid-export stops frame loop immediately, releases resources, and ha
 
   try {
     controller.open({ session_id: "sess-1", default_base_name: "cancel" });
-    await controller.start_preparation({
+    await controller.start_export({
       session_id: "sess-1",
       default_base_name: "cancel",
     });
@@ -394,24 +379,21 @@ test("cancel mid-export stops frame loop immediately, releases resources, and ha
     assert.equal(h.disposed_canvases, 1);
     assert.equal(h.released_buffers, 1);
 
-    // Host reports cancelled with blocked cleanup & partial saved PNG
+    // Host reports cancelled with residual partial & partial saved PNG -> closes immediately with notice.
     h.emit({
       type: "cancelled",
       taskId: "task-1",
       saved: [{ format: "png", fileName: "cancel.png" }],
       failed: ["mp4"],
-      cleanupStatus: "blocked",
       residualFiles: [".cancel.partial.mp4"],
       cleanupMessage: "文件被占用",
     });
-    assert.equal(controller.get_snapshot().flow.phase, "cleanup_blocked");
-
-    await controller.retry_cleanup();
-    assert.equal(h.retry_cleanup_calls, 1);
-    h.emit({ type: "cleanupCompleted", taskId: "task-1" });
     const final_snap = controller.get_snapshot();
     assert.equal(final_snap.flow.phase, "closed");
     assert.deepEqual(final_snap.notice?.saved, ["png"]);
+    assert.deepEqual(final_snap.notice?.residual_files, [
+      ".cancel.partial.mp4",
+    ]);
 
     await controller.open_directory();
     assert.deepEqual(h.opened_dirs, ["task-1"]);
@@ -442,7 +424,7 @@ test("overwrite confirmation and renderer encoding failure report failExportTask
   try {
     controller.open({ session_id: "sess-1", default_base_name: "result" });
     controller.toggle_format("mp4");
-    await controller.start_preparation({
+    await controller.start_export({
       session_id: "sess-1",
       default_base_name: "result",
     });
@@ -460,84 +442,68 @@ test("overwrite confirmation and renderer encoding failure report failExportTask
   }
 });
 
-test("startup cleanup blocked exposes retry and exit even without prior started event", async () => {
+test("Started event arriving before selectExportDestination resolves does not launch runner prematurely or twice", async () => {
   const h = create_fake_harness();
-  let blocked_snapshot: ExportTaskSnapshot = {
-    activeReservationId: null,
-    activeTaskId: "task-startup-blocked",
-    status: "cleanupBlocked",
-    stage: null,
-    progress: null,
-    cleanupBlocked: true,
-    residualFiles: [".blocked.task-startup-blocked.partial.mp4"],
-    recentOpenableTaskId: null,
-  };
-  let exit_calls = 0;
+  let resolve_destination!: (res: ExportDestinationSelection) => void;
+  let canvas_creations = 0;
   const client = {
     ...h.client,
     async selectExportDestination(): Promise<ExportDestinationSelection> {
-      h.emit({
-        type: "failed",
-        taskId: "task-startup-blocked",
-        message: "start FFmpeg: binary missing",
-        saved: [],
-        failed: ["mp4"],
-        cleanupStatus: "blocked",
-        residualFiles: [".blocked.task-startup-blocked.partial.mp4"],
-        cleanupMessage: "partial cannot be removed",
+      return await new Promise<ExportDestinationSelection>((resolve) => {
+        resolve_destination = resolve;
       });
-      throw new Error("start FFmpeg: binary missing");
-    },
-    async getExportState() {
-      return blocked_snapshot;
-    },
-    async exitAfterExportCleanup(req: { taskId: string }) {
-      assert.equal(req.taskId, "task-startup-blocked");
-      exit_calls += 1;
     },
   };
 
   const controller = new TauriExportWorkflowController(client, {
-    get_saved_model: () => make_model("启动清理受阻"),
+    get_saved_model: () => make_model("时序护栏测试"),
     runner_options: {
-      createCanvas: h.createCanvas,
+      createCanvas: () => {
+        canvas_creations += 1;
+        return h.createCanvas();
+      },
       waitForFonts: async () => {},
       sharedBuffers: h.sharedBuffers,
-      renderFrame: () => {},
+      renderFrame: (_ctx, snapshot, _elapsed, frame) => {
+        h.rendered_frames.push({ frame, title: snapshot.title });
+      },
     },
   });
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "blocked" });
-    await controller.start_preparation({
+    controller.open({ session_id: "sess-1", default_base_name: "order" });
+    controller.toggle_format("mp4"); // PNG only
+    const start_promise = controller.start_export({
       session_id: "sess-1",
-      default_base_name: "blocked",
+      default_base_name: "order",
     });
-    await flush_microtasks(15);
+    await flush_microtasks(5);
+    assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
 
-    const snap = controller.get_snapshot();
-    assert.equal(snap.flow.phase, "cleanup_blocked");
-    if (snap.flow.phase === "cleanup_blocked") {
-      assert.equal(snap.flow.task_id, "task-startup-blocked");
-      assert.deepEqual(snap.flow.residual_files, [
-        ".blocked.task-startup-blocked.partial.mp4",
-      ]);
-    }
-    await controller.exit_after_cleanup();
-    assert.equal(exit_calls, 1);
+    // Simulate Rust start_task emitting Started + Progress(preparing) before post_video_buffer/RPC finishes.
+    h.emit({
+      type: "started",
+      taskId: "task-ordered",
+      formats: ["png"],
+      baseName: "order",
+    });
+    h.emit({
+      type: "progress",
+      taskId: "task-ordered",
+      stage: "preparing",
+    });
+    await flush_microtasks(5);
+    assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
+    assert.equal(canvas_creations, 0);
 
-    await controller.retry_cleanup();
-    assert.equal(h.retry_cleanup_calls, 1);
-    blocked_snapshot = {
-      ...blocked_snapshot,
-      activeTaskId: null,
-      status: "failed",
-      cleanupBlocked: false,
-      residualFiles: [],
-    };
-    h.emit({ type: "cleanupCompleted", taskId: "task-startup-blocked" });
-    assert.equal(controller.get_snapshot().flow.phase, "closed");
+    resolve_destination({ status: "started", taskId: "task-ordered" });
+    await start_promise;
+    await flush_microtasks(20);
+
+    assert.equal(canvas_creations, 1);
+    assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
+    assert.deepEqual(h.finished_tasks, ["task-ordered"]);
   } finally {
     disconnect();
   }
@@ -601,10 +567,9 @@ test("Strict Mode double-init and reconnect keeps single WebView2 SharedBuffer l
     assert.equal(listeners.size, 1);
 
     try {
-      // Simulate a late sharedbufferreceived for an already-cancelled/retired task.
       surviving.open({ session_id: "sess-1", default_base_name: "strict-mp4" });
       surviving.toggle_format("png"); // MP4 only
-      const start_promise = surviving.start_preparation({
+      const start_promise = surviving.start_export({
         session_id: "sess-1",
         default_base_name: "strict-mp4",
       });
@@ -629,7 +594,6 @@ test("Strict Mode double-init and reconnect keeps single WebView2 SharedBuffer l
         taskId: "task-1",
         saved: [],
         failed: ["mp4"],
-        cleanupStatus: "clean",
         residualFiles: [],
       });
       const late_buf = new ArrayBuffer(16);
@@ -682,13 +646,10 @@ test("rejected cancelExport restores started flow and keeps active runner produc
     },
     async getExportState(): Promise<ExportTaskSnapshot> {
       return {
-        activeReservationId: null,
         activeTaskId: "task-1",
         status: "running",
         stage: "rendering",
         progress: null,
-        cleanupBlocked: false,
-        residualFiles: [],
         recentOpenableTaskId: null,
       };
     },
@@ -708,7 +669,7 @@ test("rejected cancelExport restores started flow and keeps active runner produc
   try {
     controller.open({ session_id: "sess-1", default_base_name: "keep-going" });
     controller.toggle_format("mp4"); // PNG only
-    await controller.start_preparation({
+    await controller.start_export({
       session_id: "sess-1",
       default_base_name: "keep-going",
     });
@@ -747,23 +708,16 @@ test("cancel crossing task acceptance launches runner if task cancel rejects whi
         resolve_destination = resolve;
       });
     },
-    async cancelExport(req: ExportCancelRequest) {
+    async cancelExport() {
       cancel_calls += 1;
-      if ("taskId" in req) {
-        throw new Error("task cancel IPC failed");
-      }
-      // Reservation cancel rejected because destination already transitioned to task.
-      throw new Error("reservation already converted");
+      throw new Error("task cancel IPC failed");
     },
     async getExportState(): Promise<ExportTaskSnapshot> {
       return {
-        activeReservationId: null,
         activeTaskId: "task-handoff",
         status: "running",
         stage: "preparing",
         progress: null,
-        cleanupBlocked: false,
-        residualFiles: [],
         recentOpenableTaskId: null,
       };
     },
@@ -785,30 +739,29 @@ test("cancel crossing task acceptance launches runner if task cancel rejects whi
   try {
     controller.open({ session_id: "sess-1", default_base_name: "handoff" });
     controller.toggle_format("mp4"); // PNG only
-    const prep = controller.start_preparation({
+    const start_promise = controller.start_export({
       session_id: "sess-1",
       default_base_name: "handoff",
     });
     await flush_microtasks(10);
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
 
-    // User cancels while destination selection is still pending, then `started` arrives!
+    // User cancels while destination selection is still pending, then destination returns Started.
     controller.cancel_or_return();
     assert.equal(controller.get_snapshot().flow.phase, "cancelling");
 
     h.emit({
       type: "started",
-      reservationId: "res-1",
       taskId: "task-handoff",
       formats: ["png"],
       baseName: "handoff",
     });
     resolve_destination({ status: "started", taskId: "task-handoff" });
-    await prep;
+    await start_promise;
     await flush_microtasks(30);
 
     // Task cancel rejected while host stayed running -> runner MUST launch and finish!
-    assert.ok(cancel_calls >= 1);
+    assert.equal(cancel_calls, 1);
     assert.equal(controller.get_snapshot().flow.phase, "started");
     assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
     assert.deepEqual(h.finished_tasks, ["task-handoff"]);
@@ -818,7 +771,7 @@ test("cancel crossing task acceptance launches runner if task cancel rejects whi
   }
 });
 
-test("destination Returned during active cancellation does not hijack cancelling flow back to editing", async () => {
+test("destination Returned during active cancellation closes as cancelled without hijacking back to editing", async () => {
   const h = create_fake_harness();
   let resolve_destination!: (res: ExportDestinationSelection) => void;
   const client = {
@@ -843,7 +796,7 @@ test("destination Returned during active cancellation does not hijack cancelling
 
   try {
     controller.open({ session_id: "sess-1", default_base_name: "cancel-dir" });
-    const prep = controller.start_preparation({
+    const start_promise = controller.start_export({
       session_id: "sess-1",
       default_base_name: "cancel-dir",
     });
@@ -853,17 +806,8 @@ test("destination Returned during active cancellation does not hijack cancelling
     controller.cancel_or_return();
     assert.equal(controller.get_snapshot().flow.phase, "cancelling");
 
-    // Folder picker returns `returned` before PreparationCancelled arrives.
     resolve_destination({ status: "returned" });
-    await prep;
-    await flush_microtasks(10);
-    assert.equal(controller.get_snapshot().flow.phase, "cancelling");
-
-    h.emit({
-      type: "preparationCancelled",
-      reservationId: "res-1",
-      reason: "cancelled",
-    });
+    await start_promise;
     assert.equal(controller.get_snapshot().flow.phase, "closed");
     assert.equal(controller.get_snapshot().notice?.kind, "cancelled");
   } finally {

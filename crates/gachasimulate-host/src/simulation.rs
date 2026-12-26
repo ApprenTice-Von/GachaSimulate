@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Write},
+    io::{self, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Child, ExitStatus, Stdio},
     sync::{
@@ -17,13 +17,13 @@ use gachasimulate_desktop_contract::{
     SimulationTaskSnapshot, SimulationTaskStateMachine, WorkerSimulationEvent, WorkerSimulationJob,
     WorkerSimulationOptions,
 };
-use gachasimulate_gsr::GsrReader;
+use gachasimulate_gsr::{GsrReader, GSR_TRAILER_BYTES};
 use gachasimulate_types::{MAX_CHUNK_RECORDS, MAX_GSR_FILE_BYTES};
 use sha2::{Digest, Sha256};
 
 use crate::{
     desktop_error,
-    files::{remove_if_present, unique_id, ResultFiles},
+    files::{remove_if_present, replace_gsr, unique_id},
     logical_cpu_count,
     transport::{
         bounded_json, read_line, read_stderr, worker_command, EVENT_LIMIT, JOB_LIMIT, PROCESS_POLL,
@@ -39,7 +39,6 @@ pub struct SimulationHost {
 struct SimulationInner {
     config: Arc<HostConfig>,
     provider: Arc<dyn ConfigSnapshotProvider>,
-    files: Arc<Mutex<ResultFiles>>,
     state: Mutex<HostState>,
     changed: Condvar,
     events: Sender<SimulationTaskEvent>,
@@ -56,7 +55,6 @@ impl SimulationHost {
     pub(crate) fn new(
         config: Arc<HostConfig>,
         provider: Arc<dyn ConfigSnapshotProvider>,
-        files: Arc<Mutex<ResultFiles>>,
     ) -> io::Result<Self> {
         let (events, receiver) = mpsc::channel();
         let sink = config.event_sink.clone();
@@ -71,7 +69,6 @@ impl SimulationHost {
             inner: Arc::new(SimulationInner {
                 config,
                 provider,
-                files,
                 state: Mutex::default(),
                 changed: Condvar::new(),
                 events,
@@ -120,7 +117,7 @@ impl SimulationHost {
     }
 
     /// Returns once acceptance is recorded. The coordinator owns termination
-    /// and cleanup, including retries with the same child and temporary path.
+    /// and best-effort temporary file cleanup.
     pub fn cancel_simulation(
         &self,
         request: CancelSimulationRequest,
@@ -143,67 +140,32 @@ impl SimulationHost {
         }
     }
 
-    pub(crate) fn finish_shutdown(&self) -> Result<(), DesktopError> {
+    pub(crate) fn finish_shutdown(&self) {
         let budget = self.config_shutdown_budget();
         let deadline = Instant::now() + budget;
         let mut state = self.inner.state.lock().unwrap();
         loop {
-            let snapshot = state.task.snapshot();
             let waiting = matches!(
-                snapshot.status,
+                state.task.snapshot().status,
                 SimulationStatus::Starting
                     | SimulationStatus::Running
                     | SimulationStatus::Saving
                     | SimulationStatus::Cancelling
-            ) && !snapshot.cancel_retryable;
+            );
             if !waiting {
                 break;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                if let Some(id) = snapshot.task_id {
-                    let event = state.task.cancel_retryable(
-                        id,
-                        "Timed out waiting for simulation cancellation".into(),
-                    );
-                    self.inner.record_optional(event);
-                }
+                eprintln!(
+                    "[gachasimulate-host] Timed out waiting for simulation shutdown after {}ms",
+                    budget.as_millis()
+                );
                 break;
             }
-            let (guard, timeout) = self.inner.changed.wait_timeout(state, remaining).unwrap();
+            let (guard, _) = self.inner.changed.wait_timeout(state, remaining).unwrap();
             state = guard;
-            if timeout.timed_out() {
-                let snapshot = state.task.snapshot();
-                let still_waiting = matches!(
-                    snapshot.status,
-                    SimulationStatus::Starting
-                        | SimulationStatus::Running
-                        | SimulationStatus::Saving
-                        | SimulationStatus::Cancelling
-                ) && !snapshot.cancel_retryable;
-                if still_waiting {
-                    if let Some(id) = snapshot.task_id {
-                        let event = state.task.cancel_retryable(
-                            id,
-                            "Timed out waiting for simulation cancellation".into(),
-                        );
-                        self.inner.record_optional(event);
-                    }
-                    break;
-                }
-            }
         }
-        let snapshot = state.task.snapshot();
-        if snapshot.cancel_retryable {
-            return Err(DesktopError::new(
-                DesktopErrorCode::CleanupBlocked,
-                snapshot
-                    .message
-                    .as_deref()
-                    .unwrap_or("Simulation cleanup failed"),
-            ));
-        }
-        Ok(())
     }
 
     fn config_shutdown_budget(&self) -> Duration {
@@ -212,10 +174,6 @@ impl SimulationHost {
             .cooperative_cancel_timeout
             .saturating_add(self.inner.config.force_kill_timeout)
             .saturating_add(Duration::from_millis(250))
-    }
-
-    pub(crate) fn resume_after_shutdown_error(&self) {
-        self.inner.state.lock().unwrap().stopping = false;
     }
 }
 
@@ -240,88 +198,63 @@ impl SimulationInner {
         let mut temp = None;
         let final_path = self.config.results_dir.join(result_filename(request));
         let mut protocol = WorkerProtocol::default();
-        let mut worker = match self.prepare_worker(request, &mut temp) {
+        let worker = match self.prepare_worker(request, &mut temp) {
             Ok(worker) => worker,
             Err(error) => {
                 protocol.failure = Some(error.to_string());
                 None
             }
         };
-        loop {
-            let mut blocked = None;
-            if let Some(process) = &mut worker {
-                match process.wait(self, id, &mut protocol) {
-                    Ok(()) => worker = None,
-                    Err(error) => blocked = Some(error),
-                }
-            }
-            if protocol.failure.is_none() && blocked.is_none() && !self.is_cancelling() {
-                protocol.failure = match (temp.as_deref(), protocol.completion.as_ref()) {
-                    (Some(path), Some(completion)) => verify_output(path, request, completion)
-                        .err()
-                        .map(|error| format!("Invalid simulation output: {error}")),
-                    _ => Some("Simulation worker did not report completion".into()),
-                };
-            }
-
-            let mut files = (blocked.is_none()
-                && protocol.failure.is_none()
-                && protocol.completion.is_some()
-                && !self.is_cancelling())
-            .then(|| self.files.lock().unwrap());
-            let mut state = self.state.lock().unwrap();
-            let cancelling = state.task.snapshot().status == SimulationStatus::Cancelling;
-            if let Some(files) = files.as_deref_mut().filter(|_| !cancelling) {
-                match self.commit(
-                    &mut state,
-                    files,
-                    id,
-                    &final_path,
-                    temp.as_deref().unwrap(),
-                    protocol.completion.take().unwrap(),
-                ) {
-                    Ok(()) => {
-                        return;
-                    }
-                    Err(error) => protocol.failure = Some(error.to_string()),
-                }
-            }
-            drop(files);
-
-            if blocked.is_none() {
-                if let Some(path) = &temp {
-                    blocked = remove_if_present(path).err().map(|error| {
-                        format!("Could not remove temporary GSR {}: {error}", path.display())
-                    });
-                }
-            }
-            if let Some(cleanup) = blocked {
-                let event = if cancelling {
-                    state.task.cancel_retryable(id, cleanup)
-                } else {
-                    let failure = protocol
-                        .failure
-                        .get_or_insert_with(|| "Simulation worker failed".into());
-                    state
-                        .task
-                        .fail_cleanup_retryable(id, failure.clone(), cleanup)
-                };
-                self.record_optional(event);
-                drop(
-                    self.changed
-                        .wait_while(state, |state| state.task.snapshot().cancel_retryable)
-                        .unwrap(),
-                );
-            } else {
-                let event = if cancelling {
-                    state.task.finish_cleanup(id)
-                } else {
-                    state.task.fail(id, protocol.failure.take().unwrap())
-                };
-                self.record_optional(event);
-                return;
+        if let Some(mut process) = worker {
+            if let Err(error) = process.wait(self, id, &mut protocol) {
+                eprintln!("[gachasimulate-host] {error}");
+                protocol.failure.get_or_insert(error);
             }
         }
+        if protocol.failure.is_none() && !self.is_cancelling() {
+            protocol.failure = match (temp.as_deref(), protocol.completion.as_ref()) {
+                (Some(path), Some(completion)) => verify_output(path, request, completion)
+                    .err()
+                    .map(|error| format!("Invalid simulation output: {error}")),
+                _ => Some("Simulation worker did not report completion".into()),
+            };
+        }
+
+        let mut state = self.state.lock().unwrap();
+        let cancelling = state.task.snapshot().status == SimulationStatus::Cancelling;
+        if !cancelling && protocol.failure.is_none() && protocol.completion.is_some() {
+            match self.commit(
+                &mut state,
+                id,
+                &final_path,
+                temp.as_deref().unwrap(),
+                protocol.completion.take().unwrap(),
+            ) {
+                Ok(()) => return,
+                Err(error) => protocol.failure = Some(error.to_string()),
+            }
+        }
+
+        if let Some(path) = &temp {
+            if let Err(error) = remove_if_present(path) {
+                eprintln!(
+                    "[gachasimulate-host] Could not remove temporary GSR {}: {error}",
+                    path.display()
+                );
+            }
+        }
+        let event = if cancelling {
+            state.task.cancelled(id)
+        } else {
+            state.task.fail(
+                id,
+                protocol
+                    .failure
+                    .take()
+                    .unwrap_or_else(|| "Simulation worker failed".into()),
+            )
+        };
+        self.record_optional(event);
     }
 
     fn prepare_worker(
@@ -398,7 +331,6 @@ impl SimulationInner {
     fn commit(
         &self,
         state: &mut HostState,
-        files: &mut ResultFiles,
         id: u64,
         final_path: &Path,
         temp: &Path,
@@ -415,7 +347,7 @@ impl SimulationInner {
                 "Simulation completion cannot be committed",
             ));
         }
-        files.replace_gsr(temp, final_path)?;
+        replace_gsr(temp, final_path)?;
         let event = state
             .task
             .complete(
@@ -688,6 +620,7 @@ fn verify_output(
     if !metadata.is_file()
         || metadata.len() != completion.file_size
         || completion.file_size > MAX_GSR_FILE_BYTES
+        || completion.file_size < GSR_TRAILER_BYTES
         || completion.total_runs != request.total_runs
         || !(request.total_runs.div_ceil(MAX_CHUNK_RECORDS as u64)..=request.total_runs)
             .contains(&completion.chunks_written)
@@ -700,28 +633,30 @@ fn verify_output(
         .total_result
         .parse::<u64>()
         .map_err(io::Error::other)?;
-    let mut file = BufReader::new(File::open(path)?);
-    let mut reader = GsrReader::new(&mut file).map_err(io::Error::other)?;
-    let header = reader.metadata();
-    if header.total_runs != completion.total_runs
-        || header.seed != request.seed
-        || header.result_item_id != request.result_item
+    let mut file = File::open(path)?;
     {
-        return Err(io::Error::other(
-            "Temporary GSR header does not match the job",
-        ));
-    }
-    let mut chunks = 0u64;
-    let mut total_result = 0u64;
-    while let Some(chunk) = reader.next_chunk().map_err(io::Error::other)? {
-        chunks += 1;
-        for record in &chunk.records {
-            total_result = total_result
-                .checked_add(record.value)
-                .ok_or_else(|| io::Error::other("Temporary GSR total result overflow"))?;
+        let mut buffered = BufReader::new(&mut file);
+        let reader = GsrReader::new(&mut buffered).map_err(io::Error::other)?;
+        let header = reader.metadata();
+        if header.total_runs != completion.total_runs
+            || header.seed != request.seed
+            || header.result_item_id != request.result_item
+        {
+            return Err(io::Error::other(
+                "Temporary GSR header does not match the job",
+            ));
         }
     }
-    if chunks != completion.chunks_written || total_result != expected_total_result {
+    file.seek(SeekFrom::End(-(GSR_TRAILER_BYTES as i64)))?;
+    let mut trailer = [0u8; GSR_TRAILER_BYTES as usize];
+    file.read_exact(&mut trailer)?;
+    let trailer_total_result = u64::from_le_bytes(trailer[0..8].try_into().unwrap());
+    let trailer_chunks = u64::from_le_bytes(trailer[8..16].try_into().unwrap());
+    let trailer_file_size = u64::from_le_bytes(trailer[16..24].try_into().unwrap());
+    if trailer_total_result != expected_total_result
+        || trailer_chunks != completion.chunks_written
+        || trailer_file_size != completion.file_size
+    {
         return Err(io::Error::other(
             "Temporary GSR trailer does not match completion metadata",
         ));

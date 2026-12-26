@@ -34,7 +34,6 @@ pub enum DesktopErrorCode {
     Simulation,
     Analysis,
     Sidecar,
-    CleanupBlocked,
     Internal,
     NotImplemented,
 }

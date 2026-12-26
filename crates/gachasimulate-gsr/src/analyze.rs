@@ -19,14 +19,22 @@ const MIN_JSON: &str = concat!(
 );
 
 pub fn analyze_gsr_file(path: impl AsRef<Path>) -> Result<Analysis, GsrError> {
-    analyze(GsrReader::open(path)?)
+    analyze_with_json(GsrReader::open(path)?).map(|(analysis, _)| analysis)
 }
 
 pub fn analyze_gsr_reader<R: Read>(reader: R) -> Result<Analysis, GsrError> {
-    analyze(GsrReader::new(reader)?)
+    analyze_with_json(GsrReader::new(reader)?).map(|(analysis, _)| analysis)
 }
 
-fn analyze<R: Read>(mut reader: GsrReader<R>) -> Result<Analysis, GsrError> {
+pub fn analyze_gsr_file_with_json(path: impl AsRef<Path>) -> Result<(Analysis, Vec<u8>), GsrError> {
+    analyze_with_json(GsrReader::open(path)?)
+}
+
+pub fn analyze_gsr_reader_with_json<R: Read>(reader: R) -> Result<(Analysis, Vec<u8>), GsrError> {
+    analyze_with_json(GsrReader::new(reader)?)
+}
+
+fn analyze_with_json<R: Read>(mut reader: GsrReader<R>) -> Result<(Analysis, Vec<u8>), GsrError> {
     let mut frequencies = HashMap::new();
     let meta = reader.metadata();
     let runs = meta.total_runs;
@@ -112,13 +120,18 @@ fn analyze<R: Read>(mut reader: GsrReader<R>) -> Result<Analysis, GsrError> {
         },
         termination_reason: reason_shares(meta.reasons, reason_counts, runs),
     };
-    analysis.validate().map_err(|error| match error {
-        AnalysisValidationError::JsonSizeExceeded { limit } => {
-            GsrError::AnalysisJsonSizeExceeded { limit }
-        }
-        error => GsrError::Io(io::Error::new(io::ErrorKind::InvalidData, error)),
-    })?;
-    Ok(analysis)
+    // `Analysis` is constructed directly from validated GSR metadata and
+    // self-sorted counts, so skip `validate_semantics()` and enforce the exact
+    // 64 MiB compact JSON size limit in a single serialization pass.
+    let json_bytes = analysis
+        .to_bounded_json_bytes()
+        .map_err(|error| match error {
+            AnalysisValidationError::JsonSizeExceeded { limit } => {
+                GsrError::AnalysisJsonSizeExceeded { limit }
+            }
+            error => GsrError::Io(io::Error::new(io::ErrorKind::InvalidData, error)),
+        })?;
+    Ok((analysis, json_bytes))
 }
 
 fn check_analysis_json_size(bytes: usize) -> Result<(), GsrError> {

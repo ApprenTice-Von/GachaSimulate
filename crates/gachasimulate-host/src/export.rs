@@ -14,11 +14,10 @@ use std::{
 
 use gachasimulate_desktop_contract::{
     validate_png_dimensions, DesktopError, DesktopErrorCode, DesktopExportEvent, ExportArtifact,
-    ExportCancelReason, ExportCancelRequest, ExportCleanupStatus, ExportDestinationSelection,
-    ExportFormat, ExportFrameAck, ExportOverwriteConfirmation, ExportPreparationAccepted,
-    ExportPreparationRequest, ExportPreparationStage, ExportSnapshotStage, ExportStage,
-    ExportTaskProgress, ExportTaskSnapshot, ExportTaskStatus, ExportTerminalDetails,
-    EXPORT_FRAME_COUNT, EXPORT_HEIGHT, EXPORT_PNG_FRAME, EXPORT_WIDTH,
+    ExportCancelRequest, ExportDestinationRequest, ExportDestinationSelection, ExportFormat,
+    ExportFrameAck, ExportOverwriteConfirmation, ExportStage, ExportTaskProgress,
+    ExportTaskSnapshot, ExportTaskStatus, ExportTerminalDetails, EXPORT_FRAME_COUNT, EXPORT_HEIGHT,
+    EXPORT_PNG_FRAME, EXPORT_WIDTH,
 };
 
 use crate::{
@@ -28,9 +27,7 @@ use crate::{
 };
 
 use encoder::Encoder;
-use files::{file_name, remove_owned_file, verify_png_chunks, Destination, Output, TargetIdentity};
-
-pub use files::{ExportFileOps, RealExportFileOps};
+use files::{file_name, remove_partial_file, Destination, Output};
 
 pub type ExportEventSink = Arc<dyn Fn(DesktopExportEvent) + Send + Sync>;
 
@@ -38,7 +35,6 @@ pub struct ExportHostOptions {
     pub ffmpeg_binary_path: Option<PathBuf>,
     pub event_sink: Option<ExportEventSink>,
     pub opener: Option<HostOpener>,
-    pub file_ops: Arc<dyn ExportFileOps>,
     pub width: u32,
     pub height: u32,
 }
@@ -49,7 +45,6 @@ impl Default for ExportHostOptions {
             ffmpeg_binary_path: None,
             event_sink: None,
             opener: None,
-            file_ops: Arc::new(RealExportFileOps),
             width: EXPORT_WIDTH,
             height: EXPORT_HEIGHT,
         }
@@ -67,7 +62,7 @@ pub struct ExportHost {
 
 #[derive(Default)]
 struct State {
-    reservation: Option<Reservation>,
+    pending_overwrite: Option<PendingOverwrite>,
     task: Option<Task>,
     snapshot: ExportTaskSnapshot,
     recent_directory: Option<PathBuf>,
@@ -75,10 +70,9 @@ struct State {
     shutting_down: bool,
 }
 
-struct Reservation {
-    id: String,
-    request: ExportPreparationRequest,
-    overwrite: Option<Destination>,
+struct PendingOverwrite {
+    request: ExportDestinationRequest,
+    destination: Destination,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,7 +80,6 @@ enum Phase {
     Receiving,
     Finishing,
     Stopping,
-    Blocked,
 }
 
 enum Outcome {
@@ -105,7 +98,6 @@ struct Task {
     writing: bool,
     frames_written: u32,
     png_written: bool,
-    terminal_status: Option<ExportTaskStatus>,
 }
 
 impl ExportHost {
@@ -156,118 +148,86 @@ impl ExportHost {
         self.state.lock().unwrap().snapshot.clone()
     }
 
-    pub fn prepare_export(
+    pub fn validate_export_request(
         &self,
-        request: ExportPreparationRequest,
-    ) -> Result<ExportPreparationAccepted, DesktopError> {
+        request: &ExportDestinationRequest,
+    ) -> Result<(), DesktopError> {
         request.validate()?;
-        let mut state = self.state.lock().unwrap();
-        if state.shutting_down || state.reservation.is_some() || state.task.is_some() {
-            return Err(conflict(
-                "another export is active or export is shutting down",
-            ));
-        }
-        if self.results.active_session_id().as_deref() != Some(&request.session_id) {
-            return Err(conflict("result session is no longer active"));
-        }
-        let reservation_id = unique_id().map_err(|error| io_error("reserve export", error))?;
-        state.reservation = Some(Reservation {
-            id: reservation_id.clone(),
-            request,
-            overwrite: None,
-        });
-        state.snapshot.active_reservation_id = Some(reservation_id.clone());
-        state.snapshot.status = ExportTaskStatus::Preparing;
-        for stage in [
-            ExportPreparationStage::BuildingSnapshot,
-            ExportPreparationStage::AwaitingDestination,
-        ] {
-            state.snapshot.stage = Some(ExportSnapshotStage::Preparation(stage));
-            self.emit(DesktopExportEvent::PreparationStatus {
-                reservation_id: reservation_id.clone(),
-                stage,
-            });
-        }
-        self.emit(DesktopExportEvent::PreparationReady {
-            reservation_id: reservation_id.clone(),
-        });
-        Ok(ExportPreparationAccepted { reservation_id })
-    }
-
-    pub fn check_destination_selection(&self, reservation_id: &str) -> Result<(), DesktopError> {
         let state = self.state.lock().unwrap();
-        if state.reservation(reservation_id)?.overwrite.is_some() {
-            return Err(conflict("export is awaiting overwrite confirmation"));
-        }
-        Ok(())
+        self.check_can_start(&state, &request.session_id)
     }
 
     pub fn select_export_destination(
         &self,
-        reservation_id: &str,
+        request: ExportDestinationRequest,
         directory: Option<PathBuf>,
     ) -> Result<ExportDestinationSelection, DesktopError> {
+        request.validate()?;
         let mut state = self.state.lock().unwrap();
-        let reservation = state.reservation(reservation_id)?;
-        if reservation.overwrite.is_some() {
-            return Err(conflict("export is awaiting overwrite confirmation"));
-        }
+        self.check_can_start(&state, &request.session_id)?;
+        state.pending_overwrite = None;
         let Some(directory) = directory else {
-            self.cancel_reservation(&mut state, ExportCancelReason::DestinationReturned);
             return Ok(ExportDestinationSelection::Returned {});
         };
-        let destination = match Destination::inspect(&reservation.request, &directory) {
-            Ok(destination) => destination,
-            Err(error) => return Err(self.fail_reservation(&mut state, error)),
-        };
+        let destination = Destination::inspect(&request, &directory)?;
         let files = destination
             .targets
             .iter()
-            .filter(|target| target.identity != TargetIdentity::Missing)
+            .filter(|target| target.exists)
             .map(|target| file_name(&target.path))
             .collect::<Vec<_>>();
         if files.is_empty() {
-            let task_id = self.start_task(state, destination)?;
+            let task_id = self.start_task(state, request, destination)?;
             Ok(ExportDestinationSelection::Started { task_id })
         } else {
-            state.reservation.as_mut().unwrap().overwrite = Some(destination);
+            state.pending_overwrite = Some(PendingOverwrite {
+                request,
+                destination,
+            });
             Ok(ExportDestinationSelection::OverwriteRequired { files })
         }
     }
 
-    pub fn confirm_export_overwrite(
-        &self,
-        reservation_id: &str,
-    ) -> Result<ExportOverwriteConfirmation, DesktopError> {
+    pub fn confirm_export_overwrite(&self) -> Result<ExportOverwriteConfirmation, DesktopError> {
         let mut state = self.state.lock().unwrap();
-        state.reservation(reservation_id)?;
-        let destination = state
-            .reservation
-            .as_mut()
-            .unwrap()
-            .overwrite
+        if state.shutting_down || state.task.is_some() {
+            return Err(conflict(
+                "another export is active or export is shutting down",
+            ));
+        }
+        let pending = state
+            .pending_overwrite
             .take()
             .ok_or_else(|| conflict("export overwrite is not awaiting confirmation"))?;
-        for target in &destination.targets {
-            if let Err(error) = target.verify("overwrite confirmation") {
-                return Err(self.fail_reservation(&mut state, error));
-            }
+        if self.results.active_session_id().as_deref() != Some(&pending.request.session_id) {
+            return Err(conflict("result session is no longer active"));
         }
-        let task_id = self.start_task(state, destination)?;
+        let task_id = self.start_task(state, pending.request, pending.destination)?;
         Ok(ExportOverwriteConfirmation::Started { task_id })
+    }
+
+    fn check_can_start(&self, state: &State, session_id: &str) -> Result<(), DesktopError> {
+        if state.shutting_down || state.task.is_some() {
+            return Err(conflict(
+                "another export is active or export is shutting down",
+            ));
+        }
+        if self.results.active_session_id().as_deref() != Some(session_id) {
+            return Err(conflict("result session is no longer active"));
+        }
+        Ok(())
     }
 
     fn start_task(
         &self,
         mut state: MutexGuard<'_, State>,
+        request: ExportDestinationRequest,
         destination: Destination,
     ) -> Result<String, DesktopError> {
-        let task_id = unique_id()
-            .map_err(|error| self.fail_reservation(&mut state, io_error("start export", error)))?;
-        let reservation = state.reservation.as_ref().unwrap();
-        let task = Task::new(task_id.clone(), &reservation.request, destination);
+        let task_id = unique_id().map_err(|error| io_error("start export", error))?;
+        let task = Task::new(task_id.clone(), &request, destination);
         // Install the task before opening any resources so startup failures use the
-        // same cleanup and retry path as failures during rendering.
+        // same cleanup path as failures during rendering.
         state.task = Some(task);
         let task = state.task.as_mut().unwrap();
         let encoder =
@@ -279,31 +239,20 @@ impl ExportHost {
                 task.start_encoder(binary, self.options.width, self.options.height)
             });
             if let Err(error) = opened {
-                let reservation = state.reservation.take().unwrap();
-                state.snapshot.active_reservation_id = None;
                 let mut outcome = Outcome::Failed(error);
-                let cleanup = self.settle(state, &mut outcome, false);
+                self.settle(state, &mut outcome, false);
                 let Outcome::Failed(error) = outcome else {
                     unreachable!()
                 };
-                if cleanup.is_ok() {
-                    self.emit(DesktopExportEvent::PreparationFailed {
-                        reservation_id: reservation.id,
-                        message: error.message.clone(),
-                    });
-                }
                 return Err(error);
             }
         }
-        let reservation = state.reservation.take().unwrap();
-        state.snapshot.active_reservation_id = None;
         state.snapshot.active_task_id = Some(task_id.clone());
         state.snapshot.status = ExportTaskStatus::Running;
         self.emit(DesktopExportEvent::Started {
-            reservation_id: reservation.id,
             task_id: task_id.clone(),
-            formats: reservation.request.formats,
-            base_name: reservation.request.base_name,
+            formats: request.formats,
+            base_name: request.base_name,
         });
         self.progress(
             &mut state,
@@ -311,25 +260,6 @@ impl ExportHost {
             ExportTaskProgress::default(),
         );
         Ok(task_id)
-    }
-
-    fn fail_reservation(&self, state: &mut State, error: DesktopError) -> DesktopError {
-        let reservation = state.reservation.take().unwrap();
-        state.clear_active(ExportTaskStatus::Failed);
-        self.emit(DesktopExportEvent::PreparationFailed {
-            reservation_id: reservation.id,
-            message: error.message.clone(),
-        });
-        error
-    }
-
-    fn cancel_reservation(&self, state: &mut State, reason: ExportCancelReason) {
-        let reservation = state.reservation.take().unwrap();
-        state.clear_active(ExportTaskStatus::Cancelled);
-        self.emit(DesktopExportEvent::PreparationCancelled {
-            reservation_id: reservation.id,
-            reason,
-        });
     }
 
     pub fn video_frame_buffer_needed(&self, task_id: &str) -> Result<bool, DesktopError> {
@@ -426,7 +356,6 @@ impl ExportHost {
             return Err(invalid("expected one PNG for export frame 57"));
         }
         validate_png_dimensions(png_bytes, self.options.width, self.options.height)?;
-        verify_png_chunks(png_bytes)?;
         let output = task.output_mut(ExportFormat::Png);
         let written = output.create_partial().and_then(|mut file| {
             file.write_all(png_bytes)?;
@@ -501,10 +430,7 @@ impl ExportHost {
         let mut failures = Vec::new();
         for (index, format) in formats.into_iter().enumerate() {
             let task = state.finishing(task_id)?;
-            if let Err(error) = task
-                .output_mut(format)
-                .commit(self.options.file_ops.as_ref())
-            {
+            if let Err(error) = task.output_mut(format).commit() {
                 failures.push(error);
             }
             progress.format = Some(format);
@@ -524,8 +450,7 @@ impl ExportHost {
         }
 
         if failures.is_empty() {
-            // The artifacts are already saved even if removing a backup fails.
-            let _ = self.settle(state, &mut Outcome::Completed, true);
+            self.settle(state, &mut Outcome::Completed, true);
             Ok(())
         } else {
             let message = failures
@@ -544,58 +469,38 @@ impl ExportHost {
                 DesktopErrorCode::Io,
                 bounded_tail(message),
             )),
-        )
+        );
+        Ok(())
     }
 
     pub fn cancel_export(&self, request: ExportCancelRequest) -> Result<(), DesktopError> {
-        match request {
-            ExportCancelRequest::Reservation {
-                reservation_id,
-                reason,
-            } => {
-                let mut state = self.state.lock().unwrap();
-                if state
-                    .reservation
-                    .as_ref()
-                    .is_some_and(|reservation| reservation.id == reservation_id)
-                {
-                    self.cancel_reservation(&mut state, reason);
-                }
-                Ok(())
-            }
-            ExportCancelRequest::Task { task_id } => self.terminate(&task_id, Outcome::Cancelled),
-        }
+        self.terminate(&request.task_id, Outcome::Cancelled);
+        Ok(())
     }
 
-    fn terminate(&self, task_id: &str, mut outcome: Outcome) -> Result<(), DesktopError> {
+    fn terminate(&self, task_id: &str, mut outcome: Outcome) {
         let mut state = self.state.lock().unwrap();
         while let Some(task) = state.task.as_ref().filter(|task| task.id == task_id) {
             match task.phase {
                 Phase::Receiving | Phase::Finishing => {
-                    return self.settle(state, &mut outcome, true);
+                    self.settle(state, &mut outcome, true);
+                    return;
                 }
                 Phase::Stopping => state = self.changed.wait(state).unwrap(),
-                Phase::Blocked => return Err(cleanup_error("export cleanup is blocked")),
             }
         }
-        Ok(())
     }
 
     fn fail(&self, state: MutexGuard<'_, State>, error: DesktopError) -> DesktopError {
         let mut outcome = Outcome::Failed(error);
-        let _ = self.settle(state, &mut outcome, true);
+        self.settle(state, &mut outcome, true);
         let Outcome::Failed(error) = outcome else {
             unreachable!()
         };
         error
     }
 
-    fn settle(
-        &self,
-        mut state: MutexGuard<'_, State>,
-        outcome: &mut Outcome,
-        started: bool,
-    ) -> Result<(), DesktopError> {
+    fn settle(&self, mut state: MutexGuard<'_, State>, outcome: &mut Outcome, started: bool) {
         let task = state.task.as_mut().unwrap();
         let task_id = task.id.clone();
         task.phase = Phase::Stopping;
@@ -605,7 +510,7 @@ impl ExportHost {
                 task_id: task_id.clone(),
             });
         }
-        let (mut state, stderr, cleanup) = self.cleanup(state);
+        let (mut state, stderr, cleanup_message) = self.cleanup(state);
         let task = state.task.as_ref().unwrap();
         let saved = task.saved();
         let failed = task
@@ -622,17 +527,11 @@ impl ExportHost {
             }
             error.message = task.redact_paths(&error.message);
         }
-        let cleanup_message = cleanup.as_ref().err().map(|error| error.message.clone());
         let details = ExportTerminalDetails {
             task_id: task_id.clone(),
             saved,
             failed,
-            cleanup_status: if cleanup.is_ok() {
-                ExportCleanupStatus::Clean
-            } else {
-                ExportCleanupStatus::Blocked
-            },
-            residual_files: residual_files.clone(),
+            residual_files,
             cleanup_message,
         };
         let directory = task.directory.clone();
@@ -646,7 +545,7 @@ impl ExportHost {
                 DesktopExportEvent::Completed(details),
             ),
             Outcome::Cancelled => {
-                state.cancelled_task_id = Some(task_id.clone());
+                state.cancelled_task_id = Some(task_id);
                 (
                     ExportTaskStatus::Cancelled,
                     DesktopExportEvent::Cancelled(details),
@@ -660,37 +559,22 @@ impl ExportHost {
                 },
             ),
         };
-        if cleanup.is_ok() {
-            state.task = None;
-            state.clear_active(status);
-        } else {
-            let task = state.task.as_mut().unwrap();
-            task.phase = Phase::Blocked;
-            task.terminal_status = Some(status);
-            state.snapshot.active_task_id = Some(task_id);
-            state.snapshot.status = ExportTaskStatus::CleanupBlocked;
-            state.snapshot.cleanup_blocked = true;
-            state.snapshot.residual_files = residual_files;
-        }
-        if started || cleanup.is_err() {
+        state.task = None;
+        state.clear_active(status);
+        if started {
             self.emit(event);
         }
         self.changed.notify_all();
-        cleanup
     }
 
     fn cleanup<'a>(
         &self,
         mut state: MutexGuard<'a, State>,
-    ) -> (MutexGuard<'a, State>, String, Result<(), DesktopError>) {
-        let task = state.task.as_mut().unwrap();
-        if let Some(encoder) = &mut task.encoder {
+    ) -> (MutexGuard<'a, State>, String, Option<String>) {
+        let mut cleanup_errors = Vec::new();
+        if let Some(encoder) = &mut state.task.as_mut().unwrap().encoder {
             if let Err(error) = encoder.reap() {
-                return (
-                    state,
-                    String::new(),
-                    Err(cleanup_error(format!("stop FFmpeg: {error}"))),
-                );
+                cleanup_errors.push(format!("stop FFmpeg: {error}"));
             }
         }
         while state.task.as_ref().unwrap().writing {
@@ -701,45 +585,13 @@ impl ExportHost {
             .encoder
             .take()
             .map_or_else(String::new, Encoder::take_stderr);
-        let cleanup = task.cleanup_files(self.options.file_ops.as_ref());
-        (state, stderr, cleanup)
-    }
-
-    pub fn retry_cleanup(&self, task_id: &str) -> Result<(), DesktopError> {
-        let mut state = self.state.lock().unwrap();
-        let task = state
-            .task
-            .as_mut()
-            .filter(|task| task.id == task_id && task.phase == Phase::Blocked)
-            .ok_or_else(|| conflict("export cleanup task is unavailable"))?;
-        task.phase = Phase::Stopping;
-        self.emit(DesktopExportEvent::CleanupRetrying {
-            task_id: task_id.into(),
-        });
-        let (mut state, _, cleanup) = self.cleanup(state);
-        let task = state.task.as_mut().unwrap();
-        match &cleanup {
-            Ok(()) => {
-                let status = task.terminal_status.unwrap();
-                state.task = None;
-                state.clear_active(status);
-                self.emit(DesktopExportEvent::CleanupCompleted {
-                    task_id: task_id.into(),
-                });
-            }
-            Err(error) => {
-                task.phase = Phase::Blocked;
-                let residual_files = task.residual_files();
-                state.snapshot.residual_files = residual_files.clone();
-                self.emit(DesktopExportEvent::CleanupFailed {
-                    task_id: task_id.into(),
-                    message: error.message.clone(),
-                    residual_files,
-                });
-            }
+        cleanup_errors.extend(task.cleanup_files());
+        let cleanup_message =
+            (!cleanup_errors.is_empty()).then(|| task.redact_paths(&cleanup_errors.join("\n")));
+        if let Some(message) = &cleanup_message {
+            eprintln!("[export] best-effort cleanup left residual files: {message}");
         }
-        self.changed.notify_all();
-        cleanup
+        (state, stderr, cleanup_message)
     }
 
     pub fn open_export_directory(&self, task_id: &str) -> Result<(), DesktopError> {
@@ -763,54 +615,22 @@ impl ExportHost {
         self.changed.notify_all();
     }
 
-    pub(crate) fn authorize_blocked_exit(&self, task_id: &str) -> Result<(), DesktopError> {
-        let mut state = self.state.lock().unwrap();
-        if !state.snapshot.cleanup_blocked
-            || state.snapshot.active_task_id.as_deref() != Some(task_id)
-        {
-            return Err(conflict("export cleanup task is unavailable"));
-        }
-        state.shutting_down = true;
-        Ok(())
-    }
-
-    pub(crate) fn finish_shutdown(&self, allow_blocked: Option<&str>) -> Result<(), DesktopError> {
-        let (task_id, blocked) = {
+    pub(crate) fn finish_shutdown(&self) {
+        let task_id = {
             let mut state = self.state.lock().unwrap();
-            if state.reservation.is_some() {
-                self.cancel_reservation(&mut state, ExportCancelReason::Cancelled);
-            }
-            (
-                state.snapshot.active_task_id.clone(),
-                state.snapshot.cleanup_blocked,
-            )
+            state.pending_overwrite = None;
+            state.snapshot.active_task_id.clone()
         };
         if let Some(task_id) = task_id {
-            if blocked {
-                if allow_blocked != Some(task_id.as_str()) {
-                    match self.retry_cleanup(&task_id) {
-                        Err(error) if error.code == DesktopErrorCode::Conflict => {
-                            self.terminate(&task_id, Outcome::Cancelled)?;
-                        }
-                        result => result?,
-                    }
-                }
-            } else {
-                self.terminate(&task_id, Outcome::Cancelled)?;
-            }
+            self.terminate(&task_id, Outcome::Cancelled);
         }
         let mut state = self.state.lock().unwrap();
         state.recent_directory = None;
         state.snapshot.recent_openable_task_id = None;
-        Ok(())
-    }
-
-    pub(crate) fn resume_after_shutdown_error(&self) {
-        self.state.lock().unwrap().shutting_down = false;
     }
 
     fn progress(&self, state: &mut State, stage: ExportStage, progress: ExportTaskProgress) {
-        state.snapshot.stage = Some(ExportSnapshotStage::Task(stage));
+        state.snapshot.stage = Some(stage);
         state.snapshot.progress = Some(progress.clone());
         self.emit(DesktopExportEvent::Progress {
             task_id: state.task.as_ref().unwrap().id.clone(),
@@ -827,23 +647,10 @@ impl ExportHost {
 
 impl State {
     fn clear_active(&mut self, status: ExportTaskStatus) {
-        self.snapshot.active_reservation_id = None;
         self.snapshot.active_task_id = None;
         self.snapshot.status = status;
         self.snapshot.stage = None;
         self.snapshot.progress = None;
-        self.snapshot.cleanup_blocked = false;
-        self.snapshot.residual_files.clear();
-    }
-
-    fn reservation(&self, id: &str) -> Result<&Reservation, DesktopError> {
-        if self.shutting_down {
-            return Err(conflict("export is shutting down"));
-        }
-        self.reservation
-            .as_ref()
-            .filter(|reservation| reservation.id == id)
-            .ok_or_else(|| conflict("export reservation is not ready for a destination"))
     }
 
     fn task(&mut self, id: &str) -> Result<&mut Task, DesktopError> {
@@ -851,9 +658,7 @@ impl State {
             return Err(cancelled());
         }
         match self.task.as_mut().filter(|task| task.id == id) {
-            Some(task) if task.phase == Phase::Stopping || task.phase == Phase::Blocked => {
-                Err(cancelled())
-            }
+            Some(task) if task.phase == Phase::Stopping => Err(cancelled()),
             Some(task) => Ok(task),
             None if self.cancelled_task_id.as_deref() == Some(id) => Err(cancelled()),
             None => Err(DesktopError::new(
@@ -883,7 +688,7 @@ impl State {
 }
 
 impl Task {
-    fn new(id: String, request: &ExportPreparationRequest, mut destination: Destination) -> Self {
+    fn new(id: String, request: &ExportDestinationRequest, mut destination: Destination) -> Self {
         destination
             .targets
             .sort_by_key(|target| target.format == ExportFormat::Mp4);
@@ -902,7 +707,6 @@ impl Task {
             writing: false,
             frames_written: 0,
             png_written: false,
-            terminal_status: None,
         }
     }
 
@@ -937,58 +741,29 @@ impl Task {
     fn residual_files(&self) -> Vec<String> {
         self.outputs
             .iter()
-            .flat_map(|output| {
-                [
-                    output.partial_created.then_some(&output.partial),
-                    (output.rollback_capture_owned || output.rollback_capture_retained)
-                        .then_some(&output.rollback_capture),
-                    output
-                        .backup_action
-                        .as_ref()
-                        .and_then(|action| match action {
-                            files::BackupAction::RestoreDisplacedThirdParty => {
-                                output.backup.exists().then_some(&output.backup)
-                            }
-                            _ => Some(&output.backup),
-                        }),
-                ]
-                .into_iter()
-                .flatten()
-                .map(|path| file_name(path))
-            })
+            .filter(|output| output.partial_created)
+            .map(|output| file_name(&output.partial))
             .collect()
     }
 
-    fn cleanup_files(&mut self, files: &dyn ExportFileOps) -> Result<(), DesktopError> {
+    fn cleanup_files(&mut self) -> Vec<String> {
         let mut errors = Vec::new();
         for output in &mut self.outputs {
             if output.partial_created {
-                match remove_owned_file(files, &output.partial) {
+                match remove_partial_file(&output.partial) {
                     Ok(()) => output.partial_created = false,
                     Err(error) => errors.push(format!("{}: {error}", file_name(&output.partial))),
                 }
             }
-            if let Err(error) = output.clean_backup(files) {
-                errors.push(format!("{}: {error}", file_name(&output.backup)));
-            }
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(cleanup_error(self.redact_paths(&errors.join("\n"))))
-        }
+        errors
     }
 
     fn redact_paths(&self, message: &str) -> String {
         let directory = self.directory.to_string_lossy();
         let mut redacted = message.to_owned();
         for output in &self.outputs {
-            for path in [
-                &output.target.path,
-                &output.partial,
-                &output.backup,
-                &output.rollback_capture,
-            ] {
+            for path in [&output.target.path, &output.partial] {
                 redacted = redacted.replace(path.to_string_lossy().as_ref(), &file_name(path));
             }
         }
@@ -999,7 +774,7 @@ impl Task {
 impl Drop for ExportHost {
     fn drop(&mut self) {
         self.begin_shutdown();
-        let _ = self.finish_shutdown(None);
+        self.finish_shutdown();
     }
 }
 
@@ -1028,10 +803,6 @@ fn cancelled() -> DesktopError {
         DesktopErrorCode::Cancelled,
         "export task is no longer receiving frames",
     )
-}
-
-fn cleanup_error(message: impl Into<String>) -> DesktopError {
-    DesktopError::new(DesktopErrorCode::CleanupBlocked, message)
 }
 
 fn io_error(operation: &str, error: io::Error) -> DesktopError {

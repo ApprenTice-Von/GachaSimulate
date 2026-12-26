@@ -9,11 +9,10 @@ use std::{
 
 use gachasimulate_config::compile_snapshot;
 use gachasimulate_desktop_contract::{SimulationStage, WorkerSimulationEvent, WorkerSimulationJob};
-use gachasimulate_gsr::{analyze_gsr_file, GsrFileWriter};
+use gachasimulate_gsr::{analyze_gsr_file_with_json, GsrFileWriter};
 use gachasimulate_runtime::simulate_to_writer;
 use gachasimulate_types::{
     CancelToken, GsrError, GsrHeaderMeta, GsrWriteSummary, ResultChunk, ResultChunkWriter,
-    MAX_ANALYSIS_JSON_BYTES,
 };
 
 use crate::transport::{bounded_json, read_line, EVENT_LIMIT, JOB_LIMIT};
@@ -168,9 +167,8 @@ impl ResultChunkWriter for SavingWriter {
 }
 
 fn analyze_job(path: &Path) -> Result<(), String> {
-    let analysis = analyze_gsr_file(path).map_err(|error| format!("Analysis failed: {error}"))?;
-    let bytes =
-        bounded_json(&analysis, MAX_ANALYSIS_JSON_BYTES).map_err(|error| error.to_string())?;
+    let (_, bytes) =
+        analyze_gsr_file_with_json(path).map_err(|error| format!("Analysis failed: {error}"))?;
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(&bytes)

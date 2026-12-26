@@ -9,7 +9,6 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct SimulationTaskStateMachine {
     snapshot: SimulationTaskSnapshot,
-    pending_failure: Option<String>,
 }
 
 impl SimulationTaskStateMachine {
@@ -128,8 +127,7 @@ impl SimulationTaskStateMachine {
         Some(self.emit(task_id))
     }
 
-    /// Release the task slot after the worker is reaped and its temporary
-    /// output is removed. Use [`Self::fail_cleanup_retryable`] if cleanup is blocked.
+    /// Release the task slot after the worker is reaped and best-effort cleanup runs.
     pub fn fail(&mut self, task_id: u64, message: String) -> Option<SimulationTaskEvent> {
         if self.snapshot.task_id != Some(task_id) || !self.is_active() {
             return None;
@@ -139,27 +137,7 @@ impl SimulationTaskStateMachine {
         Some(self.emit(task_id))
     }
 
-    /// Retain the task slot and the original failure until cleanup succeeds.
-    pub fn fail_cleanup_retryable(
-        &mut self,
-        task_id: u64,
-        failure_message: String,
-        cleanup_message: String,
-    ) -> Option<SimulationTaskEvent> {
-        if self.snapshot.task_id != Some(task_id) {
-            return None;
-        }
-        if self.is_active() {
-            self.pending_failure = Some(failure_message);
-            self.snapshot.status = SimulationStatus::Cancelling;
-        } else if self.pending_failure.is_none() {
-            return None;
-        }
-        self.cancel_retryable(task_id, cleanup_message)
-    }
-
-    /// Acceptance is irreversible. A retry clears the previous cleanup error
-    /// and keeps the same task and frozen worker readings.
+    /// Acceptance is irreversible and freezes the reported worker readings.
     pub fn request_cancel(&mut self, task_id: u64) -> Result<SimulationTaskEvent, DesktopError> {
         if self.snapshot.task_id != Some(task_id) {
             return Err(DesktopError::new(
@@ -167,9 +145,7 @@ impl SimulationTaskStateMachine {
                 "Simulation task is no longer current",
             ));
         }
-        if self.is_active() {
-            self.pending_failure = None;
-        } else if !(self.is_cancelling(task_id) && self.snapshot.cancel_retryable) {
+        if !self.is_active() {
             return Err(DesktopError::new(
                 DesktopErrorCode::Conflict,
                 "Simulation task cannot be cancelled in its current state",
@@ -177,46 +153,16 @@ impl SimulationTaskStateMachine {
         }
         self.snapshot.status = SimulationStatus::Cancelling;
         self.snapshot.message = None;
-        self.snapshot.cancel_retryable = false;
         Ok(self.emit(task_id))
     }
 
-    pub fn cancel_retryable(
-        &mut self,
-        task_id: u64,
-        message: String,
-    ) -> Option<SimulationTaskEvent> {
-        if !self.is_cancelling(task_id) || self.snapshot.cancel_retryable {
-            return None;
-        }
-        self.snapshot.message = Some(match &self.pending_failure {
-            Some(failure) => format!("{failure}\nCleanup must be retried. {message}"),
-            None => message,
-        });
-        self.snapshot.cancel_retryable = true;
-        Some(self.emit(task_id))
-    }
-
-    /// Records completed cleanup for a user cancellation.
+    /// Records completed cancellation after the worker stops and best-effort cleanup runs.
     pub fn cancelled(&mut self, task_id: u64) -> Option<SimulationTaskEvent> {
-        if self.pending_failure.is_some() {
-            return None;
-        }
-        self.finish_cleanup(task_id)
-    }
-
-    /// Settle to the original outcome after the worker stops and cleanup succeeds.
-    pub fn finish_cleanup(&mut self, task_id: u64) -> Option<SimulationTaskEvent> {
         if !self.is_cancelling(task_id) {
             return None;
         }
-        self.snapshot.message = self.pending_failure.take();
-        self.snapshot.status = if self.snapshot.message.is_some() {
-            SimulationStatus::Failed
-        } else {
-            SimulationStatus::Cancelled
-        };
-        self.snapshot.cancel_retryable = false;
+        self.snapshot.message = None;
+        self.snapshot.status = SimulationStatus::Cancelled;
         Some(self.emit(task_id))
     }
 

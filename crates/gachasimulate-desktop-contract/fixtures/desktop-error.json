@@ -1,4 +1,4 @@
 {
-  "code": "cleanupBlocked",
-  "message": "Worker cleanup timed out"
+  "code": "simulation",
+  "message": "Simulation worker exited unexpectedly"
 }

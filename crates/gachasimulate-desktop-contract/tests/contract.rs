@@ -12,7 +12,7 @@ const CANDIDATE: &str = include_str!("../fixtures/result-candidate-large-total.j
 const SAVE_REQUEST: &str = include_str!("../fixtures/save-result-fields-request.json");
 const SAVED_FIELDS: &str = include_str!("../fixtures/saved-result-fields.json");
 const ERROR: &str = include_str!("../fixtures/desktop-error.json");
-const EXPORT_REQUEST: &str = include_str!("../fixtures/export-preparation-request.json");
+const EXPORT_REQUEST: &str = include_str!("../fixtures/export-destination-request.json");
 const EXPORT_EVENTS: &str = include_str!("../fixtures/export-events.json");
 const EXPORT_ACK: &str = include_str!("../fixtures/export-frame-ack.json");
 
@@ -37,14 +37,14 @@ fn assert_unknown_fields_denied<T: DeserializeOwned + Debug>(value: Value, field
 
 #[test]
 fn export_fixtures_round_trip_and_deny_unknown_fields() {
-    let request: ExportPreparationRequest = round_trip(EXPORT_REQUEST);
+    let request: ExportDestinationRequest = round_trip(EXPORT_REQUEST);
     request.validate().unwrap();
     assert_eq!(request.formats, [ExportFormat::Mp4, ExportFormat::Png]);
-    assert_unknown_fields_denied::<ExportPreparationRequest>(
+    assert_unknown_fields_denied::<ExportDestinationRequest>(
         serde_json::from_str(EXPORT_REQUEST).unwrap(),
         "outputPath",
     );
-    assert!(serde_json::from_value::<ExportPreparationRequest>(json!([
+    assert!(serde_json::from_value::<ExportDestinationRequest>(json!([
         "session-42",
         ["png"],
         "result"
@@ -76,13 +76,13 @@ fn export_fixtures_round_trip_and_deny_unknown_fields() {
         .unwrap();
     assert_eq!(details.saved[0].format, ExportFormat::Mp4);
     assert_eq!(details.failed, [ExportFormat::Png]);
-    assert_eq!(details.cleanup_status, ExportCleanupStatus::Blocked);
+    assert_eq!(details.residual_files, [".export-42.partial.png"]);
 
     for malformed in [
         json!({"type":"progress","taskId":"export-42","stage":"rendering","completed":null}),
         json!({"type":"progress","taskId":"export-42","stage":"rendering","total":-1}),
-        json!({"type":"failed","taskId":"export-42","saved":[],"failed":[],"cleanupStatus":"clean","residualFiles":[]}),
-        json!({"type":"completed","taskId":"export-42","saved":[["mp4","result.mp4"]],"failed":[],"cleanupStatus":"clean","residualFiles":[]}),
+        json!({"type":"failed","taskId":"export-42","saved":[],"failed":[],"residualFiles":[]}),
+        json!({"type":"completed","taskId":"export-42","saved":[["mp4","result.mp4"]],"failed":[],"residualFiles":[]}),
     ] {
         assert!(serde_json::from_value::<DesktopExportEvent>(malformed).is_err());
     }
@@ -90,9 +90,6 @@ fn export_fixtures_round_trip_and_deny_unknown_fields() {
 
 #[test]
 fn export_requests_and_reconnect_snapshot_have_exact_wire_shapes() {
-    let _: ExportPreparationAccepted = round_trip(r#"{"reservationId":"reservation-42"}"#);
-    let _: ExportDestinationRequest = round_trip(r#"{"reservationId":"reservation-42"}"#);
-    let _: ExportOverwriteConfirmRequest = round_trip(r#"{"reservationId":"reservation-42"}"#);
     for json in [
         r#"{"status":"returned"}"#,
         r#"{"status":"overwriteRequired","files":["sample.png"]}"#,
@@ -125,44 +122,35 @@ fn export_requests_and_reconnect_snapshot_have_exact_wire_shapes() {
     let _: ExportTaskRequest = round_trip(r#"{"taskId":"export-42"}"#);
 
     let _: ExportCancelRequest = round_trip(r#"{"taskId":"export-42"}"#);
-    let _: ExportCancelRequest =
-        round_trip(r#"{"reservationId":"reservation-42","reason":"destinationReturned"}"#);
     for invalid in [
         json!(["export-42"]),
-        json!({"reservationId":"reservation-42"}),
+        json!({}),
         json!({"taskId":"export-42","reason":"cancelled"}),
-        json!({"taskId":"export-42","reservationId":"reservation-42","reason":"cancelled"}),
-        json!({"reservationId":"reservation-42","reason":"destination-returned"}),
+        json!({"reservationId":"reservation-42","reason":"destinationReturned"}),
     ] {
         assert!(serde_json::from_value::<ExportCancelRequest>(invalid).is_err());
     }
 
     let idle: ExportTaskSnapshot = round_trip(
         r#"{
-        "activeReservationId":null,"activeTaskId":null,"status":"idle","stage":null,
-        "progress":null,"cleanupBlocked":false,"residualFiles":[],"recentOpenableTaskId":null
+        "activeTaskId":null,"status":"idle","stage":null,
+        "progress":null,"recentOpenableTaskId":null
     }"#,
     );
     assert_eq!(idle, ExportTaskSnapshot::default());
     let active: ExportTaskSnapshot = round_trip(
         r#"{
-        "activeReservationId":null,"activeTaskId":"export-42","status":"running",
+        "activeTaskId":"export-42","status":"running",
         "stage":"rendering","progress":{"completed":58,"total":60,"pngWritten":true},
-        "cleanupBlocked":false,"residualFiles":[],"recentOpenableTaskId":"export-41"
+        "recentOpenableTaskId":"export-41"
     }"#,
     );
-    assert_eq!(
-        active.stage,
-        Some(ExportSnapshotStage::Task(ExportStage::Rendering))
-    );
+    assert_eq!(active.stage, Some(ExportStage::Rendering));
     let mut missing = serde_json::to_value(active).unwrap();
     let mut positional_progress = missing.clone();
     positional_progress["progress"] = json!([58, 60, true]);
     assert!(serde_json::from_value::<ExportTaskSnapshot>(positional_progress).is_err());
-    missing
-        .as_object_mut()
-        .unwrap()
-        .remove("activeReservationId");
+    missing.as_object_mut().unwrap().remove("activeTaskId");
     assert!(serde_json::from_value::<ExportTaskSnapshot>(missing).is_err());
 }
 
@@ -342,7 +330,7 @@ struct EventFixtures {
 struct CancelRace {
     before_cancel: [SimulationTaskEvent; 3],
     late_events: [SimulationTaskEvent; 2],
-    cancellation_events: [SimulationTaskEvent; 4],
+    cancellation_events: [SimulationTaskEvent; 2],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -361,7 +349,7 @@ struct Delivery {
 }
 
 #[test]
-fn cancellation_wins_before_commit_and_keeps_slot_through_cleanup_retry() {
+fn cancellation_wins_before_commit_and_releases_slot_when_cancelled() {
     let fixtures: EventFixtures = round_trip(EVENTS);
     let mut host = SimulationTaskStateMachine::new();
     let task = 41;
@@ -403,22 +391,14 @@ fn cancellation_wins_before_commit_and_keeps_slot_through_cleanup_retry() {
         host.start(42, 2).unwrap_err().code,
         DesktopErrorCode::Conflict
     );
-
-    let blocked: DesktopError = round_trip(ERROR);
-    assert_eq!(blocked.code, DesktopErrorCode::CleanupBlocked);
     assert_eq!(
-        host.cancel_retryable(task, blocked.message).unwrap(),
-        race.cancellation_events[1]
-    );
-    assert_eq!(
-        host.start(42, 2).unwrap_err().code,
+        host.request_cancel(task).unwrap_err().code,
         DesktopErrorCode::Conflict
     );
-    assert_eq!(
-        host.request_cancel(task).unwrap(),
-        race.cancellation_events[2]
-    );
-    assert_eq!(host.cancelled(task).unwrap(), race.cancellation_events[3]);
+
+    let error: DesktopError = round_trip(ERROR);
+    assert_eq!(error.code, DesktopErrorCode::Simulation);
+    assert_eq!(host.cancelled(task).unwrap(), race.cancellation_events[1]);
 
     let page = fixtures.page_switch;
     assert_eq!(host.start(42, 2).unwrap(), page.new_task_start);
@@ -452,52 +432,6 @@ fn cancellation_wins_before_commit_and_keeps_slot_through_cleanup_retry() {
 }
 
 #[test]
-fn failed_simulation_keeps_its_outcome_and_task_slot_through_cleanup_retries() {
-    let mut host = SimulationTaskStateMachine::new();
-    let task = 41;
-    let failure = "Simulation worker exited unsuccessfully";
-    host.start(task, 2).unwrap();
-    host.set_stage(task, SimulationStage::Simulating).unwrap();
-
-    let blocked = host
-        .fail_cleanup_retryable(task, failure.into(), "Worker cleanup timed out".into())
-        .unwrap();
-    assert_eq!(blocked.snapshot.status, SimulationStatus::Cancelling);
-    assert!(blocked.snapshot.cancel_retryable);
-    let message = blocked.snapshot.message.as_deref().unwrap();
-    assert!(message.contains(failure));
-    assert!(message.contains("Worker cleanup timed out"));
-    assert_eq!(host.snapshot().task_id, Some(task));
-    assert_eq!(
-        host.start(42, 2).unwrap_err().code,
-        DesktopErrorCode::Conflict
-    );
-    assert_eq!(host.cancelled(task), None);
-
-    let retry = host.request_cancel(task).unwrap();
-    assert_eq!(retry.snapshot.status, SimulationStatus::Cancelling);
-    assert!(!retry.snapshot.cancel_retryable);
-    assert_eq!(host.cancelled(task), None);
-    assert_eq!(host.finish_cleanup(42), None);
-    let blocked_again = host
-        .cancel_retryable(task, "File is still locked".into())
-        .unwrap();
-    assert!(blocked_again.snapshot.cancel_retryable);
-    assert!(blocked_again.snapshot.message.unwrap().contains(failure));
-    host.request_cancel(task).unwrap();
-
-    let failed = host.finish_cleanup(task).unwrap();
-    assert_eq!(failed.snapshot.status, SimulationStatus::Failed);
-    assert_eq!(failed.snapshot.message.as_deref(), Some(failure));
-    assert!(!failed.snapshot.cancel_retryable);
-    assert_eq!(host.finish_cleanup(task), None);
-    assert_eq!(
-        host.start(42, 2).unwrap().snapshot.status,
-        SimulationStatus::Starting
-    );
-}
-
-#[test]
 fn candidate_uses_published_analysis_and_per_session_display_contract() {
     let candidate: ResultCandidateSession = round_trip(CANDIDATE);
     let expected: Analysis =
@@ -525,14 +459,11 @@ fn candidate_uses_published_analysis_and_per_session_display_contract() {
         reply.active_session_id.as_deref(),
         Some(confirmation.session_id.as_str())
     );
-    let discard: DiscardResultDraftRequest = round_trip(r#"{"sessionId":"session-42"}"#);
-    assert_eq!(discard.session_id, confirmation.session_id);
     assert_unknown_fields_denied::<SaveResultFieldsRequest>(
         serde_json::from_str(SAVE_REQUEST).unwrap(),
         "path",
     );
     assert!(serde_json::from_value::<ConfirmResultSessionRequest>(json!(["session-42"])).is_err());
-    assert!(serde_json::from_value::<DiscardResultDraftRequest>(json!(["session-42"])).is_err());
     assert!(serde_json::from_value::<SaveResultFieldsRequest>(json!([
         "session-42",
         ["t", "g", "n", "", "", ""]

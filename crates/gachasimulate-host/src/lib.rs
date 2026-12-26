@@ -58,8 +58,8 @@ impl HostConfig {
             results_dir: results_dir.into(),
             worker_binary_path: worker_binary_path.into(),
             event_sink,
-            cooperative_cancel_timeout: Duration::from_secs(3),
-            force_kill_timeout: Duration::from_secs(3),
+            cooperative_cancel_timeout: Duration::from_millis(1500),
+            force_kill_timeout: Duration::from_millis(1500),
             worker_killer: Arc::new(Child::kill),
             opener: None,
             ffmpeg_binary_path: None,
@@ -85,15 +85,11 @@ impl DesktopHost {
             .map_err(|error| desktop_error(DesktopErrorCode::Io, error))?;
         config.worker_binary_path = std::path::absolute(&config.worker_binary_path)
             .map_err(|error| desktop_error(DesktopErrorCode::Io, error))?;
+        files::cleanup_stale_temp_gsr(&config.results_dir);
         let config = Arc::new(config);
-        let files = Arc::new(Mutex::new(files::ResultFiles::default()));
-        let simulation = SimulationHost::new(config.clone(), config_snapshots, files.clone())
+        let simulation = SimulationHost::new(config.clone(), config_snapshots)
             .map_err(|error| desktop_error(DesktopErrorCode::Internal, error))?;
-        let results = Arc::new(ResultSessionHost::new(
-            config.clone(),
-            simulation.clone(),
-            files,
-        ));
+        let results = Arc::new(ResultSessionHost::new(config.clone(), simulation.clone()));
         let export = ExportHost::new(
             results.clone(),
             ExportHostOptions {
@@ -149,40 +145,14 @@ impl DesktopHost {
         opener(target)
     }
 
-    pub fn shutdown(&self) -> Result<(), DesktopError> {
+    pub fn shutdown(&self) {
         let _shutdown = self.shutdown_gate.lock().unwrap();
         self.export.begin_shutdown();
-        self.shutdown_components(None)
-    }
-
-    pub fn allow_exit_from_cleanup_blocked(&self, task_id: &str) -> Result<(), DesktopError> {
-        let _shutdown = self.shutdown_gate.lock().unwrap();
-        self.export.authorize_blocked_exit(task_id)?;
-        self.shutdown_components(Some(task_id))
-    }
-
-    fn shutdown_components(&self, allow_blocked_export: Option<&str>) -> Result<(), DesktopError> {
         self.results.begin_shutdown();
         self.simulation.begin_shutdown();
-        let errors: Vec<_> = [
-            self.export.finish_shutdown(allow_blocked_export),
-            self.results.finish_shutdown(),
-            self.simulation.finish_shutdown(),
-        ]
-        .into_iter()
-        .filter_map(Result::err)
-        .map(|error| error.message)
-        .collect();
-        if errors.is_empty() {
-            return Ok(());
-        }
-        self.simulation.resume_after_shutdown_error();
-        self.results.resume_after_shutdown_error();
-        self.export.resume_after_shutdown_error();
-        Err(DesktopError::new(
-            DesktopErrorCode::CleanupBlocked,
-            errors.join("\n"),
-        ))
+        self.export.finish_shutdown();
+        self.results.finish_shutdown();
+        self.simulation.finish_shutdown();
     }
 }
 

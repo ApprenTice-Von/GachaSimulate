@@ -26,7 +26,6 @@ export type TauriResultSessionState = Readonly<{
   preview: CurveViewModel | null;
   loading: boolean;
   saving: boolean;
-  discarding: boolean;
   status?: string;
   load_status?: string;
   load_error: string | null;
@@ -81,7 +80,6 @@ export class TauriResultSessionController {
     preview: null,
     loading: false,
     saving: false,
-    discarding: false,
     load_error: null,
     save_error: null,
   };
@@ -93,7 +91,6 @@ export class TauriResultSessionController {
       | "openSimulationResult"
       | "confirmResultSession"
       | "saveResultFields"
-      | "discardResultDraft"
     >,
   ) {}
 
@@ -122,7 +119,6 @@ export class TauriResultSessionController {
   private load_candidate(
     load: () => Promise<ResultCandidateSession | null>,
   ): Promise<boolean> {
-    if (this.state.discarding) return Promise.resolve(false);
     if (this.loading) return this.loading;
     const request = ++this.load_id;
     this.update({
@@ -203,12 +199,7 @@ export class TauriResultSessionController {
 
   change_field = (key: keyof DisplayFields, value: string): void => {
     const session = this.session;
-    if (
-      !session ||
-      this.state.loading ||
-      this.state.discarding ||
-      session.draft[key] === value
-    ) {
+    if (!session || this.state.loading || session.draft[key] === value) {
       return;
     }
     session.draft = { ...session.draft, [key]: value };
@@ -222,50 +213,30 @@ export class TauriResultSessionController {
     });
   };
 
-  discard_draft = async (): Promise<boolean> => {
+  discard_draft = (): boolean => {
     const session = this.session;
-    if (
-      !session ||
-      session.pending ||
-      this.state.loading ||
-      this.state.discarding
-    ) {
+    if (!session || session.pending || this.state.loading) {
       return false;
     }
-    this.update({ discarding: true });
-    try {
-      if (session.error) {
-        await this.client.discardResultDraft({
-          sessionId: session.result.sessionId,
-        });
-      }
-      session.draft = session.result.fields;
-      session.revision += 1;
-      session.error = null;
-      this.update({
-        draft: session.draft,
-        preview: this.state.model,
-        save_error: null,
-        load_error: null,
-        load_status: undefined,
-        status: "已放弃未保存更改。",
-      });
-      return true;
-    } catch (reason) {
-      this.update({
-        save_error: `无法放弃更改。${toDesktopError(reason).message}`,
-      });
-      return false;
-    } finally {
-      this.update({ discarding: false });
-    }
+    session.draft = session.result.fields;
+    session.revision += 1;
+    session.error = null;
+    this.update({
+      draft: session.draft,
+      preview: this.state.model,
+      save_error: null,
+      load_error: null,
+      load_status: undefined,
+      status: "已放弃未保存更改。",
+    });
+    return true;
   };
 
-  discard_failed_draft = (): Promise<boolean> => this.discard_draft();
+  discard_failed_draft = (): boolean => this.discard_draft();
 
   save = (): Promise<void> => {
     const session = this.session;
-    if (!session || this.state.discarding) return Promise.resolve();
+    if (!session) return Promise.resolve();
     if (session.pending && session.enqueued_revision === session.revision) {
       return session.queue;
     }
@@ -362,8 +333,7 @@ export class TauriResultSessionController {
         !session ||
         this.session !== session ||
         session.result.sessionId !== sessionId ||
-        this.state.loading ||
-        this.state.discarding
+        this.state.loading
       ) {
         throw new Error("result session has changed; please export again");
       }

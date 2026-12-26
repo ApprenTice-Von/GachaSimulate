@@ -20,7 +20,6 @@ fn reply(status: u16, headers: &[(&str, &str)], body: &[u8]) -> Reply {
 struct Http {
     replies: RefCell<VecDeque<Reply>>,
     urls: RefCell<Vec<String>>,
-    waits: RefCell<Vec<Duration>>,
 }
 
 impl Http {
@@ -43,7 +42,6 @@ impl Http {
         same_origin_redirects: bool,
     ) -> Result<(Vec<u8>, String), DesktopError> {
         let start = Instant::now();
-        let elapsed = Cell::new(Duration::ZERO);
         download_with(
             url,
             limit,
@@ -56,12 +54,7 @@ impl Http {
                     .pop_front()
                     .expect("unexpected HTTP request"))
             },
-            || start + elapsed.get(),
-            || SystemTime::UNIX_EPOCH + Duration::from_secs(1_000),
-            |duration| {
-                elapsed.set(elapsed.get() + duration);
-                self.waits.borrow_mut().push(duration);
-            },
+            || start,
         )
     }
 }
@@ -116,46 +109,14 @@ fn accepts_five_relative_redirects_and_rejects_a_sixth() {
 }
 
 #[test]
-fn applies_retry_after_in_seconds_or_dates_and_retries_at_most_once() {
-    let date =
-        |seconds| httpdate::fmt_http_date(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
-    for (header, expected) in [
-        ("29", 29),
-        (&date(1_029), 29),
-        (&date(999), 0),
-        ("garbage", 1),
-    ] {
-        let http = Http::new([
-            reply(429, &[("retry-after", header)], b"ignored"),
-            reply(200, &[], b"ok"),
-        ]);
-        assert_eq!(http.download(INDEX, 2).unwrap(), b"ok");
-        assert_eq!(&*http.urls.borrow(), &[INDEX, INDEX]);
-        assert_eq!(&*http.waits.borrow(), &[Duration::from_secs(expected)]);
-    }
-    for header in ["31", &date(1_031), "9999999999999999999999999999999"] {
-        let http = Http::new([reply(429, &[("retry-after", header)], b"")]);
-        assert!(http
-            .download(INDEX, 2)
-            .unwrap_err()
-            .message
-            .contains("exceeds 30 seconds"));
-        assert_eq!(http.urls.borrow().len(), 1);
-        assert!(http.waits.borrow().is_empty());
-    }
-    let rate_limited = || reply(429, &[("retry-after", "0")], b"");
-    let http = Http::new([
-        rate_limited(),
-        reply(301, &[("location", "next")], b""),
-        rate_limited(),
-    ]);
+fn fails_directly_on_http_429_without_retrying() {
+    let http = Http::new([reply(429, &[("retry-after", "1")], b"rate limited")]);
     assert!(http
-        .download(INDEX, 2)
+        .download(INDEX, 16)
         .unwrap_err()
         .message
         .contains("HTTP 429"));
-    assert_eq!(http.urls.borrow().len(), 3);
-    assert_eq!(&*http.waits.borrow(), &[Duration::ZERO]);
+    assert_eq!(&*http.urls.borrow(), &[INDEX]);
 }
 
 #[test]
@@ -182,8 +143,6 @@ fn rejects_non_success_and_bounds_body_reads_to_limit_plus_one() {
         false,
         |_, _| Ok(Response::new(EndlessBody(&read))),
         Instant::now,
-        SystemTime::now,
-        |_| panic!("unexpected retry"),
     )
     .unwrap_err();
     assert!(error.message.contains("exceeds 16 bytes"));
@@ -216,7 +175,7 @@ fn rejects_each_cross_origin_package_redirect_before_requesting_it() {
 }
 
 #[test]
-fn header_redirect_and_retry_hops_share_the_same_deadline() {
+fn redirect_hops_share_the_same_deadline() {
     let start = Instant::now();
     let elapsed = Cell::new(Duration::ZERO);
     let requests = RefCell::new(Vec::new());
@@ -229,14 +188,10 @@ fn header_redirect_and_retry_hops_share_the_same_deadline() {
             requests.push(remaining);
             Ok(match requests.len() {
                 1 => {
-                    elapsed.set(Duration::from_secs(8));
+                    elapsed.set(Duration::from_secs(12));
                     reply(302, &[("location", "next")], b"")
                 }
                 2 => {
-                    elapsed.set(Duration::from_secs(10));
-                    reply(429, &[("retry-after", "5")], b"")
-                }
-                3 => {
                     elapsed.set(CONFIG_DOWNLOAD_TIMEOUT);
                     reply(302, &[("location", "late")], b"")
                 }
@@ -244,34 +199,10 @@ fn header_redirect_and_retry_hops_share_the_same_deadline() {
             })
         },
         || start + elapsed.get(),
-        SystemTime::now,
-        |delay| elapsed.set(elapsed.get() + delay),
     )
     .unwrap_err();
     assert!(error.message.contains("timed out"));
-    assert_eq!(requests.into_inner(), [30, 22, 15].map(Duration::from_secs));
-}
-
-#[test]
-fn refuses_retry_after_that_consumes_the_remaining_deadline() {
-    for retry_after in ["20", "21"] {
-        let start = Instant::now();
-        let elapsed = Cell::new(Duration::ZERO);
-        let error = download_with(
-            INDEX,
-            8,
-            false,
-            |_, _| {
-                elapsed.set(Duration::from_secs(10));
-                Ok(reply(429, &[("retry-after", retry_after)], b""))
-            },
-            || start + elapsed.get(),
-            SystemTime::now,
-            |_| panic!("Retry-After would exhaust the deadline"),
-        )
-        .unwrap_err();
-        assert!(error.message.contains("timed out"));
-    }
+    assert_eq!(requests.into_inner(), [30, 18].map(Duration::from_secs));
 }
 
 #[test]
@@ -295,8 +226,6 @@ fn deadline_expires_during_body_reads_even_after_successful_headers() {
             Ok(Response::new(SlowBody(&elapsed)))
         },
         || start + elapsed.get(),
-        SystemTime::now,
-        |_| panic!("unexpected retry"),
     )
     .unwrap_err();
     assert!(error.message.contains("timed out"));

@@ -5,9 +5,10 @@ use std::{
 };
 
 use gachasimulate_gsr::{
-    analyze_gsr_file, analyze_gsr_reader, Analysis, AnalysisValidationError, GsrError,
-    GsrHeaderMeta, GSR_CHUNK_HEADER_BYTES, GSR_HEADER_BYTES, GSR_RECORD_BYTES, GSR_TRAILER_BYTES,
-    MAX_ANALYSIS_JSON_BYTES, MAX_STRING_BYTES,
+    analyze_gsr_file, analyze_gsr_file_with_json, analyze_gsr_reader, analyze_gsr_reader_with_json,
+    Analysis, AnalysisValidationError, GsrError, GsrHeaderMeta, GSR_CHUNK_HEADER_BYTES,
+    GSR_HEADER_BYTES, GSR_RECORD_BYTES, GSR_TRAILER_BYTES, MAX_ANALYSIS_JSON_BYTES,
+    MAX_STRING_BYTES,
 };
 
 use super::{chunk, share, write, TempFile, LARGE_TOTAL};
@@ -119,8 +120,10 @@ fn duplicate_tail_after_distinct_ten_digit_values_stops_before_tail() {
 #[test]
 fn accepts_a_compact_analysis_between_63_and_64_mib() {
     let mut stream = GeneratedGsr::new(1_890_003);
-    let mut analysis = analyze_gsr_reader(&mut stream).unwrap();
+    let (mut analysis, json_bytes) = analyze_gsr_reader_with_json(&mut stream).unwrap();
     assert_eq!(analysis.values.len() as u64, stream.runs);
+    assert!(json_bytes.len() > 63 * 1024 * 1024);
+    assert!(json_bytes.len() <= MAX_ANALYSIS_JSON_BYTES);
     assert_eq!(stream.bytes_read, stream.file_size());
     assert!(stream.trailer_emitted);
     assert!(stream.eof_checked);
@@ -133,6 +136,41 @@ fn accepts_a_compact_analysis_between_63_and_64_mib() {
             limit: MAX_ANALYSIS_JSON_BYTES
         })
     ));
+}
+
+#[test]
+fn rejects_post_stream_compact_json_over_64_mib() {
+    // 1.95M distinct values pass the streaming lower-bound estimate (~39 MiB),
+    // but the actual serialized compact JSON exceeds 64 MiB and must be caught
+    // in the single-pass bounded JSON serialization step.
+    let mut stream = GeneratedGsr::new(1_950_000);
+    assert!(matches!(
+        analyze_gsr_reader_with_json(&mut stream),
+        Err(GsrError::AnalysisJsonSizeExceeded {
+            limit: MAX_ANALYSIS_JSON_BYTES
+        })
+    ));
+    assert!(stream.eof_checked);
+}
+
+#[test]
+fn analyze_gsr_file_with_json_matches_expected_compact_json() {
+    let meta = GsrHeaderMeta {
+        total_runs: 2,
+        seed: 42,
+        result_item_id: "draw_count".into(),
+        result_item_name: "抽数".into(),
+        reasons: vec!["done".into()],
+    };
+    let path = TempFile::new();
+    write(path.path(), &meta, &[chunk(0, &[(1, 0), (2, 0)])]);
+    let (analysis, json_bytes) = analyze_gsr_file_with_json(path.path()).unwrap();
+    assert_eq!(analysis, analyze_gsr_file(path.path()).unwrap());
+    assert_eq!(json_bytes, analysis.to_bounded_json_bytes().unwrap());
+    assert_eq!(
+        std::str::from_utf8(&json_bytes).unwrap(),
+        r#"{"result_item":{"id":"draw_count","name":"抽数"},"totals":{"runs":"2","result":"3"},"values":["1","2"],"cumulative":[0.5,1.0],"statistic":{"P5":"1","P25":"1","P50":"1","P75":"1","P95":"1","MIN":"1","MEAN":"1","MEAN_LEVEL":0.5,"MAX":"2"},"termination_reason":[{"reason":"done","proportion":100}]}"#
+    );
 }
 
 #[test]

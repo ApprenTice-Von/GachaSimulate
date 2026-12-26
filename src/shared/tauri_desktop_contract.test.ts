@@ -114,7 +114,7 @@ test("cancel freezes readings and suppresses late success before and after accep
   const { beforeCancel, lateEvents, cancellationEvents } = eventFixtures();
   const tracker = new SimulationClientTracker();
   const [started, ...progress] = beforeCancel;
-  const [acceptance, retryable, retry, cancelled] = cancellationEvents;
+  const [acceptance, cancelled] = cancellationEvents;
   assert.equal(tracker.reconcile(started.snapshot), true);
   for (const event of progress) assert.equal(tracker.applyEvent(event), true);
   const request: DesktopArgs<"cancel_simulation"> = {
@@ -131,18 +131,12 @@ test("cancel freezes readings and suppresses late success before and after accep
   assert.equal(tracker.snapshot.status, "cancelling");
   assert.equal(tracker.applyEvent(lateEvents[1]), false);
   assert.equal(tracker.requestCancel(), null);
-  assert.equal(tracker.applyEvent(retryable), true);
   const error = fixture<DesktopError>("desktop-error.json");
-  assert.equal(error.code, "cleanupBlocked");
-  assert.equal(error.message, tracker.snapshot.message);
-  assert.equal(tracker.snapshot.cancelRetryable, true);
-  assert.deepEqual(tracker.requestCancel(), request.request);
-  assert.equal(tracker.applyEvent(retry), true);
+  assert.equal(error.code, "simulation");
   assert.equal(tracker.applyEvent(cancelled), true);
   assert.equal(tracker.snapshot.status, "cancelled");
   assert.equal(tracker.snapshot.completedRuns, 1);
   assert.equal(tracker.snapshot.totalResult, null);
-  assert.equal(tracker.snapshot.cancelRetryable, false);
 });
 
 test("a cancel rejected after host completion can reconcile to the committed result", () => {
@@ -155,49 +149,6 @@ test("a cancel rejected after host completion can reconcile to the committed res
   assert.equal(tracker.reconcileAfterCancel(completed.snapshot), true);
   assert.equal(tracker.snapshot.status, "completed");
   assert.equal(tracker.snapshot.totalResult, "9007199254740993");
-});
-
-test("a cleanup retry settles to the original simulation failure", () => {
-  const { beforeCancel, cancellationEvents, lateEvents } = eventFixtures();
-  const tracker = new SimulationClientTracker();
-  const running = beforeCancel.at(-1)!.snapshot;
-  const [, blocked, retry, finished] = cancellationEvents;
-  const failure = "Simulation worker exited unsuccessfully";
-
-  tracker.reconcile(running);
-  assert.equal(
-    tracker.applyEvent({
-      ...blocked,
-      snapshot: {
-        ...blocked.snapshot,
-        message: `${failure}\nCleanup must be retried. Worker cleanup timed out`,
-      },
-    }),
-    true,
-  );
-  assert.equal(tracker.snapshot.status, "cancelling");
-  assert.equal(tracker.snapshot.taskId, running.taskId);
-  assert.equal(tracker.snapshot.cancelRetryable, true);
-  assert.deepEqual(tracker.requestCancel(), { taskId: running.taskId });
-  assert.equal(tracker.requestCancel(), null);
-  const completed = lateEvents.at(-1)!;
-  assert.equal(
-    tracker.applyEvent({
-      ...completed,
-      seq: retry.seq,
-      snapshot: { ...completed.snapshot, seq: retry.seq },
-    }),
-    false,
-  );
-
-  const failed = {
-    ...finished.snapshot,
-    status: "failed" as const,
-    message: failure,
-  };
-  assert.equal(tracker.applyEvent({ ...finished, snapshot: failed }), true);
-  assert.equal(tracker.reconcileAfterCancel(retry.snapshot), false);
-  assert.deepEqual(tracker.snapshot, failed);
 });
 
 test("a remount reconciles from host state and rejects stale IDs and replayed sequence numbers", () => {
@@ -266,7 +217,6 @@ test("a terminal failure event arriving before the cancel reply is replayed afte
     seq: 10,
     status: "cancelling" as const,
     message: null,
-    cancelRetryable: false,
   };
   const failedAfterCleanup = {
     taskId: 41,

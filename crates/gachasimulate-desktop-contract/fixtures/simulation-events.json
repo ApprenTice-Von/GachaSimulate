@@ -13,8 +13,7 @@
           "totalRuns": 2,
           "totalResult": null,
           "resultFilename": null,
-          "message": null,
-          "cancelRetryable": false
+          "message": null
         }
       },
       {
@@ -29,8 +28,7 @@
           "totalRuns": 2,
           "totalResult": null,
           "resultFilename": null,
-          "message": null,
-          "cancelRetryable": false
+          "message": null
         }
       },
       {
@@ -45,8 +43,7 @@
           "totalRuns": 2,
           "totalResult": null,
           "resultFilename": null,
-          "message": null,
-          "cancelRetryable": false
+          "message": null
         }
       }
     ],
@@ -63,8 +60,7 @@
           "totalRuns": 2,
           "totalResult": null,
           "resultFilename": null,
-          "message": null,
-          "cancelRetryable": false
+          "message": null
         }
       },
       {
@@ -79,8 +75,7 @@
           "totalRuns": 2,
           "totalResult": "9007199254740993",
           "resultFilename": "fixed-example.gsr",
-          "message": null,
-          "cancelRetryable": false
+          "message": null
         }
       }
     ],
@@ -97,8 +92,7 @@
           "totalRuns": 2,
           "totalResult": null,
           "resultFilename": null,
-          "message": null,
-          "cancelRetryable": false
+          "message": null
         }
       },
       {
@@ -107,46 +101,13 @@
         "snapshot": {
           "taskId": 41,
           "seq": 5,
-          "status": "cancelling",
-          "stage": "simulating",
-          "completedRuns": 1,
-          "totalRuns": 2,
-          "totalResult": null,
-          "resultFilename": null,
-          "message": "Worker cleanup timed out",
-          "cancelRetryable": true
-        }
-      },
-      {
-        "taskId": 41,
-        "seq": 6,
-        "snapshot": {
-          "taskId": 41,
-          "seq": 6,
-          "status": "cancelling",
-          "stage": "simulating",
-          "completedRuns": 1,
-          "totalRuns": 2,
-          "totalResult": null,
-          "resultFilename": null,
-          "message": null,
-          "cancelRetryable": false
-        }
-      },
-      {
-        "taskId": 41,
-        "seq": 7,
-        "snapshot": {
-          "taskId": 41,
-          "seq": 7,
           "status": "cancelled",
           "stage": "simulating",
           "completedRuns": 1,
           "totalRuns": 2,
           "totalResult": null,
           "resultFilename": null,
-          "message": null,
-          "cancelRetryable": false
+          "message": null
         }
       }
     ]
@@ -154,48 +115,117 @@
   "pageSwitch": {
     "newTaskStart": {
       "taskId": 42,
-      "seq": 8,
+      "seq": 6,
       "snapshot": {
         "taskId": 42,
-        "seq": 8,
+        "seq": 6,
         "status": "starting",
         "stage": "loadingConfig",
         "completedRuns": 0,
         "totalRuns": 2,
         "totalResult": null,
         "resultFilename": null,
-        "message": null,
-        "cancelRetryable": false
+        "message": null
       }
     },
     "snapshot": {
       "taskId": 42,
-      "seq": 9,
+      "seq": 7,
       "status": "running",
       "stage": "simulating",
       "completedRuns": 0,
       "totalRuns": 2,
       "totalResult": null,
       "resultFilename": null,
-      "message": null,
-      "cancelRetryable": false
+      "message": null
     },
     "deliveries": [
       {
         "event": {
           "taskId": 41,
-          "seq": 10,
+          "seq": 8,
           "snapshot": {
             "taskId": 41,
-            "seq": 10,
+            "seq": 8,
             "status": "running",
             "stage": "simulating",
             "completedRuns": 2,
             "totalRuns": 2,
             "totalResult": null,
             "resultFilename": null,
-            "message": null,
-            "cancelRetryable": false
+            "message": null
+          }
+        },
+        "applied": false
+      },
+      {
+        "event": {
+          "taskId": 42,
+          "seq": 7,
+          "snapshot": {
+            "taskId": 42,
+            "seq": 7,
+            "status": "running",
+            "stage": "simulating",
+            "completedRuns": 0,
+            "totalRuns": 2,
+            "totalResult": null,
+            "resultFilename": null,
+            "message": null
+          }
+        },
+        "applied": false
+      },
+      {
+        "event": {
+          "taskId": 42,
+          "seq": 8,
+          "snapshot": {
+            "taskId": 42,
+            "seq": 8,
+            "status": "running",
+            "stage": "simulating",
+            "completedRuns": 1,
+            "totalRuns": 2,
+            "totalResult": null,
+            "resultFilename": null,
+            "message": null
+          }
+        },
+        "applied": true
+      },
+      {
+        "event": {
+          "taskId": 42,
+          "seq": 6,
+          "snapshot": {
+            "taskId": 42,
+            "seq": 6,
+            "status": "starting",
+            "stage": "loadingConfig",
+            "completedRuns": 0,
+            "totalRuns": 2,
+            "totalResult": null,
+            "resultFilename": null,
+            "message": null
+          }
+        },
+        "applied": false
+      },
+      {
+        "event": {
+          "taskId": 42,
+          "seq": 8,
+          "snapshot": {
+            "taskId": 42,
+            "seq": 8,
+            "status": "running",
+            "stage": "simulating",
+            "completedRuns": 1,
+            "totalRuns": 2,
+            "totalResult": null,
+            "resultFilename": null,
+            "message": null
           }
         },
         "applied": false
@@ -207,90 +237,13 @@
           "snapshot": {
             "taskId": 42,
             "seq": 9,
-            "status": "running",
-            "stage": "simulating",
-            "completedRuns": 0,
-            "totalRuns": 2,
-            "totalResult": null,
-            "resultFilename": null,
-            "message": null,
-            "cancelRetryable": false
-          }
-        },
-        "applied": false
-      },
-      {
-        "event": {
-          "taskId": 42,
-          "seq": 10,
-          "snapshot": {
-            "taskId": 42,
-            "seq": 10,
-            "status": "running",
-            "stage": "simulating",
-            "completedRuns": 1,
-            "totalRuns": 2,
-            "totalResult": null,
-            "resultFilename": null,
-            "message": null,
-            "cancelRetryable": false
-          }
-        },
-        "applied": true
-      },
-      {
-        "event": {
-          "taskId": 42,
-          "seq": 8,
-          "snapshot": {
-            "taskId": 42,
-            "seq": 8,
-            "status": "starting",
-            "stage": "loadingConfig",
-            "completedRuns": 0,
-            "totalRuns": 2,
-            "totalResult": null,
-            "resultFilename": null,
-            "message": null,
-            "cancelRetryable": false
-          }
-        },
-        "applied": false
-      },
-      {
-        "event": {
-          "taskId": 42,
-          "seq": 10,
-          "snapshot": {
-            "taskId": 42,
-            "seq": 10,
-            "status": "running",
-            "stage": "simulating",
-            "completedRuns": 1,
-            "totalRuns": 2,
-            "totalResult": null,
-            "resultFilename": null,
-            "message": null,
-            "cancelRetryable": false
-          }
-        },
-        "applied": false
-      },
-      {
-        "event": {
-          "taskId": 42,
-          "seq": 11,
-          "snapshot": {
-            "taskId": 42,
-            "seq": 11,
             "status": "saving",
             "stage": "saving",
             "completedRuns": 1,
             "totalRuns": 2,
             "totalResult": null,
             "resultFilename": null,
-            "message": null,
-            "cancelRetryable": false
+            "message": null
           }
         },
         "applied": true
@@ -298,18 +251,17 @@
       {
         "event": {
           "taskId": 42,
-          "seq": 12,
+          "seq": 10,
           "snapshot": {
             "taskId": 42,
-            "seq": 12,
+            "seq": 10,
             "status": "completed",
             "stage": "saving",
             "completedRuns": 2,
             "totalRuns": 2,
             "totalResult": "9007199254740993",
             "resultFilename": "fixed-example.gsr",
-            "message": null,
-            "cancelRetryable": false
+            "message": null
           }
         },
         "applied": true

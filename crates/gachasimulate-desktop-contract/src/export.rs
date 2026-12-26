@@ -31,13 +31,6 @@ pub enum ExportStage {
     Finalizing,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ExportPreparationStage {
-    BuildingSnapshot,
-    AwaitingDestination,
-}
-
 // Keep the same object-only deserialization as the simulation commands.
 macro_rules! export_object {
     ($(#[$meta:meta])* $name:ident { $($(#[$attr:meta])* $field:ident : $ty:ty),+ $(,)? }) => {
@@ -63,13 +56,13 @@ macro_rules! export_object {
     };
 }
 
-export_object!(ExportPreparationRequest {
+export_object!(ExportDestinationRequest {
     session_id: String,
     formats: Vec<ExportFormat>,
     base_name: String,
 });
 
-impl ExportPreparationRequest {
+impl ExportDestinationRequest {
     pub fn validate(&self) -> Result<(), DesktopError> {
         if self.session_id.is_empty() {
             return Err(DesktopError::invalid_request("invalid result session id"));
@@ -78,14 +71,6 @@ impl ExportPreparationRequest {
         validate_export_base_name(&self.base_name)
     }
 }
-
-export_object!(ExportPreparationAccepted {
-    reservation_id: String,
-});
-
-export_object!(ExportDestinationRequest {
-    reservation_id: String,
-});
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -99,10 +84,6 @@ pub enum ExportDestinationSelection {
     OverwriteRequired { files: Vec<String> },
     Started { task_id: String },
 }
-
-export_object!(ExportOverwriteConfirmRequest {
-    reservation_id: String,
-});
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -132,39 +113,13 @@ export_object!(ExportFailRequest {
     task_id: String,
     message: String,
 });
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ExportCancelReason {
-    Cancelled,
-    DestinationReturned,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
-pub enum ExportCancelRequest {
-    Reservation {
-        reservation_id: String,
-        reason: ExportCancelReason,
-    },
-    Task {
-        task_id: String,
-    },
-}
-
+export_object!(ExportCancelRequest { task_id: String });
 export_object!(ExportTaskRequest { task_id: String });
 
 export_object!(ExportArtifact {
     format: ExportFormat,
     file_name: String,
 });
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ExportCleanupStatus {
-    Clean,
-    Blocked,
-}
 
 // Optional event fields are omitted on the wire. A present field has its declared type.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -179,7 +134,6 @@ pub struct ExportTerminalDetails {
     pub task_id: String,
     pub saved: Vec<ExportArtifact>,
     pub failed: Vec<ExportFormat>,
-    pub cleanup_status: ExportCleanupStatus,
     pub residual_files: Vec<String>,
     #[serde(
         default,
@@ -197,23 +151,7 @@ pub struct ExportTerminalDetails {
     deny_unknown_fields
 )]
 pub enum DesktopExportEvent {
-    PreparationStatus {
-        reservation_id: String,
-        stage: ExportPreparationStage,
-    },
-    PreparationReady {
-        reservation_id: String,
-    },
-    PreparationCancelled {
-        reservation_id: String,
-        reason: ExportCancelReason,
-    },
-    PreparationFailed {
-        reservation_id: String,
-        message: String,
-    },
     Started {
-        reservation_id: String,
         task_id: String,
         formats: Vec<ExportFormat>,
         base_name: String,
@@ -268,17 +206,6 @@ pub enum DesktopExportEvent {
         #[serde(flatten)]
         details: ExportTerminalDetails,
     },
-    CleanupRetrying {
-        task_id: String,
-    },
-    CleanupFailed {
-        task_id: String,
-        message: String,
-        residual_files: Vec<String>,
-    },
-    CleanupCompleted {
-        task_id: String,
-    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,20 +213,11 @@ pub enum DesktopExportEvent {
 pub enum ExportTaskStatus {
     #[default]
     Idle,
-    Preparing,
     Running,
     Cancelling,
     Completed,
     Cancelled,
     Failed,
-    CleanupBlocked,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ExportSnapshotStage {
-    Preparation(ExportPreparationStage),
-    Task(ExportStage),
 }
 
 export_object!(#[derive(Default)] ExportTaskProgress {
@@ -345,16 +263,12 @@ export_object!(
   #[derive(Default)]
   ExportTaskSnapshot {
     #[serde(deserialize_with = "Option::deserialize")]
-    active_reservation_id: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
     active_task_id: Option<String>,
     status: ExportTaskStatus,
     #[serde(deserialize_with = "Option::deserialize")]
-    stage: Option<ExportSnapshotStage>,
+    stage: Option<ExportStage>,
     #[serde(deserialize_with = "Option::deserialize")]
     progress: Option<ExportTaskProgress>,
-    cleanup_blocked: bool,
-    residual_files: Vec<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     recent_openable_task_id: Option<String>,
   }

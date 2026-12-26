@@ -28,7 +28,7 @@ function isCancelSettledForPending(
   return (
     snapshot.status === "cancelled" ||
     snapshot.status === "failed" ||
-    (snapshot.status === "cancelling" && !snapshot.cancelRetryable)
+    snapshot.status === "cancelling"
   );
 }
 

@@ -1,11 +1,6 @@
 use std::{
-    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Weak,
-    },
 };
 
 pub(crate) fn unique_id() -> io::Result<String> {
@@ -35,67 +30,39 @@ pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Serialize GSR replacement with sidecar reads and commits. Result sessions
-/// pin the revision they analyzed so they cannot attach edits to an overwrite.
-#[derive(Default)]
-pub(crate) struct ResultFiles {
-    revisions: HashMap<PathBuf, Weak<AtomicBool>>,
+/// Replaces the target GSR file atomically and removes any stale sidecar.
+pub(crate) fn replace_gsr(temp: &Path, final_path: &Path) -> io::Result<()> {
+    fs::rename(temp, final_path)?;
+    if let Err(error) = remove_if_present(&sidecar_path(final_path)) {
+        eprintln!(
+            "[gachasimulate-host] Could not remove old sidecar for {}: {error}",
+            final_path.display()
+        );
+    }
+    Ok(())
 }
 
-impl ResultFiles {
-    pub(crate) fn revision(&mut self, gsr: &Path) -> Arc<AtomicBool> {
-        if let Some(revision) = self.revisions.get(gsr).and_then(Weak::upgrade) {
-            return revision;
-        }
-        self.revisions
-            .retain(|_, revision| revision.strong_count() != 0);
-        let revision = Arc::new(AtomicBool::new(true));
-        self.revisions
-            .insert(gsr.to_owned(), Arc::downgrade(&revision));
-        revision
-    }
-
-    pub(crate) fn replace_gsr(&mut self, temp: &Path, final_path: &Path) -> io::Result<()> {
-        let old_path = fs::canonicalize(final_path).ok();
-        let sidecar = sidecar_path(final_path);
-        let backup = match fs::symlink_metadata(&sidecar) {
-            Ok(meta) if meta.is_dir() => {
-                return Err(io::Error::other("Result sidecar path is a directory"));
-            }
-            Ok(_) => {
-                // Stage the old sidecar so a failed GSR replacement can restore it.
-                let backup = sidecar.with_file_name(format!(".sidecar-{}.tmp", unique_id()?));
-                fs::rename(&sidecar, &backup)?;
-                Some(backup)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
+/// Best-effort startup sweep for stale temporary `.tmp-*.gsr` files under `results/`.
+pub(crate) fn cleanup_stale_temp_gsr(results_dir: &Path) {
+    let Ok(entries) = fs::read_dir(results_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
         };
-        if let Err(error) = fs::rename(temp, final_path) {
-            if let Some(backup) = backup {
-                fs::rename(&backup, &sidecar).map_err(|restore| {
-                    io::Error::other(format!(
-                    "Could not replace GSR: {error}. Could not restore sidecar from {}: {restore}",
-                    backup.display()
-                ))
-                })?;
+        if name.starts_with(".tmp-") && name.ends_with(".gsr") {
+            let path = entry.path();
+            if path.is_file() {
+                if let Err(error) = remove_if_present(&path) {
+                    eprintln!(
+                        "[gachasimulate-host] Could not remove stale temporary GSR {}: {error}",
+                        path.display()
+                    );
+                }
             }
-            return Err(error);
         }
-
-        if let Some(revision) = old_path
-            .as_ref()
-            .and_then(|path| self.revisions.remove(path))
-            .and_then(|weak| weak.upgrade())
-        {
-            revision.store(false, Ordering::Relaxed);
-        }
-        if let Some(backup) = backup {
-            // The replacement is already committed and the backup has no live
-            // sidecar name. A newly acquired external lock cannot undo it.
-            let _ = remove_if_present(&backup);
-        }
-        Ok(())
     }
 }
 

@@ -20,10 +20,7 @@ import type {
   ExportFailRequest,
   ExportFinishRequest,
   ExportFrameAck,
-  ExportOverwriteConfirmRequest,
   ExportOverwriteConfirmation,
-  ExportPreparationAccepted,
-  ExportPreparationRequest,
   ExportTaskRequest,
   ExportTaskSnapshot,
   PushExportVideoFrameRequest,
@@ -45,7 +42,6 @@ export const MAX_RUNS = 1_000_000_007;
 export const MAX_DESKTOP_THREADS = 256;
 export const DISPLAY_CONFIG_JSON_BYTE_LIMIT = 16 * 1024 * 1024;
 export const SIMULATION_EVENT_NAME = "simulation://event";
-export const SHUTDOWN_ERROR_EVENT_NAME = "desktop://shutdown-error";
 
 export type DesktopErrorCode =
   | "invalidRequest"
@@ -58,7 +54,6 @@ export type DesktopErrorCode =
   | "simulation"
   | "analysis"
   | "sidecar"
-  | "cleanupBlocked"
   | "internal"
   | "notImplemented";
 export type DesktopError = { code: DesktopErrorCode; message: string };
@@ -118,7 +113,6 @@ export type SimulationTaskSnapshot = {
   totalResult: U64Decimal | null;
   resultFilename: string | null;
   message: string | null;
-  cancelRetryable: boolean;
 };
 export type SimulationTaskEvent = {
   taskId: number;
@@ -144,7 +138,6 @@ export type SaveResultFieldsRequest = {
   fields: DisplayFields;
 };
 export type SavedResultFields = { sessionId: string; display: DisplayConfig };
-export type DiscardResultDraftRequest = { sessionId: string };
 
 /** Named invoke arguments. Command failures reject with DesktopError. */
 export type DesktopCommands = {
@@ -186,20 +179,12 @@ export type DesktopCommands = {
     args: { request: SaveResultFieldsRequest };
     result: SavedResultFields;
   };
-  discard_result_draft: {
-    args: { request: DiscardResultDraftRequest };
-    result: void;
-  };
-  prepare_export: {
-    args: { request: ExportPreparationRequest };
-    result: ExportPreparationAccepted;
-  };
   select_export_destination: {
     args: { request: ExportDestinationRequest };
     result: ExportDestinationSelection;
   };
   confirm_export_overwrite: {
-    args: { request: ExportOverwriteConfirmRequest };
+    args: undefined;
     result: ExportOverwriteConfirmation;
   };
   push_export_video_frame: {
@@ -222,10 +207,6 @@ export type DesktopCommands = {
     args: { request: ExportCancelRequest };
     result: void;
   };
-  retry_export_cleanup: {
-    args: { request: ExportTaskRequest };
-    result: void;
-  };
   open_export_directory: {
     args: { request: ExportTaskRequest };
     result: void;
@@ -233,10 +214,6 @@ export type DesktopCommands = {
   get_export_state: {
     args: undefined;
     result: ExportTaskSnapshot;
-  };
-  exit_after_export_cleanup: {
-    args: { request: ExportTaskRequest };
-    result: void;
   };
 };
 export type DesktopCommand = keyof DesktopCommands;
@@ -364,7 +341,6 @@ export function validateSimulationTaskSnapshot(
       "totalResult",
       "resultFilename",
       "message",
-      "cancelRetryable",
     ],
     "simulation snapshot",
   );
@@ -382,8 +358,7 @@ export function validateSimulationTaskSnapshot(
     !(
       snapshot.resultFilename === null || safeFilename(snapshot.resultFilename)
     ) ||
-    !(snapshot.message === null || typeof snapshot.message === "string") ||
-    typeof snapshot.cancelRetryable !== "boolean"
+    !(snapshot.message === null || typeof snapshot.message === "string")
   ) {
     throw new Error("invalid simulation snapshot");
   }
@@ -495,7 +470,6 @@ export class SimulationClientTracker {
     totalResult: null,
     resultFilename: null,
     message: null,
-    cancelRetryable: false,
   };
   #cancelPending = false;
   #freezeReadings = false;
@@ -509,16 +483,11 @@ export class SimulationClientTracker {
 
   /** Freeze readings before invoking cancel_simulation. */
   requestCancel(): CancelSimulationRequest | null {
-    const { taskId, status, cancelRetryable } = this.#snapshot;
+    const { taskId, status } = this.#snapshot;
     if (
       taskId === null ||
       this.#cancelPending ||
-      !(
-        status === "starting" ||
-        status === "running" ||
-        status === "saving" ||
-        cancelRetryable
-      )
+      !(status === "starting" || status === "running" || status === "saving")
     )
       return null;
     this.#cancelPending = true;

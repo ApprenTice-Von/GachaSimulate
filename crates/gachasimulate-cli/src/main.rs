@@ -1,11 +1,17 @@
-use std::{env, fs, path::PathBuf, process::ExitCode, time::Instant};
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+    time::Instant,
+};
 
 use gachasimulate_cli::{
     allocate_sibling_temp_path, commit_temp_file, load_directory_snapshot,
     load_package_zip_snapshot, paths_refer_to_same_file, read_bounded_archive,
 };
 use gachasimulate_config::compile_snapshot;
-use gachasimulate_gsr::{analyze_gsr_file, GsrFileWriter, GsrHeaderMeta};
+use gachasimulate_gsr::{analyze_gsr_file_with_json, GsrFileWriter, GsrHeaderMeta};
 use gachasimulate_runtime::{simulate_to_writer, CancelToken, SimulationOptions};
 
 fn main() -> ExitCode {
@@ -173,24 +179,29 @@ fn run_analyze(args: &[String]) -> Result<(), String> {
     }
 
     let started = Instant::now();
-    let analysis = analyze_gsr_file(&input).map_err(|error| format!("analysis failed: {error}"))?;
-    let json = serde_json::to_string(&analysis)
-        .map_err(|error| format!("failed to serialize analysis: {error}"))?;
+    let (analysis, mut json_bytes) =
+        analyze_gsr_file_with_json(&input).map_err(|error| format!("analysis failed: {error}"))?;
+    let json_len = json_bytes.len();
     if let Some(output_path) = &output {
         let temp_output = allocate_sibling_temp_path(output_path, "analysis")?;
-        fs::write(&temp_output, format!("{json}\n")).map_err(|error| {
+        json_bytes.push(b'\n');
+        fs::write(&temp_output, &json_bytes).map_err(|error| {
             let _ = fs::remove_file(&temp_output);
             format!("failed to write {}: {error}", temp_output.display())
         })?;
         commit_temp_file(&temp_output, output_path)?;
     } else if !report_timing {
-        println!("{json}");
+        json_bytes.push(b'\n');
+        let mut stdout = io::stdout().lock();
+        stdout
+            .write_all(&json_bytes)
+            .and_then(|()| stdout.flush())
+            .map_err(|error| format!("failed to write stdout: {error}"))?;
     }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     if report_timing {
         println!(
-            "{{\"elapsed_ms\":{elapsed_ms:.6},\"json_bytes\":{},\"total_runs\":\"{}\",\"total_result\":\"{}\"}}",
-            json.len(),
+            "{{\"elapsed_ms\":{elapsed_ms:.6},\"json_bytes\":{json_len},\"total_runs\":\"{}\",\"total_result\":\"{}\"}}",
             analysis.totals.runs,
             analysis.totals.result
         );

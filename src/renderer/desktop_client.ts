@@ -1,5 +1,4 @@
 import {
-  SHUTDOWN_ERROR_EVENT_NAME,
   SIMULATION_EVENT_NAME,
   validateResultCandidateSessionWithParsed,
   validateSimulationTaskEvent,
@@ -12,7 +11,6 @@ import {
   type DesktopCommand,
   type DesktopError,
   type DesktopErrorCode,
-  type DiscardResultDraftRequest,
   type DisplayConfig,
   type InstalledConfig,
   type ResultCandidateSession,
@@ -30,7 +28,6 @@ import {
   validateExportDestinationSelection,
   validateExportFrameAck,
   validateExportOverwriteConfirmation,
-  validateExportPreparationAccepted,
   validateExportTaskSnapshot,
   type DesktopExportEvent,
   type ExportCancelRequest,
@@ -39,10 +36,7 @@ import {
   type ExportFailRequest,
   type ExportFinishRequest,
   type ExportFrameAck,
-  type ExportOverwriteConfirmRequest,
   type ExportOverwriteConfirmation,
-  type ExportPreparationAccepted,
-  type ExportPreparationRequest,
   type ExportTaskRequest,
   type ExportTaskSnapshot,
   type PushExportVideoFrameRequest,
@@ -88,7 +82,6 @@ const KNOWN_ERROR_CODES = new Set<DesktopErrorCode>([
   "simulation",
   "analysis",
   "sidecar",
-  "cleanupBlocked",
   "internal",
   "notImplemented",
 ]);
@@ -140,16 +133,10 @@ export interface TauriDesktopClient {
   saveResultFields(
     request: SaveResultFieldsRequest,
   ): Promise<SavedResultFields>;
-  discardResultDraft(request: DiscardResultDraftRequest): Promise<void>;
-  prepareExport(
-    request: ExportPreparationRequest,
-  ): Promise<ExportPreparationAccepted>;
   selectExportDestination(
     request: ExportDestinationRequest,
   ): Promise<ExportDestinationSelection>;
-  confirmExportOverwrite(
-    request: ExportOverwriteConfirmRequest,
-  ): Promise<ExportOverwriteConfirmation>;
+  confirmExportOverwrite(): Promise<ExportOverwriteConfirmation>;
   pushExportVideoFrame(
     request: PushExportVideoFrameRequest,
   ): Promise<ExportFrameAck>;
@@ -161,18 +148,13 @@ export interface TauriDesktopClient {
   finishExportFrames(request: ExportFinishRequest): Promise<void>;
   failExportTask(request: ExportFailRequest): Promise<void>;
   cancelExport(request: ExportCancelRequest): Promise<void>;
-  retryExportCleanup(request: ExportTaskRequest): Promise<void>;
   openExportDirectory(request: ExportTaskRequest): Promise<void>;
   getExportState(): Promise<ExportTaskSnapshot>;
-  exitAfterExportCleanup(request: ExportTaskRequest): Promise<void>;
   onExportEvent(
     listener: (event: DesktopExportEvent) => void,
   ): Promise<TauriUnlisten>;
   onSimulationEvent(
     listener: (event: SimulationTaskEvent) => void,
-  ): Promise<TauriUnlisten>;
-  onShutdownError(
-    listener: (error: DesktopCommandError) => void,
   ): Promise<TauriUnlisten>;
 }
 
@@ -297,19 +279,13 @@ export function createTauriDesktopClient(
       validateSavedResultFields(
         await call<unknown>("save_result_fields", { request }),
       ),
-    discardResultDraft: (request) =>
-      call<void>("discard_result_draft", { request }),
-    prepareExport: async (request) =>
-      validateExportPreparationAccepted(
-        await call<unknown>("prepare_export", { request }),
-      ),
     selectExportDestination: async (request) =>
       validateExportDestinationSelection(
         await call<unknown>("select_export_destination", { request }),
       ),
-    confirmExportOverwrite: async (request) =>
+    confirmExportOverwrite: async () =>
       validateExportOverwriteConfirmation(
-        await call<unknown>("confirm_export_overwrite", { request }),
+        await call<unknown>("confirm_export_overwrite"),
       ),
     pushExportVideoFrame: async (request) =>
       validateExportFrameAck(
@@ -337,14 +313,10 @@ export function createTauriDesktopClient(
       call<void>("finish_export_frames", { request }),
     failExportTask: (request) => call<void>("fail_export_task", { request }),
     cancelExport: (request) => call<void>("cancel_export", { request }),
-    retryExportCleanup: (request) =>
-      call<void>("retry_export_cleanup", { request }),
     openExportDirectory: (request) =>
       call<void>("open_export_directory", { request }),
     getExportState: async () =>
       validateExportTaskSnapshot(await call<unknown>("get_export_state")),
-    exitAfterExportCleanup: (request) =>
-      call<void>("exit_after_export_cleanup", { request }),
     onExportEvent: async (listener) => {
       try {
         return await transport.listen<unknown>(EXPORT_EVENT_NAME, (raw) => {
@@ -379,18 +351,6 @@ export function createTauriDesktopClient(
           }
           listener(event);
         });
-      } catch (reason) {
-        throw toDesktopError(reason);
-      }
-    },
-    onShutdownError: async (listener) => {
-      try {
-        return await transport.listen<unknown>(
-          SHUTDOWN_ERROR_EVENT_NAME,
-          (raw) => {
-            listener(toDesktopError(raw));
-          },
-        );
       } catch (reason) {
         throw toDesktopError(reason);
       }

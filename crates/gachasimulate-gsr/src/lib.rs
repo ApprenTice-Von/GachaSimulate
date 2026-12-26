@@ -17,7 +17,9 @@
 mod analyze;
 mod format;
 
-pub use analyze::{analyze_gsr_file, analyze_gsr_reader};
+pub use analyze::{
+    analyze_gsr_file, analyze_gsr_file_with_json, analyze_gsr_reader, analyze_gsr_reader_with_json,
+};
 pub use format::{GsrFileWriter, GsrReader};
 
 pub use gachasimulate_types::{

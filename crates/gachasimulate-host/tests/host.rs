@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -14,10 +14,9 @@ use std::{
 
 use gachasimulate_desktop_contract::{
     CancelSimulationRequest, ConfigSnapshotProvider, ConfigSource, ConfirmResultSessionRequest,
-    DesktopError, DesktopErrorCode, DiscardResultDraftRequest, DisplayConfig,
-    ResolvedConfigSnapshot, ResultCandidateSession, SaveResultFieldsRequest,
-    SimulationCommandRequest, SimulationStatus, SimulationTaskEvent, SimulationTaskSnapshot,
-    WorkerSimulationEvent, WorkerSimulationJob, WorkerSimulationOptions,
+    DesktopError, DesktopErrorCode, DisplayConfig, ResolvedConfigSnapshot, ResultCandidateSession,
+    SaveResultFieldsRequest, SimulationCommandRequest, SimulationStatus, SimulationTaskEvent,
+    SimulationTaskSnapshot, WorkerSimulationEvent, WorkerSimulationJob, WorkerSimulationOptions,
 };
 use gachasimulate_host::{DesktopHost, HostConfig, WorkerKiller};
 use gachasimulate_types::fixtures::config_package;
@@ -121,7 +120,6 @@ fn cancel(host: &DesktopHost, task_id: u64) {
         .cancel_simulation(CancelSimulationRequest { task_id })
         .unwrap();
     assert_eq!(accepted.status, SimulationStatus::Cancelling);
-    assert!(!accepted.cancel_retryable);
 }
 
 fn confirm(host: &DesktopHost, candidate: &ResultCandidateSession) {
@@ -225,20 +223,13 @@ fn real_worker_commits_then_opens_a_result_and_replaces_its_old_sidecar() {
     assert_eq!(result_path(&host), path);
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(result_files(&host), std::slice::from_ref(&path));
-    assert_eq!(
-        host.results
-            .save_result_fields(save_request(&opened, "stale edit"))
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Conflict
-    );
     let reopened = host.results.open_simulation_result().unwrap();
     assert_ne!(reopened.session_id, opened.session_id);
     assert_eq!(
         reopened.display,
         DisplayConfig::for_missing_sidecar(reopened.analysis.result_item.name)
     );
-    host.shutdown().unwrap();
+    host.shutdown();
 }
 
 #[test]
@@ -299,7 +290,7 @@ fn real_worker_cooperatively_stops_after_progress_and_preserves_last_result() {
     assert_eq!(kills.load(Ordering::Relaxed), 0);
     assert_eq!(result_files(&host), std::slice::from_ref(&original));
     assert_eq!(fs::read(original).unwrap(), contents);
-    host.shutdown().unwrap();
+    host.shutdown();
 }
 
 #[test]
@@ -339,7 +330,7 @@ fn cancellation_while_snapshot_is_loading_never_starts_a_worker() {
     release.send(()).unwrap();
     status(&events, SimulationStatus::Cancelled);
     assert!(!host.results_dir().exists());
-    host.shutdown().unwrap();
+    host.shutdown();
 }
 
 fn fake_binary() -> &'static Path {
@@ -393,18 +384,15 @@ fn set_mode(root: &Path, mode: &str) {
 }
 
 #[test]
-fn cancel_retries_force_kill_timeout_and_error_with_the_same_slot() {
+fn cancel_and_shutdown_settle_without_blocking_on_force_kill_timeout_or_locked_temp() {
     let root = tempdir().unwrap();
     let force_attempts = Arc::new(AtomicUsize::new(0));
     let killer = {
         let attempts = force_attempts.clone();
-        Arc::new(
-            move |child: &mut Child| match attempts.fetch_add(1, Ordering::Relaxed) {
-                0 => Ok(()),
-                1 => Err(io::Error::other("injected kill failure")),
-                _ => child.kill(),
-            },
-        )
+        Arc::new(move |_child: &mut Child| {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        })
     };
     let (host, events) = fake_host(root.path(), Some(killer));
     set_mode(root.path(), "hang");
@@ -417,51 +405,18 @@ fn cancel_retries_force_kill_timeout_and_error_with_the_same_slot() {
     status(&events, SimulationStatus::Running);
 
     cancel(&host, id);
-    let timed_out = events_until(&events, |snapshot| snapshot.cancel_retryable);
-    assert!(timed_out
-        .last()
-        .unwrap()
-        .snapshot
-        .message
-        .as_ref()
-        .unwrap()
-        .contains("did not exit"));
-    assert!(timed_out
-        .iter()
-        .all(|event| event.snapshot.completed_runs == 0));
-    assert!(temporary_result(&host).exists());
-    assert_eq!(
-        host.simulation
-            .start_simulation(request(3))
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Conflict
-    );
+    let cancelled = status(&events, SimulationStatus::Cancelled);
+    assert_eq!(cancelled.completed_runs, 0);
+    assert_eq!(force_attempts.load(Ordering::Relaxed), 1);
 
-    assert_eq!(
-        host.shutdown().unwrap_err().code,
-        DesktopErrorCode::CleanupBlocked
-    );
-    let failed_kill = events_until(&events, |snapshot| snapshot.cancel_retryable);
-    assert!(failed_kill
-        .last()
-        .unwrap()
-        .snapshot
-        .message
-        .as_ref()
-        .unwrap()
-        .contains("injected kill failure"));
-
-    cancel(&host, id);
-    status(&events, SimulationStatus::Cancelled);
-    assert_eq!(force_attempts.load(Ordering::Relaxed), 3);
-    assert!(result_files(&host).is_empty());
-    host.shutdown().unwrap();
+    // Release the hung worker process before tempdir cleanup, and verify shutdown does not block.
+    fs::write(root.path().join("release"), []).unwrap();
+    host.shutdown();
 }
 
 #[cfg(windows)]
 #[test]
-fn locked_temporary_file_retries_to_the_original_terminal_outcome() {
+fn locked_temporary_file_settles_to_terminal_outcome_and_startup_sweeps_stale_temps() {
     use std::os::windows::fs::OpenOptionsExt;
 
     let root = tempdir().unwrap();
@@ -494,34 +449,27 @@ fn locked_temporary_file_retries_to_the_original_terminal_outcome() {
         } else {
             fs::write(root.path().join("release"), []).unwrap();
         }
-        let blocked = events_until(&events, |snapshot| snapshot.cancel_retryable)
-            .pop()
-            .unwrap()
-            .snapshot;
-        assert_eq!(blocked.status, SimulationStatus::Cancelling);
-        assert!(blocked
-            .message
-            .as_ref()
-            .unwrap()
-            .contains("Could not remove temporary GSR"));
-        assert_eq!(
-            host.simulation
-                .start_simulation(request(3))
-                .unwrap_err()
-                .code,
-            DesktopErrorCode::Conflict
-        );
-        drop(lock);
-        cancel(&host, id);
         let settled = status(&events, expected);
         assert_eq!(
             settled.message.as_deref(),
             (mode == "write-error").then_some("simulated disk full")
         );
-        assert!(!path.exists());
+        // Temp file remained locked, but slot is unlocked immediately and previous result is intact.
+        assert!(path.exists());
         assert_eq!(fs::read(&previous).unwrap(), KNOWN);
+        drop(lock);
     }
-    host.shutdown().unwrap();
+    host.shutdown();
+
+    // Starting a new DesktopHost sweeps stale `.tmp-*.gsr` files while preserving committed results.
+    let sidecar = previous.with_extension("visualize.json");
+    fs::write(&sidecar, b"{}").unwrap();
+    let (restarted, _) = fake_host(root.path(), None);
+    let remaining = result_files(&restarted);
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.contains(&previous));
+    assert!(remaining.contains(&sidecar));
+    restarted.shutdown();
 }
 
 #[test]
@@ -561,7 +509,7 @@ fn completion_event_needs_successful_exit_and_matching_metadata() {
     );
     assert_eq!(result_files(&host), std::slice::from_ref(&previous));
     assert_eq!(fs::read(previous).unwrap(), KNOWN);
-    host.shutdown().unwrap();
+    host.shutdown();
 }
 
 #[test]
@@ -611,16 +559,7 @@ fn result_candidates_keep_the_active_session_until_confirmed_and_preserve_large_
             .code,
         DesktopErrorCode::Conflict
     );
-    assert_eq!(
-        host.results
-            .discard_result_draft(DiscardResultDraftRequest {
-                session_id: active.session_id
-            })
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Conflict
-    );
-    host.shutdown().unwrap();
+    host.shutdown();
 }
 
 #[test]
@@ -673,11 +612,6 @@ fn sidecar_save_is_atomic_retryable_and_uses_the_v2_defaults() {
         host.results.save_result_fields(invalid).unwrap_err().code,
         DesktopErrorCode::Sidecar
     );
-    host.results
-        .discard_result_draft(DiscardResultDraftRequest {
-            session_id: candidate.session_id.clone(),
-        })
-        .unwrap();
     assert_eq!(fs::read(&sidecar).unwrap(), original);
     host.results
         .save_result_fields(save_request(&candidate, "retry"))
@@ -690,18 +624,17 @@ fn sidecar_save_is_atomic_retryable_and_uses_the_v2_defaults() {
 
     fs::write(&sidecar, b"invalid sidecar").unwrap();
     assert_eq!(
-        host.results
-            .save_result_fields(save_request(&candidate, "overwrite"))
-            .unwrap_err()
-            .code,
-        DesktopErrorCode::Sidecar
-    );
-    assert_eq!(
         host.results.open_gsr_path(&path).unwrap_err().code,
         DesktopErrorCode::Sidecar
     );
-    assert_eq!(fs::read(&sidecar).unwrap(), b"invalid sidecar");
-    host.shutdown().unwrap();
+    host.results
+        .save_result_fields(save_request(&candidate, "overwrite"))
+        .unwrap();
+    assert_eq!(
+        host.results.open_gsr_path(&path).unwrap().display.title,
+        "overwrite"
+    );
+    host.shutdown();
 }
 
 #[test]
@@ -725,7 +658,7 @@ fn newer_result_open_and_shutdown_cancel_analyzers() {
         fs::remove_file(&analyzing).unwrap();
         let second = scope.spawn(|| host.results.open_gsr_path(&blocked));
         wait_for(|| analyzing.exists());
-        host.shutdown().unwrap();
+        host.shutdown();
         assert_eq!(
             second.join().unwrap().unwrap_err().code,
             DesktopErrorCode::Cancelled
@@ -842,5 +775,5 @@ fn blocked_gsr_replacement_restores_the_old_sidecar() {
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read(&sidecar).unwrap(), saved);
     assert_eq!(result_files(&host).len(), 2);
-    host.shutdown().unwrap();
+    host.shutdown();
 }

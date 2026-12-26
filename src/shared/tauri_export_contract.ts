@@ -13,40 +13,28 @@ export const EXPORT_HEADER_FRAME_INDEX = "x-export-frame-index";
 
 const EXPORT_FORMATS = ["mp4", "png"] as const;
 const EXPORT_STAGES = ["preparing", "rendering", "finalizing"] as const;
-const PREPARATION_STAGES = ["buildingSnapshot", "awaitingDestination"] as const;
-const CANCEL_REASONS = ["cancelled", "destinationReturned"] as const;
-const CLEANUP_STATUSES = ["clean", "blocked"] as const;
 const TASK_STATUSES = [
   "idle",
-  "preparing",
   "running",
   "cancelling",
   "completed",
   "cancelled",
   "failed",
-  "cleanupBlocked",
 ] as const;
 
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 export type ExportStage = (typeof EXPORT_STAGES)[number];
-export type ExportPreparationStage = (typeof PREPARATION_STAGES)[number];
-export type ExportCancelReason = (typeof CANCEL_REASONS)[number];
-export type ExportCleanupStatus = (typeof CLEANUP_STATUSES)[number];
 export type ExportTaskStatus = (typeof TASK_STATUSES)[number];
-export type ExportSnapshotStage = ExportPreparationStage | ExportStage;
 
-export type ExportPreparationRequest = {
+export type ExportDestinationRequest = {
   sessionId: string;
   formats: ExportFormat[];
   baseName: string;
 };
-export type ExportPreparationAccepted = { reservationId: string };
-export type ExportDestinationRequest = { reservationId: string };
 export type ExportDestinationSelection =
   | { status: "returned" }
   | { status: "overwriteRequired"; files: string[] }
   | { status: "started"; taskId: string };
-export type ExportOverwriteConfirmRequest = { reservationId: string };
 export type ExportOverwriteConfirmation = { status: "started"; taskId: string };
 export type ExportFrameAck = {
   taskId: string;
@@ -60,9 +48,7 @@ export type PushExportVideoFrameRequest = {
 };
 export type ExportFinishRequest = { taskId: string };
 export type ExportFailRequest = { taskId: string; message: string };
-export type ExportCancelRequest =
-  | { reservationId: string; reason: ExportCancelReason; taskId?: never }
-  | { taskId: string; reservationId?: never; reason?: never };
+export type ExportCancelRequest = { taskId: string };
 export type ExportTaskRequest = { taskId: string };
 
 export type ExportArtifact = { format: ExportFormat; fileName: string };
@@ -70,7 +56,6 @@ export type ExportTerminalDetails = {
   taskId: string;
   saved: ExportArtifact[];
   failed: ExportFormat[];
-  cleanupStatus: ExportCleanupStatus;
   residualFiles: string[];
   cleanupMessage?: string;
 };
@@ -85,20 +70,7 @@ export type ExportTaskProgress = {
 
 export type DesktopExportEvent =
   | {
-      type: "preparationStatus";
-      reservationId: string;
-      stage: ExportPreparationStage;
-    }
-  | { type: "preparationReady"; reservationId: string }
-  | {
-      type: "preparationCancelled";
-      reservationId: string;
-      reason: ExportCancelReason;
-    }
-  | { type: "preparationFailed"; reservationId: string; message: string }
-  | {
       type: "started";
-      reservationId: string;
       taskId: string;
       formats: ExportFormat[];
       baseName: string;
@@ -111,24 +83,13 @@ export type DesktopExportEvent =
   | { type: "cancelling"; taskId: string }
   | ({ type: "completed" } & ExportTerminalDetails)
   | ({ type: "cancelled" } & ExportTerminalDetails)
-  | ({ type: "failed"; message: string } & ExportTerminalDetails)
-  | { type: "cleanupRetrying"; taskId: string }
-  | {
-      type: "cleanupFailed";
-      taskId: string;
-      message: string;
-      residualFiles: string[];
-    }
-  | { type: "cleanupCompleted"; taskId: string };
+  | ({ type: "failed"; message: string } & ExportTerminalDetails);
 
 export type ExportTaskSnapshot = {
-  activeReservationId: string | null;
   activeTaskId: string | null;
   status: ExportTaskStatus;
-  stage: ExportSnapshotStage | null;
+  stage: ExportStage | null;
   progress: ExportTaskProgress | null;
-  cleanupBlocked: boolean;
-  residualFiles: string[];
   recentOpenableTaskId: string | null;
 };
 
@@ -183,12 +144,9 @@ const nullable =
 
 const format = oneOf(EXPORT_FORMATS);
 const stage = oneOf(EXPORT_STAGES);
-const preparationStage = oneOf(PREPARATION_STAGES);
-const reason = oneOf(CANCEL_REASONS);
 const formats = arrayOf(format);
 const strings = arrayOf(string);
 const task = { taskId: string };
-const reservation = { reservationId: string };
 const progress = {
   completed: u32,
   total: u32,
@@ -250,26 +208,16 @@ export function validatePngDimensions(
     );
 }
 
-export function validateExportPreparationRequest(
+export function validateExportDestinationRequest(
   value: unknown,
-): ExportPreparationRequest {
+): ExportDestinationRequest {
   checkFields(value, { sessionId: string, formats, baseName: string });
-  const request = value as ExportPreparationRequest;
+  const request = value as ExportDestinationRequest;
   if (!request.sessionId) throw new Error("invalid result session id");
   validateExportFormats(request.formats);
   validateExportBaseName(request.baseName);
   return request;
 }
-
-export function validateExportPreparationAccepted(
-  value: unknown,
-): ExportPreparationAccepted {
-  checkFields(value, reservation);
-  return value as ExportPreparationAccepted;
-}
-
-export const validateExportDestinationRequest =
-  validateExportPreparationAccepted;
 
 export function validateExportDestinationSelection(
   value: unknown,
@@ -312,11 +260,7 @@ export function validateExportTaskRequest(value: unknown): ExportTaskRequest {
 export function validateExportCancelRequest(
   value: unknown,
 ): ExportCancelRequest {
-  const request = record(value);
-  checkFields(
-    value,
-    Object.hasOwn(request, "reservationId") ? { ...reservation, reason } : task,
-  );
+  checkFields(value, task);
   return value as ExportCancelRequest;
 }
 
@@ -329,7 +273,6 @@ const terminal = {
   ...task,
   saved: arrayOf((value) => Boolean(validateExportArtifact(value))),
   failed: formats,
-  cleanupStatus: oneOf(CLEANUP_STATUSES),
   residualFiles: strings,
 };
 const terminalOptional = { cleanupMessage: string };
@@ -337,22 +280,9 @@ const terminalOptional = { cleanupMessage: string };
 export function validateDesktopExportEvent(value: unknown): DesktopExportEvent {
   const tag = { type: string };
   switch (record(value).type) {
-    case "preparationStatus":
-      checkFields(value, { ...tag, ...reservation, stage: preparationStage });
-      break;
-    case "preparationReady":
-      checkFields(value, { ...tag, ...reservation });
-      break;
-    case "preparationCancelled":
-      checkFields(value, { ...tag, ...reservation, reason });
-      break;
-    case "preparationFailed":
-      checkFields(value, { ...tag, ...reservation, message: string });
-      break;
     case "started":
       checkFields(value, {
         ...tag,
-        ...reservation,
         ...task,
         formats,
         baseName: string,
@@ -362,8 +292,6 @@ export function validateDesktopExportEvent(value: unknown): DesktopExportEvent {
       checkFields(value, { ...tag, ...task, stage }, progress);
       break;
     case "cancelling":
-    case "cleanupRetrying":
-    case "cleanupCompleted":
       checkFields(value, { ...tag, ...task });
       break;
     case "completed":
@@ -376,14 +304,6 @@ export function validateDesktopExportEvent(value: unknown): DesktopExportEvent {
         { ...tag, ...terminal, message: string },
         terminalOptional,
       );
-      break;
-    case "cleanupFailed":
-      checkFields(value, {
-        ...tag,
-        ...task,
-        message: string,
-        residualFiles: strings,
-      });
       break;
     default:
       throw new Error("invalid export event type");
@@ -398,13 +318,10 @@ export function validateExportTaskProgress(value: unknown): ExportTaskProgress {
 
 export function validateExportTaskSnapshot(value: unknown): ExportTaskSnapshot {
   checkFields(value, {
-    activeReservationId: nullable(string),
     activeTaskId: nullable(string),
     status: oneOf(TASK_STATUSES),
-    stage: nullable((value) => stage(value) || preparationStage(value)),
+    stage: nullable(stage),
     progress: nullable((value) => Boolean(validateExportTaskProgress(value))),
-    cleanupBlocked: boolean,
-    residualFiles: strings,
     recentOpenableTaskId: nullable(string),
   });
   return value as ExportTaskSnapshot;

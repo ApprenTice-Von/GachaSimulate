@@ -1,8 +1,8 @@
 use std::io::{self, Read};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use gachasimulate_desktop_contract::DesktopError;
-use ureq::http::{header, Response, StatusCode};
+use ureq::http::{header, Response};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
 
@@ -14,7 +14,6 @@ pub const CONFIG_INDEX_DOWNLOAD_LIMIT: usize = 1024 * 1024;
 pub const CONFIG_ZIP_DOWNLOAD_LIMIT: usize = 8 * 1024 * 1024;
 pub const CONFIG_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 pub const CONFIG_REDIRECT_LIMIT: usize = 5;
-pub const CONFIG_RETRY_AFTER_LIMIT: Duration = Duration::from_secs(30);
 
 pub trait ConfigDownloader: Send + Sync {
     fn download(&self, url: &str, limit: usize) -> Result<Vec<u8>, DesktopError>;
@@ -87,8 +86,6 @@ impl ConfigDownloader for HttpsConfigDownloader {
                     })
             },
             Instant::now,
-            SystemTime::now,
-            std::thread::sleep,
         )
     }
 }
@@ -117,14 +114,11 @@ fn download_with<R: Read>(
     same_origin_redirects: bool,
     request: impl Fn(&Url, Duration) -> Result<Response<R>, DesktopError>,
     monotonic_now: impl Fn() -> Instant,
-    wall_now: impl Fn() -> SystemTime,
-    sleep: impl Fn(Duration),
 ) -> Result<(Vec<u8>, String), DesktopError> {
     let deadline = monotonic_now() + CONFIG_DOWNLOAD_TIMEOUT;
     let mut url = https_url(url)?;
     let origin = url.origin();
     let mut redirects = 0;
-    let mut retried = false;
     loop {
         let response = request(&url, time_remaining(deadline, &monotonic_now)?);
         time_remaining(deadline, &monotonic_now)?;
@@ -156,27 +150,6 @@ fn download_with<R: Read>(
                 ));
             }
             redirects += 1;
-        } else if status == StatusCode::TOO_MANY_REQUESTS && !retried {
-            let delay = retry_after(
-                response
-                    .headers()
-                    .get(header::RETRY_AFTER)
-                    .and_then(|value| value.to_str().ok()),
-                wall_now(),
-            );
-            if delay > CONFIG_RETRY_AFTER_LIMIT {
-                return Err(repository_error(
-                    "configuration download returned HTTP 429; Retry-After exceeds 30 seconds",
-                ));
-            }
-            if delay >= time_remaining(deadline, &monotonic_now)? {
-                return Err(repository_error(
-                    "configuration download timed out before HTTP 429 retry",
-                ));
-            }
-            retried = true;
-            drop(response);
-            sleep(delay);
         } else if status.is_success() {
             let bytes =
                 read_up_to_deadline(response.into_body(), limit as u64, deadline, &monotonic_now)?;
@@ -222,18 +195,6 @@ fn read_up_to_deadline(
             }
         }
     }
-}
-
-fn retry_after(value: Option<&str>, now: SystemTime) -> Duration {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
-        return Duration::from_secs(1);
-    };
-    if value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Duration::from_secs(value.parse().unwrap_or(u64::MAX));
-    }
-    httpdate::parse_http_date(value)
-        .map(|date| date.duration_since(now).unwrap_or_default())
-        .unwrap_or(Duration::from_secs(1))
 }
 
 /// Reads at most one byte past the limit so the caller can distinguish EOF

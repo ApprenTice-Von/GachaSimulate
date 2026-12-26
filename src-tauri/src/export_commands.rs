@@ -1,29 +1,16 @@
-use std::{
-    path::PathBuf,
-    sync::{atomic::Ordering, Arc},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use gachasimulate_desktop_contract::{
     DesktopError, DesktopErrorCode, ExportCancelRequest, ExportDestinationRequest,
     ExportDestinationSelection, ExportFailRequest, ExportFinishRequest, ExportFrameAck,
-    ExportOverwriteConfirmRequest, ExportOverwriteConfirmation, ExportPreparationAccepted,
-    ExportPreparationRequest, ExportTaskRequest, ExportTaskSnapshot, PushExportVideoFrameRequest,
-    EXPORT_HEADER_FRAME_INDEX, EXPORT_HEADER_TASK_ID,
+    ExportOverwriteConfirmation, ExportTaskRequest, ExportTaskSnapshot,
+    PushExportVideoFrameRequest, EXPORT_HEADER_FRAME_INDEX, EXPORT_HEADER_TASK_ID,
 };
 use gachasimulate_host::DesktopHost;
 use tauri::{ipc::InvokeBody, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use super::{run_blocking, AppState};
-
-#[tauri::command]
-pub(super) async fn prepare_export(
-    state: State<'_, AppState>,
-    request: ExportPreparationRequest,
-) -> Result<ExportPreparationAccepted, DesktopError> {
-    let host = state.host.clone();
-    run_blocking(move || host.export.prepare_export(request)).await
-}
 
 #[tauri::command]
 pub(super) async fn select_export_destination(
@@ -40,23 +27,13 @@ pub(super) async fn select_export_destination(
     let host = state.host.clone();
     let picker_window = window.clone();
     let result = run_blocking(move || {
-        let id = request.reservation_id;
-        host.export.check_destination_selection(&id)?;
+        host.export.validate_export_request(&request)?;
         let picked = picker_window
             .dialog()
             .file()
             .set_parent(&picker_window)
             .set_title("选择导出目录")
             .blocking_pick_folder();
-        if host
-            .export
-            .get_export_state()
-            .active_reservation_id
-            .as_deref()
-            != Some(&id)
-        {
-            return Ok(ExportDestinationSelection::Returned {});
-        }
         let directory: Option<PathBuf> = match picked {
             Some(FilePath::Path(path)) => Some(path),
             Some(FilePath::Url(_)) => {
@@ -67,7 +44,7 @@ pub(super) async fn select_export_destination(
             }
             None => None,
         };
-        host.export.select_export_destination(&id, directory)
+        host.export.select_export_destination(request, directory)
     })
     .await?;
     if let ExportDestinationSelection::Started { task_id } = &result {
@@ -80,14 +57,9 @@ pub(super) async fn select_export_destination(
 pub(super) async fn confirm_export_overwrite(
     window: WebviewWindow,
     state: State<'_, AppState>,
-    request: ExportOverwriteConfirmRequest,
 ) -> Result<ExportOverwriteConfirmation, DesktopError> {
     let host = state.host.clone();
-    let result = run_blocking(move || {
-        host.export
-            .confirm_export_overwrite(&request.reservation_id)
-    })
-    .await?;
+    let result = run_blocking(move || host.export.confirm_export_overwrite()).await?;
     let ExportOverwriteConfirmation::Started { task_id } = &result;
     post_video_buffer(&window, &state, task_id).await?;
     Ok(result)
@@ -143,14 +115,13 @@ pub(super) async fn push_export_video_frame(
     {
         let frame = state.shared_frames.get(&request.task_id)?;
         let task_id = request.task_id.clone();
-        let result = with_buffer_release(&window, &state, &task_id, move |host| {
+        with_buffer_release(&window, &state, &task_id, move |host| {
             frame.read_slice(request.byte_length as usize, |rgba| {
                 host.export
                     .push_video_frame(&request.task_id, request.frame_index, rgba)
             })?
         })
-        .await;
-        result
+        .await
     }
     #[cfg(not(windows))]
     {
@@ -230,27 +201,9 @@ pub(super) async fn cancel_export(
     state: State<'_, AppState>,
     request: ExportCancelRequest,
 ) -> Result<(), DesktopError> {
-    if let ExportCancelRequest::Task { task_id } = &request {
-        let id = task_id.clone();
-        with_buffer_release(&window, &state, &id, move |host| {
-            host.export.cancel_export(request)
-        })
-        .await
-    } else {
-        let host = state.host.clone();
-        run_blocking(move || host.export.cancel_export(request)).await
-    }
-}
-
-#[tauri::command]
-pub(super) async fn retry_export_cleanup(
-    window: WebviewWindow,
-    state: State<'_, AppState>,
-    request: ExportTaskRequest,
-) -> Result<(), DesktopError> {
     let id = request.task_id.clone();
     with_buffer_release(&window, &state, &id, move |host| {
-        host.export.retry_cleanup(&request.task_id)
+        host.export.cancel_export(request)
     })
     .await
 }
@@ -267,36 +220,6 @@ pub(super) async fn open_export_directory(
 #[tauri::command]
 pub(super) fn get_export_state(state: State<'_, AppState>) -> ExportTaskSnapshot {
     state.host.export.get_export_state()
-}
-
-#[tauri::command]
-pub(super) async fn exit_after_export_cleanup(
-    window: WebviewWindow,
-    state: State<'_, AppState>,
-    request: ExportTaskRequest,
-) -> Result<(), DesktopError> {
-    state
-        .shutdown_in_progress
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .map_err(|_| {
-            DesktopError::new(
-                DesktopErrorCode::Conflict,
-                "desktop is already shutting down",
-            )
-        })?;
-    let host = state.host.clone();
-    let result = run_blocking(move || host.allow_exit_from_cleanup_blocked(&request.task_id)).await;
-    if let Err(error) = result {
-        state.shutdown_in_progress.store(false, Ordering::Release);
-        return Err(error);
-    }
-    #[cfg(windows)]
-    let _ = release_inactive_buffers(window.app_handle(), &state).await;
-    state.allow_close.store(true, Ordering::Release);
-    if window.destroy().is_err() {
-        window.app_handle().exit(0);
-    }
-    Ok(())
 }
 
 async fn with_buffer_release<T: Send + 'static>(

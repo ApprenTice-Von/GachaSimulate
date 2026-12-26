@@ -105,9 +105,9 @@ export function TauriResultVisualizePage({
     }
   }, [controller, has_unsaved_or_error]);
 
-  const handle_discard_or_exit = useCallback(async () => {
+  const handle_discard_or_exit = useCallback(() => {
     if (has_unsaved_or_error) {
-      if (await controller.discard_draft()) {
+      if (controller.discard_draft()) {
         set_edit_mode(false);
       }
       return;
@@ -121,13 +121,7 @@ export function TauriResultVisualizePage({
     const on_keydown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        if (
-          has_unsaved_or_error &&
-          !finishing &&
-          !session.saving &&
-          !session.discarding &&
-          !loading
-        ) {
+        if (has_unsaved_or_error && !finishing && !session.saving && !loading) {
           save();
         }
         return;
@@ -144,24 +138,9 @@ export function TauriResultVisualizePage({
     };
     window.addEventListener("keydown", on_keydown);
     return () => window.removeEventListener("keydown", on_keydown);
-  }, [
-    editing,
-    finishing,
-    has_unsaved_or_error,
-    loading,
-    save,
-    session.discarding,
-    session.saving,
-  ]);
+  }, [editing, finishing, has_unsaved_or_error, loading, save, session.saving]);
 
   const render_edit_status = () => {
-    if (session.discarding) {
-      return (
-        <span className="viz-edit-status" role="status">
-          正在放弃更改…
-        </span>
-      );
-    }
     if (session.saving) {
       return (
         <span className="viz-edit-status" role="status">
@@ -249,7 +228,7 @@ export function TauriResultVisualizePage({
             data-testid={`visualize-field-${field.replaceAll("_", "-")}`}
             aria-label={FIELD_LABELS[field]}
             placeholder={`添加${FIELD_LABELS[field]}`}
-            readOnly={finishing || session.discarding}
+            readOnly={finishing}
             value={session.draft?.[field] ?? ""}
             style={{
               width: "100%",
@@ -288,11 +267,7 @@ export function TauriResultVisualizePage({
               }}
             >
               保存失败：{session.save_error}
-              <button
-                type="button"
-                disabled={session.discarding || session.saving}
-                onClick={save}
-              >
+              <button type="button" disabled={session.saving} onClick={save}>
                 重试保存
               </button>
             </span>
@@ -374,10 +349,8 @@ export function TauriResultVisualizePage({
                   className={
                     has_unsaved_or_error ? "viz-discard-button--dirty" : ""
                   }
-                  disabled={
-                    finishing || session.saving || session.discarding || loading
-                  }
-                  onClick={() => void handle_discard_or_exit()}
+                  disabled={finishing || session.saving || loading}
+                  onClick={handle_discard_or_exit}
                 >
                   {has_unsaved_or_error ? "放弃更改" : "退出编辑"}
                 </Button>
@@ -389,7 +362,6 @@ export function TauriResultVisualizePage({
                     !has_unsaved_or_error ||
                     finishing ||
                     session.saving ||
-                    session.discarding ||
                     loading
                   }
                   onClick={save}
@@ -401,9 +373,7 @@ export function TauriResultVisualizePage({
                   data-testid="visualize-finish-edit-button"
                   variant="primary"
                   size="compact"
-                  disabled={
-                    finishing || loading || session.discarding || export_active
-                  }
+                  disabled={finishing || loading || export_active}
                   onClick={() => void finish()}
                 >
                   <Check size={14} aria-hidden="true" />
@@ -440,9 +410,7 @@ export function TauriResultVisualizePage({
                   data-testid="visualize-edit-button"
                   variant="secondary"
                   size="compact"
-                  disabled={
-                    finishing || loading || session.discarding || export_active
-                  }
+                  disabled={finishing || loading || export_active}
                   onClick={() => {
                     set_view_mode("scene");
                     set_edit_mode(true);

@@ -147,8 +147,7 @@ export function TauriSimulationPage({
     snapshot.taskId !== null &&
     (snapshot.status === "starting" ||
       snapshot.status === "running" ||
-      snapshot.status === "saving" ||
-      snapshot.cancelRetryable);
+      snapshot.status === "saving");
   const progress =
     !sim.startingLocally && snapshot.totalRuns > 0
       ? {
@@ -397,9 +396,7 @@ export function TauriSimulationPage({
                 disabled={!can_cancel}
                 onClick={() => void cancel()}
               >
-                {effective_status === "cancelling" && snapshot.cancelRetryable
-                  ? "重试取消"
-                  : "取消"}
+                取消
               </Button>
             </div>
             {displayed_error && (

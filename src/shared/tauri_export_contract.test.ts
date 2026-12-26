@@ -15,10 +15,10 @@ import {
   validateDesktopExportEvent,
   validateExportBaseName,
   validateExportCancelRequest,
+  validateExportDestinationRequest,
   validateExportDestinationSelection,
   validateExportFormats,
   validateExportFrameAck,
-  validateExportPreparationRequest,
   validateExportTaskSnapshot,
   validatePngDimensions,
   validateRawRgbaFrame,
@@ -33,9 +33,9 @@ function fixture<T = unknown>(filename: string): T {
   return JSON.parse(readFileSync(resolve(fixtures, filename), "utf8")) as T;
 }
 
-test("preparation request and frame ack round-trip the Rust fixtures", () => {
-  const sample = fixture("export-preparation-request.json");
-  const request = validateExportPreparationRequest(sample);
+test("destination request and frame ack round-trip the Rust fixtures", () => {
+  const sample = fixture("export-destination-request.json");
+  const request = validateExportDestinationRequest(sample);
   assert.deepEqual(JSON.parse(JSON.stringify(request)), sample);
   for (const invalid of [
     { sessionId: "" },
@@ -44,7 +44,7 @@ test("preparation request and frame ack round-trip the Rust fixtures", () => {
     { baseName: "conin$.png" },
   ]) {
     assert.throws(() =>
-      validateExportPreparationRequest({ ...request, ...invalid }),
+      validateExportDestinationRequest({ ...request, ...invalid }),
     );
   }
 
@@ -70,7 +70,7 @@ test("export events round-trip the Rust fixture and enforce variant fields", () 
   }
   const failure = events.find((event) => event.type === "failed");
   assert.ok(failure);
-  assert.equal(failure.cleanupStatus, "blocked");
+  assert.deepEqual(failure.residualFiles, [".export-42.partial.png"]);
   assert.deepEqual(failure.failed, ["png"]);
   assert.deepEqual(failure.saved, [
     { format: "mp4", fileName: "抽卡模拟.mp4" },
@@ -103,34 +103,23 @@ test("destination, cancellation and reconnect payloads match the wire shapes", (
     validateExportDestinationSelection({ status: "returned", files: [] }),
   );
 
-  for (const request of [
-    { taskId: "export-42" },
-    { reservationId: "reservation-42", reason: "destinationReturned" },
-  ]) {
-    assert.deepEqual(validateExportCancelRequest(request), request);
-  }
+  assert.deepEqual(validateExportCancelRequest({ taskId: "export-42" }), {
+    taskId: "export-42",
+  });
   for (const invalid of [
     ["export-42"],
-    { reservationId: "reservation-42" },
+    {},
     { taskId: "export-42", reason: "cancelled" },
-    {
-      taskId: "export-42",
-      reservationId: "reservation-42",
-      reason: "cancelled",
-    },
-    { reservationId: "reservation-42", reason: "destination-returned" },
+    { reservationId: "reservation-42", reason: "destinationReturned" },
   ]) {
     assert.throws(() => validateExportCancelRequest(invalid));
   }
 
   const idle = {
-    activeReservationId: null,
     activeTaskId: null,
     status: "idle",
     stage: null,
     progress: null,
-    cleanupBlocked: false,
-    residualFiles: [],
     recentOpenableTaskId: null,
   };
   const active = {
@@ -144,7 +133,7 @@ test("destination, cancellation and reconnect payloads match the wire shapes", (
   assert.deepEqual(validateExportTaskSnapshot(idle), idle);
   assert.deepEqual(validateExportTaskSnapshot(active), active);
   assert.throws(() =>
-    validateExportTaskSnapshot({ ...active, activeReservationId: undefined }),
+    validateExportTaskSnapshot({ ...active, activeTaskId: undefined }),
   );
   assert.throws(() =>
     validateExportTaskSnapshot({ ...active, progress: { frameCount: 60 } }),
