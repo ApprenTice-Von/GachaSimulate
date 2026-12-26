@@ -69,25 +69,6 @@ export interface ParsedAnalysis {
   readonly values: readonly bigint[];
 }
 
-const wire_parsed_handoff = new WeakMap<Analysis, ParsedAnalysis>();
-
-export function register_wire_parsed_analysis(
-  analysis: Analysis,
-  parsed: ParsedAnalysis,
-): void {
-  wire_parsed_handoff.set(analysis, parsed);
-}
-
-export function consume_wire_parsed_analysis(
-  analysis: Analysis,
-): ParsedAnalysis | undefined {
-  const parsed = wire_parsed_handoff.get(analysis);
-  if (parsed !== undefined) {
-    wire_parsed_handoff.delete(analysis);
-  }
-  return parsed;
-}
-
 export function parse_canonical_u64(value: string, label: string): bigint {
   if (
     typeof value !== "string" ||
@@ -223,8 +204,4 @@ export function validate_and_parse_analysis(value: unknown): ParsedAnalysis {
     statistic,
     values: parsed_values,
   };
-}
-
-export function validate_analysis(value: unknown): Analysis {
-  return validate_and_parse_analysis(value).analysis;
 }

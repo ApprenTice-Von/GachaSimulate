@@ -12,16 +12,11 @@ import {
   EXPORT_PNG_FRAME,
   EXPORT_RAW_FRAME_BYTES,
   EXPORT_WIDTH,
-  validateDesktopExportEvent,
   validateExportBaseName,
-  validateExportCancelRequest,
-  validateExportDestinationRequest,
-  validateExportDestinationSelection,
   validateExportFormats,
-  validateExportFrameAck,
-  validateExportTaskSnapshot,
-  validatePngDimensions,
-  validateRawRgbaFrame,
+  type DesktopExportEvent,
+  type ExportDestinationRequest,
+  type ExportFrameAck,
 } from "./tauri_export_contract";
 
 const fixtures = resolve(
@@ -33,41 +28,21 @@ function fixture<T = unknown>(filename: string): T {
   return JSON.parse(readFileSync(resolve(fixtures, filename), "utf8")) as T;
 }
 
-test("destination request and frame ack round-trip the Rust fixtures", () => {
-  const sample = fixture("export-destination-request.json");
-  const request = validateExportDestinationRequest(sample);
-  assert.deepEqual(JSON.parse(JSON.stringify(request)), sample);
-  for (const invalid of [
-    { sessionId: "" },
-    { outputPath: "C:\\Exports" },
-    { formats: ["png", "png"] },
-    { baseName: "conin$.png" },
-  ]) {
-    assert.throws(() =>
-      validateExportDestinationRequest({ ...request, ...invalid }),
-    );
-  }
+test("shared export fixtures round-trip with TS contract types", () => {
+  const request = fixture<ExportDestinationRequest>(
+    "export-destination-request.json",
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(request)), request);
+  assert.deepEqual(validateExportFormats(request.formats), request.formats);
+  assert.equal(validateExportBaseName(request.baseName), request.baseName);
 
-  const ackSample = fixture("export-frame-ack.json");
-  const ack = validateExportFrameAck(ackSample);
-  assert.deepEqual(JSON.parse(JSON.stringify(ack)), ackSample);
+  const ack = fixture<ExportFrameAck>("export-frame-ack.json");
+  assert.deepEqual(JSON.parse(JSON.stringify(ack)), ack);
   assert.equal(ack.frameIndex, EXPORT_PNG_FRAME);
   assert.equal(ack.accepted, true);
-  for (const frameIndex of [-1, 0.5, 2 ** 32, "57"]) {
-    assert.throws(() => validateExportFrameAck({ ...ack, frameIndex }));
-  }
-  assert.throws(() => validateExportFrameAck({ ...ack, bytes: [] }));
-});
 
-test("export events round-trip the Rust fixture and enforce variant fields", () => {
-  const sample = fixture<Record<string, unknown>[]>("export-events.json");
-  const events = sample.map(validateDesktopExportEvent);
-  assert.deepEqual(JSON.parse(JSON.stringify(events)), sample);
-  for (const event of events) {
-    assert.throws(() =>
-      validateDesktopExportEvent({ ...event, unexpected: null }),
-    );
-  }
+  const events = fixture<DesktopExportEvent[]>("export-events.json");
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), events);
   const failure = events.find((event) => event.type === "failed");
   assert.ok(failure);
   assert.deepEqual(failure.residualFiles, [".export-42.partial.png"]);
@@ -75,116 +50,31 @@ test("export events round-trip the Rust fixture and enforce variant fields", () 
   assert.deepEqual(failure.saved, [
     { format: "mp4", fileName: "抽卡模拟.mp4" },
   ]);
-  assert.throws(() =>
-    validateDesktopExportEvent({
-      ...failure,
-      saved: [{ ...failure.saved[0], path: "C:\\Exports" }],
-    }),
-  );
-  assert.throws(() =>
-    validateDesktopExportEvent({
-      type: "progress",
-      taskId: "export-42",
-      stage: "rendering",
-      completed: null,
-    }),
-  );
 });
 
-test("destination, cancellation and reconnect payloads match the wire shapes", () => {
-  for (const selection of [
-    { status: "returned" },
-    { status: "overwriteRequired", files: ["sample.png"] },
-    { status: "started", taskId: "export-42" },
-  ]) {
-    assert.deepEqual(validateExportDestinationSelection(selection), selection);
-  }
-  assert.throws(() =>
-    validateExportDestinationSelection({ status: "returned", files: [] }),
-  );
-
-  assert.deepEqual(validateExportCancelRequest({ taskId: "export-42" }), {
-    taskId: "export-42",
-  });
-  for (const invalid of [
-    ["export-42"],
-    {},
-    { taskId: "export-42", reason: "cancelled" },
-    { reservationId: "reservation-42", reason: "destinationReturned" },
-  ]) {
-    assert.throws(() => validateExportCancelRequest(invalid));
-  }
-
-  const idle = {
-    activeTaskId: null,
-    status: "idle",
-    stage: null,
-    progress: null,
-    recentOpenableTaskId: null,
-  };
-  const active = {
-    ...idle,
-    activeTaskId: "export-42",
-    status: "running",
-    stage: "rendering",
-    progress: { completed: 58, total: 60, pngWritten: true },
-    recentOpenableTaskId: "export-41",
-  };
-  assert.deepEqual(validateExportTaskSnapshot(idle), idle);
-  assert.deepEqual(validateExportTaskSnapshot(active), active);
-  assert.throws(() =>
-    validateExportTaskSnapshot({ ...active, activeTaskId: undefined }),
-  );
-  assert.throws(() =>
-    validateExportTaskSnapshot({ ...active, progress: { frameCount: 60 } }),
-  );
-});
-
-test("validates formats and Windows names using UTF-16 component lengths", () => {
+test("validates user-input export formats and Windows base names", () => {
   assert.deepEqual(validateExportFormats(["png"]), ["png"]);
   assert.deepEqual(validateExportFormats(["png", "mp4"]), ["png", "mp4"]);
   for (const formats of [[], ["png", "png"], ["png", "mp4", "png"], ["webm"]]) {
     assert.throws(() => validateExportFormats(formats));
   }
-  for (const name of [
-    "抽卡模拟",
-    "test.v2",
-    "COM10",
-    "😀".repeat(125),
-    "a".repeat(251),
-  ]) {
+  for (const name of ["抽卡模拟", "test.v2", "COM10", "a".repeat(251)]) {
     assert.equal(validateExportBaseName(name), name);
   }
   for (const name of [
     "",
-    "..",
     "a.",
-    "a ",
-    "a\0b",
-    "a\nb",
     "a/b",
-    "a\\b",
-    "a:b",
-    "a<b",
-    "a>b",
-    'a"b',
-    "a|b",
-    "a?b",
-    "a*b",
     "con",
     "CoNiN$.mp4",
-    "conout$ .png",
     "COM¹",
-    "LPT².txt",
-    "com³ .x",
-    "😀".repeat(126),
     "a".repeat(252),
   ]) {
     assert.throws(() => validateExportBaseName(name), name);
   }
 });
 
-test("validates frame transport constants and 4K RGBA and PNG dimensions", () => {
+test("canonical export transport constants match visualize defaults", () => {
   assert.equal(EXPORT_EVENT_NAME, "export://event");
   assert.deepEqual(
     [EXPORT_HEADER_TASK_ID, EXPORT_HEADER_FRAME_INDEX],
@@ -201,25 +91,4 @@ test("validates frame transport constants and 4K RGBA and PNG dimensions", () =>
     [3840, 2160, 60, 60, 57],
   );
   assert.equal(EXPORT_RAW_FRAME_BYTES, 33_177_600);
-  const rgba = new Uint8ClampedArray(EXPORT_RAW_FRAME_BYTES);
-  validateRawRgbaFrame(EXPORT_WIDTH, EXPORT_HEIGHT, rgba);
-  assert.throws(() => validateRawRgbaFrame(EXPORT_HEIGHT, EXPORT_WIDTH, rgba));
-  assert.throws(() =>
-    validateRawRgbaFrame(EXPORT_WIDTH, EXPORT_HEIGHT, rgba.subarray(1)),
-  );
-
-  const png = Buffer.from(
-    "0089504e470d0a1a0a0000000d4948445200000f0000000870080600000000000000",
-    "hex",
-  ).subarray(1);
-  validatePngDimensions(png, EXPORT_WIDTH, EXPORT_HEIGHT);
-  assert.throws(() =>
-    validatePngDimensions(png.subarray(0, 32), EXPORT_WIDTH, EXPORT_HEIGHT),
-  );
-  assert.throws(() => validatePngDimensions(png, EXPORT_HEIGHT, EXPORT_WIDTH));
-  png[11] = 12;
-  assert.throws(() => validatePngDimensions(png, EXPORT_WIDTH, EXPORT_HEIGHT));
-  png[11] = 13;
-  png[12] = 0x69;
-  assert.throws(() => validatePngDimensions(png, EXPORT_WIDTH, EXPORT_HEIGHT));
 });

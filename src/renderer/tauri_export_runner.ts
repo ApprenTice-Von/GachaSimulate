@@ -50,7 +50,6 @@ export interface SharedBufferRegistry {
   detach?(): void;
   acquire(taskId: string, timeoutMs?: number): Promise<SharedBufferLease>;
   discard(taskId: string): void;
-  dispose(): void;
 }
 
 interface WebView2SharedBufferEvent extends Event {
@@ -254,10 +253,6 @@ export function createWebView2SharedBufferRegistry(): SharedBufferRegistry {
         waiter.reject(new Error("export task cancelled"));
       }
     },
-    dispose() {
-      detach();
-      retired.clear();
-    },
   };
 }
 
@@ -338,7 +333,6 @@ export class TauriExportRunner {
   private active: {
     taskId: string;
     aborted: boolean;
-    promise: Promise<void>;
   } | null = null;
 
   constructor(
@@ -373,16 +367,13 @@ export class TauriExportRunner {
     const run_state = {
       taskId: input.taskId,
       aborted: false,
-      promise: Promise.resolve(),
     };
-    const promise = this.execute(input, run_state).finally(() => {
+    this.active = run_state;
+    return this.execute(input, run_state).finally(() => {
       if (this.active === run_state) {
         this.active = null;
       }
     });
-    run_state.promise = promise;
-    this.active = run_state;
-    return promise;
   }
 
   abort(taskId?: string): void {
@@ -405,13 +396,6 @@ export class TauriExportRunner {
     this.abort();
     if (this.owns_shared_buffers) {
       this.shared_buffers.detach?.();
-    }
-  }
-
-  dispose(): void {
-    this.abort();
-    if (this.owns_shared_buffers) {
-      this.shared_buffers.dispose();
     }
   }
 

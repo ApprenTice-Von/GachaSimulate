@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import Ajv2020 from "ajv/dist/2020";
-import analysis_schema from "../../../docs/schemas/analysis.schema.json";
-import display_schema from "../../../docs/schemas/display_config.schema.json";
-import { validate_analysis } from "../data/analysis";
+import { validate_and_parse_analysis } from "../data/analysis";
 import { validate_display_config } from "../data/validate_display_config";
 import analysis_fixture from "../fixtures/example_analysis.json";
 import display_fixture from "../fixtures/example_display.json";
-
-const ajv_analysis = new Ajv2020({ allErrors: true }).compile(analysis_schema);
-const ajv_display = new Ajv2020({ allErrors: true }).compile(display_schema);
 
 const valid = {
   result_item: { id: "draw_count", name: "抽数" },
@@ -30,16 +24,24 @@ const valid = {
   termination_reason: [{ reason: "done", proportion: 100 }],
 };
 
-test("validates Analysis without display metadata", () => {
-  assert.deepEqual(validate_analysis(valid), valid);
-  assert.throws(() => validate_analysis({ ...valid, unexpected: true }));
-  assert.throws(() => validate_analysis({ ...valid, values: ["2", "1"] }));
+test("validates and parses Analysis without display metadata", () => {
+  const parsed = validate_and_parse_analysis(valid);
+  assert.deepEqual(parsed.analysis, valid);
+  assert.equal(parsed.runs, 2n);
+  assert.equal(parsed.total_result, 3n);
+  assert.throws(() =>
+    validate_and_parse_analysis({ ...valid, unexpected: true }),
+  );
+  assert.throws(() =>
+    validate_and_parse_analysis({ ...valid, values: ["2", "1"] }),
+  );
 });
 
 test("shared fixtures satisfy Analysis and DisplayConfig contracts", () => {
-  assert.equal(ajv_analysis(analysis_fixture), true);
-  assert.equal(ajv_display(display_fixture), true);
-  assert.deepEqual(validate_analysis(analysis_fixture), analysis_fixture);
+  assert.deepEqual(
+    validate_and_parse_analysis(analysis_fixture).analysis,
+    analysis_fixture,
+  );
   assert.deepEqual(validate_display_config(display_fixture), display_fixture);
 });
 

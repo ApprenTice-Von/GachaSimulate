@@ -145,7 +145,7 @@ function ExportEditor({
       <Field className="export-name-field">
         文件名
         <input
-          className="export-name-input"
+          className="field-control field-control--mono"
           data-testid="export-base-name-input"
           data-autofocus={editing_focus === "name" || undefined}
           value={base_name}

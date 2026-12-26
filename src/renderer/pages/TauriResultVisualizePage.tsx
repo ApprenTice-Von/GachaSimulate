@@ -201,7 +201,7 @@ export function TauriResultVisualizePage({
       return (
         <span
           key={field}
-          className={`scene-edit-field canvas-edit-field${field_dirty ? " canvas-edit-field--dirty" : ""}`}
+          className="scene-edit-field"
           data-field={field}
           style={{
             position: "absolute",
@@ -296,7 +296,6 @@ export function TauriResultVisualizePage({
             >
               <button
                 type="button"
-                className="segmented-control-item"
                 data-testid="visualize-view-scene"
                 aria-pressed={active_view === "scene"}
                 disabled={editing}
@@ -307,7 +306,6 @@ export function TauriResultVisualizePage({
               </button>
               <button
                 type="button"
-                className="segmented-control-item"
                 data-testid="visualize-view-preview"
                 aria-pressed={active_view === "preview"}
                 disabled={editing}
@@ -462,7 +460,7 @@ export function TauriResultVisualizePage({
   }
 
   return (
-    <section className="renderer-placeholder result-load-page">
+    <section className="renderer-placeholder">
       <ResultLoadPanel
         description="选择 GSR 文件并完成分析后，即可查看 CDF 曲线、核心统计量和达成路径分布。"
         loading={loading}

@@ -282,16 +282,11 @@ export function TauriConfigRepositoryPage({
         title="配置仓库"
         title_id="config-repository-title"
         actions={
-          <div
-            className="repository-source-switch"
-            role="group"
-            aria-label="配置来源"
-          >
+          <div className="segmented-control" role="group" aria-label="配置来源">
             {repository_sources.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
-                className={`repository-source-tab${source === entry.id ? " is-active" : ""}`}
                 aria-pressed={source === entry.id}
                 onClick={() => set_source(entry.id)}
               >
@@ -302,7 +297,7 @@ export function TauriConfigRepositoryPage({
         }
       />
 
-      <div className={`repository-toolbar repository-toolbar--${source}`}>
+      <div className="repository-toolbar">
         {source === "official" ? (
           <>
             <div
@@ -328,7 +323,7 @@ export function TauriConfigRepositoryPage({
                 );
               })}
             </div>
-            <label className="repository-search">
+            <label className="workbench-search">
               <WorkbenchIcon icon={Search} aria-hidden="true" size={14} />
               <span className="sr-only">搜索官方配置</span>
               <input
@@ -373,7 +368,7 @@ export function TauriConfigRepositoryPage({
             >
               {state?.localDirectory ?? "尚未选择目录"}
             </p>
-            <label className="repository-search">
+            <label className="workbench-search">
               <WorkbenchIcon icon={Search} aria-hidden="true" size={14} />
               <span className="sr-only">搜索本地配置</span>
               <input

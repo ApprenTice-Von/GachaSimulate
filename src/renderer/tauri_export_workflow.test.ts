@@ -80,7 +80,6 @@ function create_fake_harness() {
       return lease;
     },
     discard() {},
-    dispose() {},
   };
 
   const createCanvas = (): DetachedExportCanvas => ({

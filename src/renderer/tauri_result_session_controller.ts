@@ -232,8 +232,6 @@ export class TauriResultSessionController {
     return true;
   };
 
-  discard_failed_draft = (): boolean => this.discard_draft();
-
   save = (): Promise<void> => {
     const session = this.session;
     if (!session) return Promise.resolve();

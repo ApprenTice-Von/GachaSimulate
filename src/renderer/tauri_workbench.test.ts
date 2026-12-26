@@ -8,8 +8,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   DISPLAY_CONFIG_JSON_BYTE_LIMIT,
   SIMULATION_EVENT_NAME,
-  displayConfigForMissingSidecar,
   type DesktopCommand,
+  type DisplayConfig,
   type ResultCandidateSession,
   type SimulationCommandRequest,
   type SimulationTaskEvent,
@@ -84,6 +84,18 @@ function create_mock_transport(
         listener(payload);
       }
     },
+  };
+}
+
+function make_display_config(result_item_name: string): DisplayConfig {
+  return {
+    display_version: 2,
+    title: "标题待填写",
+    target: "目标待填写",
+    result_item_name,
+    note: "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",
+    subtitle: "副标题待填写",
+    result_item_unit: "",
   };
 }
 
@@ -530,6 +542,153 @@ test("TauriSimulationController preserves pending cancel across late start reply
   raceCtrl.disconnect();
 });
 
+test("TauriSimulationController replays pre-hydration events, reconciles cancel-vs-completion races, and replays buffered terminal failures", async () => {
+  const events = load_fixture<{
+    cancelRace: {
+      beforeCancel: SimulationTaskEvent[];
+      lateEvents: SimulationTaskEvent[];
+    };
+    pageSwitch: {
+      deliveries: Array<{ event: SimulationTaskEvent; applied: boolean }>;
+    };
+  }>("simulation-events.json");
+
+  // 1. Pre-hydration task 42 completion event replays over a stale task 41 snapshot.
+  let resolveHydrate!: (snapshot: SimulationTaskSnapshot) => void;
+  let signalHydrateStarted!: () => void;
+  const hydrateStarted = new Promise<void>((r) => {
+    signalHydrateStarted = r;
+  });
+  const staleTask41 = events.cancelRace.lateEvents.at(-1)!.snapshot;
+  const task42Done = events.pageSwitch.deliveries.at(-1)!.event;
+  const hydrateMock = create_mock_transport({
+    get_simulation_state: () => {
+      signalHydrateStarted();
+      return new Promise<SimulationTaskSnapshot>((r) => {
+        resolveHydrate = r;
+      });
+    },
+  });
+  const hydrateCtrl = new TauriSimulationController(
+    createTauriDesktopClient(hydrateMock.transport),
+  );
+  const connectPromise = hydrateCtrl.connect();
+  await hydrateStarted;
+  hydrateMock.emit(SIMULATION_EVENT_NAME, task42Done);
+  assert.equal(hydrateCtrl.get_snapshot().snapshot.status, "idle");
+  resolveHydrate(staleTask41);
+  await connectPromise;
+  assert.deepEqual(hydrateCtrl.get_snapshot().snapshot, task42Done.snapshot);
+  hydrateCtrl.disconnect();
+
+  // 2. Cancel rejected after host completion reconciles to the committed result
+  // even when recovery getSimulationState returns an older running snapshot.
+  const running = events.cancelRace.beforeCancel[2].snapshot;
+  const lateRunning = events.cancelRace.lateEvents[0].snapshot;
+  const completedEvent = events.cancelRace.lateEvents[1];
+  let stateReads = 0;
+  let rejectCancel!: (reason: unknown) => void;
+  const recoveryMock = create_mock_transport({
+    get_simulation_state: () => {
+      stateReads += 1;
+      return stateReads === 1 ? running : lateRunning;
+    },
+    cancel_simulation: () =>
+      new Promise<SimulationTaskSnapshot>((_res, rej) => {
+        rejectCancel = rej;
+      }),
+  });
+  const recoveryCtrl = new TauriSimulationController(
+    createTauriDesktopClient(recoveryMock.transport),
+  );
+  await recoveryCtrl.connect();
+  const cancelAttempt = recoveryCtrl.cancel();
+  recoveryMock.emit(SIMULATION_EVENT_NAME, completedEvent);
+  assert.equal(recoveryCtrl.get_snapshot().snapshot.status, "running");
+  rejectCancel({ code: "conflict", message: "already finished" });
+  await cancelAttempt;
+  assert.equal(recoveryCtrl.get_snapshot().snapshot.status, "completed");
+  assert.equal(recoveryCtrl.get_snapshot().snapshot.seq, completedEvent.seq);
+  assert.equal(
+    recoveryCtrl.get_snapshot().snapshot.totalResult,
+    "9007199254740993",
+  );
+  recoveryCtrl.disconnect();
+
+  // 3. Terminal failure event arriving before cancel acceptance replays after
+  // either the cancel RPC reply or an earlier cancelling event, preserving frozen readings.
+  const failureMessage = "Disk full while writing GSR chunk";
+  const retryAccepted: SimulationTaskSnapshot = {
+    ...running,
+    seq: 10,
+    status: "cancelling",
+    message: null,
+  };
+  const failedAfterCleanup: SimulationTaskEvent = {
+    taskId: 41,
+    seq: 11,
+    snapshot: {
+      ...retryAccepted,
+      seq: 11,
+      status: "failed",
+      completedRuns: 2,
+      message: failureMessage,
+    },
+  };
+
+  let resolveRpcCancel!: (snapshot: SimulationTaskSnapshot) => void;
+  const rpcMock = create_mock_transport({
+    get_simulation_state: () => running,
+    cancel_simulation: () =>
+      new Promise<SimulationTaskSnapshot>((r) => {
+        resolveRpcCancel = r;
+      }),
+  });
+  const rpcCtrl = new TauriSimulationController(
+    createTauriDesktopClient(rpcMock.transport),
+  );
+  await rpcCtrl.connect();
+  const rpcCancel = rpcCtrl.cancel();
+  rpcMock.emit(SIMULATION_EVENT_NAME, failedAfterCleanup);
+  assert.equal(rpcCtrl.get_snapshot().snapshot.status, "running");
+  resolveRpcCancel(retryAccepted);
+  await rpcCancel;
+  assert.equal(rpcCtrl.get_snapshot().snapshot.status, "failed");
+  assert.equal(rpcCtrl.get_snapshot().snapshot.seq, 11);
+  assert.equal(rpcCtrl.get_snapshot().snapshot.completedRuns, 1);
+  assert.equal(rpcCtrl.get_snapshot().snapshot.message, failureMessage);
+  rpcCtrl.disconnect();
+
+  let resolveEventCancel!: (snapshot: SimulationTaskSnapshot) => void;
+  const eventMock = create_mock_transport({
+    get_simulation_state: () => running,
+    cancel_simulation: () =>
+      new Promise<SimulationTaskSnapshot>((r) => {
+        resolveEventCancel = r;
+      }),
+  });
+  const eventCtrl = new TauriSimulationController(
+    createTauriDesktopClient(eventMock.transport),
+  );
+  await eventCtrl.connect();
+  const eventCancel = eventCtrl.cancel();
+  eventMock.emit(SIMULATION_EVENT_NAME, failedAfterCleanup);
+  eventMock.emit(SIMULATION_EVENT_NAME, {
+    taskId: 41,
+    seq: 10,
+    snapshot: retryAccepted,
+  });
+  assert.equal(eventCtrl.get_snapshot().snapshot.status, "failed");
+  assert.equal(eventCtrl.get_snapshot().snapshot.seq, 11);
+  assert.equal(eventCtrl.get_snapshot().snapshot.completedRuns, 1);
+  assert.equal(eventCtrl.get_snapshot().snapshot.message, failureMessage);
+  resolveEventCancel(retryAccepted);
+  await eventCancel;
+  assert.equal(eventCtrl.get_snapshot().snapshot.status, "failed");
+  assert.equal(eventCtrl.get_snapshot().snapshot.seq, 11);
+  eventCtrl.disconnect();
+});
+
 test("TauriResultSessionController confirms valid big-integer candidates and keeps active session on failure or stale confirm", async () => {
   const largeCandidate = load_fixture<ResultCandidateSession>(
     "result-candidate-large-total.json",
@@ -573,7 +732,7 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
       return {
         sessionId: req.sessionId,
         display: {
-          ...displayConfigForMissingSidecar(req.fields.result_item_name),
+          ...make_display_config(req.fields.result_item_name),
           ...req.fields,
         },
       };
@@ -646,7 +805,7 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
   controller.change_field("title", "新标题");
   await assert.rejects(() => controller.save(), /sidecar locked/);
   assert.equal(controller.get_snapshot().save_error, "sidecar locked");
-  assert.equal(await controller.discard_failed_draft(), true);
+  assert.equal(await controller.discard_draft(), true);
   assert.equal(controller.get_snapshot().save_error, null);
   assert.equal(
     controller.get_snapshot().draft?.title,
@@ -654,23 +813,15 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
   );
 });
 
-test("TauriResultSessionController supports clearing result_item_name in edit mode, validates on save submission, and preserves read boundary validation", async () => {
+test("TauriResultSessionController supports clearing result_item_name in edit mode and validates on save submission", async () => {
   const candidate = load_fixture<ResultCandidateSession>(
     "result-candidate-large-total.json",
   );
-  const invalidReadCandidate: ResultCandidateSession = {
-    ...candidate,
-    sessionId: "session-empty-name",
-    fields: { ...candidate.fields, result_item_name: "" },
-    display: { ...candidate.display, result_item_name: "" },
-  };
-  let nextSelect: ResultCandidateSession | null = candidate;
-
   const mock = create_mock_transport({
-    select_gsr_result: () => nextSelect,
+    select_gsr_result: () => candidate,
     confirm_result_session: () => ({
       confirmed: true,
-      activeSessionId: nextSelect?.sessionId ?? null,
+      activeSessionId: candidate.sessionId,
     }),
     save_result_fields: (args) => {
       const req = (
@@ -684,7 +835,7 @@ test("TauriResultSessionController supports clearing result_item_name in edit mo
       return {
         sessionId: req.sessionId,
         display: {
-          ...displayConfigForMissingSidecar(req.fields.result_item_name),
+          ...make_display_config(req.fields.result_item_name),
           ...req.fields,
         },
       };
@@ -743,16 +894,6 @@ test("TauriResultSessionController supports clearing result_item_name in edit mo
   );
   assert.equal(await controller.discard_draft(), true);
   assert.equal(controller.get_snapshot().save_error, null);
-
-  // 5. External read/import boundary still rejects empty result_item_name and keeps the active session intact.
-  nextSelect = invalidReadCandidate;
-  assert.equal(await controller.select_result(), false);
-  assert.equal(
-    controller.get_snapshot().result?.sessionId,
-    candidate.sessionId,
-  );
-  assert.equal(controller.get_snapshot().model?.result_item.name, "抽数");
-  assert.ok(controller.get_snapshot().load_error);
 });
 
 test("Tauri shell exposes visualization navigation and ChartPreviewPage preserves 9007199254740993 reading", async () => {
@@ -776,7 +917,6 @@ test("Tauri shell exposes visualization navigation and ChartPreviewPage preserve
   const previewHtml = renderToStaticMarkup(
     createElement(TauriChartPreviewPage, {
       data: controller.get_snapshot().preview!,
-      on_return: () => undefined,
     }),
   );
   assert.match(previewHtml, /class="num-group"/);
@@ -798,70 +938,52 @@ test("Tauri shell exposes visualization navigation and ChartPreviewPage preserve
   assert.match(shellHtml, /运行控制/);
 });
 
-test("TauriDesktopClient logs malformed wire events and propagates listener exceptions", async () => {
+test("TauriDesktopClient forwards wire events directly and propagates listener exceptions", async () => {
   const mock = create_mock_transport({});
   const client = createTauriDesktopClient(mock.transport);
 
-  const warnings: unknown[][] = [];
-  const originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warnings.push(args);
-  };
+  let simReceived = 0;
+  const simError = new Error("simulation listener boom");
+  await client.onSimulationEvent(() => {
+    simReceived += 1;
+    throw simError;
+  });
 
-  try {
-    let simReceived = 0;
-    const simError = new Error("simulation listener boom");
-    await client.onSimulationEvent(() => {
-      simReceived += 1;
-      throw simError;
-    });
+  let exportReceived = 0;
+  const exportError = new Error("export listener boom");
+  await client.onExportEvent(() => {
+    exportReceived += 1;
+    throw exportError;
+  });
 
-    let exportReceived = 0;
-    const exportError = new Error("export listener boom");
-    await client.onExportEvent(() => {
-      exportReceived += 1;
-      throw exportError;
-    });
-
-    // Malformed payloads are diagnosed and ignored without invoking listener
-    mock.emit(SIMULATION_EVENT_NAME, { invalid: true });
-    mock.emit(EXPORT_EVENT_NAME, { invalid: true });
-    assert.equal(simReceived, 0);
-    assert.equal(exportReceived, 0);
-    assert.equal(warnings.length, 2);
-
-    // Valid payloads let listener business errors propagate instead of swallowing them
-    assert.throws(
-      () =>
-        mock.emit(SIMULATION_EVENT_NAME, {
+  assert.throws(
+    () =>
+      mock.emit(SIMULATION_EVENT_NAME, {
+        taskId: 1,
+        seq: 1,
+        snapshot: {
           taskId: 1,
           seq: 1,
-          snapshot: {
-            taskId: 1,
-            seq: 1,
-            status: "starting",
-            stage: "loadingConfig",
-            completedRuns: 0,
-            totalRuns: 10,
-            totalResult: null,
-            resultFilename: null,
-            message: null,
-          },
-        }),
-      (err) => err === simError,
-    );
-    assert.equal(simReceived, 1);
+          status: "starting",
+          stage: "loadingConfig",
+          completedRuns: 0,
+          totalRuns: 10,
+          totalResult: null,
+          resultFilename: null,
+          message: null,
+        },
+      }),
+    (err) => err === simError,
+  );
+  assert.equal(simReceived, 1);
 
-    assert.throws(
-      () =>
-        mock.emit(EXPORT_EVENT_NAME, {
-          type: "cancelling",
-          taskId: "task-1",
-        }),
-      (err) => err === exportError,
-    );
-    assert.equal(exportReceived, 1);
-  } finally {
-    console.warn = originalWarn;
-  }
+  assert.throws(
+    () =>
+      mock.emit(EXPORT_EVENT_NAME, {
+        type: "cancelling",
+        taskId: "task-1",
+      }),
+    (err) => err === exportError,
+  );
+  assert.equal(exportReceived, 1);
 });

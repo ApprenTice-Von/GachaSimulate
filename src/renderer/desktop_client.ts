@@ -1,8 +1,5 @@
 import {
   SIMULATION_EVENT_NAME,
-  validateResultCandidateSessionWithParsed,
-  validateSimulationTaskEvent,
-  validateSimulationTaskSnapshot,
   type AppLink,
   type CancelSimulationRequest,
   type ConfigRepositoryState,
@@ -11,7 +8,6 @@ import {
   type DesktopCommand,
   type DesktopError,
   type DesktopErrorCode,
-  type DisplayConfig,
   type InstalledConfig,
   type ResultCandidateSession,
   type SaveResultFieldsRequest,
@@ -24,11 +20,6 @@ import {
   EXPORT_EVENT_NAME,
   EXPORT_HEADER_FRAME_INDEX,
   EXPORT_HEADER_TASK_ID,
-  validateDesktopExportEvent,
-  validateExportDestinationSelection,
-  validateExportFrameAck,
-  validateExportOverwriteConfirmation,
-  validateExportTaskSnapshot,
   type DesktopExportEvent,
   type ExportCancelRequest,
   type ExportDestinationRequest,
@@ -41,7 +32,6 @@ import {
   type ExportTaskSnapshot,
   type PushExportVideoFrameRequest,
 } from "../shared/tauri_export_contract";
-import { register_wire_parsed_analysis } from "../visualize/data/analysis";
 
 export type TauriUnlisten = () => void;
 
@@ -158,53 +148,6 @@ export interface TauriDesktopClient {
   ): Promise<TauriUnlisten>;
 }
 
-function validateSavedResultFields(value: unknown): SavedResultFields {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new DesktopCommandError("sidecar", "invalid saved result payload");
-  }
-  const record = value as Record<string, unknown>;
-  if (typeof record.sessionId !== "string" || !record.sessionId) {
-    throw new DesktopCommandError("sidecar", "invalid saved result sessionId");
-  }
-  if (
-    !record.display ||
-    typeof record.display !== "object" ||
-    Array.isArray(record.display)
-  ) {
-    throw new DesktopCommandError("sidecar", "invalid saved result display");
-  }
-  return {
-    sessionId: record.sessionId,
-    display: record.display as DisplayConfig,
-  };
-}
-
-function validateConfirmResponse(value: unknown): ConfirmResultSessionResponse {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new DesktopCommandError(
-      "internal",
-      "invalid result confirmation payload",
-    );
-  }
-  const record = value as Record<string, unknown>;
-  if (
-    typeof record.confirmed !== "boolean" ||
-    !(
-      record.activeSessionId === null ||
-      typeof record.activeSessionId === "string"
-    )
-  ) {
-    throw new DesktopCommandError(
-      "internal",
-      "invalid result confirmation payload",
-    );
-  }
-  return {
-    confirmed: record.confirmed,
-    activeSessionId: record.activeSessionId,
-  };
-}
-
 export function createTauriDesktopClient(
   transport: TauriTransport,
 ): TauriDesktopClient {
@@ -236,61 +179,30 @@ export function createTauriDesktopClient(
       call<ConfigRepositoryState>("uninstall_config", { id }),
     selectLocalConfigDirectory: () =>
       call<ConfigRepositoryState>("select_local_config_directory"),
-    getLogicalCpuCount: async () => {
-      const count = await call<number>("get_logical_cpu_count");
-      if (!Number.isSafeInteger(count) || count < 1) {
-        throw new DesktopCommandError("internal", "invalid logical CPU count");
-      }
-      return count;
-    },
-    getSimulationState: async () =>
-      validateSimulationTaskSnapshot(
-        await call<unknown>("get_simulation_state"),
-      ),
-    startSimulation: async (request) =>
-      validateSimulationTaskSnapshot(
-        await call<unknown>("start_simulation", { request }),
-      ),
-    cancelSimulation: async (request) =>
-      validateSimulationTaskSnapshot(
-        await call<unknown>("cancel_simulation", { request }),
-      ),
+    getLogicalCpuCount: () => call<number>("get_logical_cpu_count"),
+    getSimulationState: () =>
+      call<SimulationTaskSnapshot>("get_simulation_state"),
+    startSimulation: (request) =>
+      call<SimulationTaskSnapshot>("start_simulation", { request }),
+    cancelSimulation: (request) =>
+      call<SimulationTaskSnapshot>("cancel_simulation", { request }),
     openResultsDirectory: () => call<void>("open_results_directory"),
-    selectGsrResult: async () => {
-      const raw = await call<unknown>("select_gsr_result");
-      if (raw === null) return null;
-      const { candidate, parsed } =
-        validateResultCandidateSessionWithParsed(raw);
-      register_wire_parsed_analysis(candidate.analysis, parsed);
-      return candidate;
-    },
-    openSimulationResult: async () => {
-      const { candidate, parsed } = validateResultCandidateSessionWithParsed(
-        await call<unknown>("open_simulation_result"),
-      );
-      register_wire_parsed_analysis(candidate.analysis, parsed);
-      return candidate;
-    },
-    confirmResultSession: async (request) =>
-      validateConfirmResponse(
-        await call<unknown>("confirm_result_session", { request }),
-      ),
-    saveResultFields: async (request) =>
-      validateSavedResultFields(
-        await call<unknown>("save_result_fields", { request }),
-      ),
-    selectExportDestination: async (request) =>
-      validateExportDestinationSelection(
-        await call<unknown>("select_export_destination", { request }),
-      ),
-    confirmExportOverwrite: async () =>
-      validateExportOverwriteConfirmation(
-        await call<unknown>("confirm_export_overwrite"),
-      ),
-    pushExportVideoFrame: async (request) =>
-      validateExportFrameAck(
-        await call<unknown>("push_export_video_frame", { request }),
-      ),
+    selectGsrResult: () =>
+      call<ResultCandidateSession | null>("select_gsr_result"),
+    openSimulationResult: () =>
+      call<ResultCandidateSession>("open_simulation_result"),
+    confirmResultSession: (request) =>
+      call<ConfirmResultSessionResponse>("confirm_result_session", { request }),
+    saveResultFields: (request) =>
+      call<SavedResultFields>("save_result_fields", { request }),
+    selectExportDestination: (request) =>
+      call<ExportDestinationSelection>("select_export_destination", {
+        request,
+      }),
+    confirmExportOverwrite: () =>
+      call<ExportOverwriteConfirmation>("confirm_export_overwrite"),
+    pushExportVideoFrame: (request) =>
+      call<ExportFrameAck>("push_export_video_frame", { request }),
     pushExportPng: async (taskId, frameIndex, pngBytes) => {
       if (!transport.invokeRaw) {
         throw new DesktopCommandError(
@@ -299,11 +211,13 @@ export function createTauriDesktopClient(
         );
       }
       try {
-        return validateExportFrameAck(
-          await transport.invokeRaw<unknown>("push_export_png", pngBytes, {
+        return await transport.invokeRaw<ExportFrameAck>(
+          "push_export_png",
+          pngBytes,
+          {
             [EXPORT_HEADER_TASK_ID]: taskId,
             [EXPORT_HEADER_FRAME_INDEX]: String(frameIndex),
-          }),
+          },
         );
       } catch (reason) {
         throw toDesktopError(reason);
@@ -315,42 +229,23 @@ export function createTauriDesktopClient(
     cancelExport: (request) => call<void>("cancel_export", { request }),
     openExportDirectory: (request) =>
       call<void>("open_export_directory", { request }),
-    getExportState: async () =>
-      validateExportTaskSnapshot(await call<unknown>("get_export_state")),
+    getExportState: () => call<ExportTaskSnapshot>("get_export_state"),
     onExportEvent: async (listener) => {
       try {
-        return await transport.listen<unknown>(EXPORT_EVENT_NAME, (raw) => {
-          let event: DesktopExportEvent;
-          try {
-            event = validateDesktopExportEvent(raw);
-          } catch (reason) {
-            console.warn(
-              `[desktop_client] Ignored malformed ${EXPORT_EVENT_NAME} event:`,
-              reason,
-            );
-            return;
-          }
-          listener(event);
-        });
+        return await transport.listen<DesktopExportEvent>(
+          EXPORT_EVENT_NAME,
+          listener,
+        );
       } catch (reason) {
         throw toDesktopError(reason);
       }
     },
     onSimulationEvent: async (listener) => {
       try {
-        return await transport.listen<unknown>(SIMULATION_EVENT_NAME, (raw) => {
-          let event: SimulationTaskEvent;
-          try {
-            event = validateSimulationTaskEvent(raw);
-          } catch (reason) {
-            console.warn(
-              `[desktop_client] Ignored malformed ${SIMULATION_EVENT_NAME} event:`,
-              reason,
-            );
-            return;
-          }
-          listener(event);
-        });
+        return await transport.listen<SimulationTaskEvent>(
+          SIMULATION_EVENT_NAME,
+          listener,
+        );
       } catch (reason) {
         throw toDesktopError(reason);
       }

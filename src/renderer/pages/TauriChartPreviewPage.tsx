@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy, TrendingUp } from "lucide-react";
+import { Check, Copy, TrendingUp } from "lucide-react";
 import type {
   CurveViewModel,
   ExactStatisticMetric,
@@ -64,11 +64,9 @@ function ReadingRow({
 export function TauriChartPreviewPage({
   data,
   filename,
-  on_return,
 }: {
   data: CurveViewModel;
   filename?: string;
-  on_return?: () => void;
 }) {
   const [copied, set_copied] = useState(false);
   const timer_ref = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,15 +124,6 @@ export function TauriChartPreviewPage({
         className="chart-preview-inspector workbench-scroll-region"
         aria-label="图表检查器"
       >
-        {on_return && (
-          <div className="inspector-section inspector-section--return">
-            <Button variant="secondary" size="compact" onClick={on_return}>
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span>返回完整画面</span>
-            </Button>
-          </div>
-        )}
-
         <div className="inspector-section">
           <h2 className="inspector-heading">图表类型</h2>
           <div className="inspector-chart-list" role="list">

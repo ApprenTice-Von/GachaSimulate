@@ -4,7 +4,6 @@
   --workbench-bg: #eef0f4;
   --workbench-surface: #ffffff;
   --workbench-surface-muted: #f6f7f9;
-  --workbench-surface-elevated: #e9ecf1;
   --workbench-border-subtle: #e3e6ec;
   --workbench-border: #d2d7df;
   --workbench-border-strong: #b4bbc7;
@@ -32,7 +31,6 @@
   --workbench-selected-border: #b7c9f2;
   --workbench-selected-text: #234fbd;
   --workbench-focus: #2b5fd9;
-  --workbench-link: #2b5fd9;
   --workbench-info: #2b5fd9;
   --workbench-success: #1f8a52;
   --workbench-warning: #b86e00;
@@ -63,7 +61,6 @@
   --workbench-bg: #0e0d13;
   --workbench-surface: #17161e;
   --workbench-surface-muted: #1e1d27;
-  --workbench-surface-elevated: #282634;
   --workbench-border-subtle: #23212d;
   --workbench-border: #2f2c3b;
   --workbench-border-strong: #453f55;
@@ -90,7 +87,6 @@
   --workbench-selected-border: #3d568f;
   --workbench-selected-text: #8ab4ff;
   --workbench-focus: #7ea2ff;
-  --workbench-link: #7ea2ff;
   --workbench-info: #7ea2ff;
   --workbench-success: #4fd18b;
   --workbench-warning: #f0b04a;
@@ -128,7 +124,6 @@
   --workbench-radius-control: 2px;
   --workbench-radius-scrollbar: 0px;
   --workbench-selection-stripe: 3px;
-  --workbench-card-stripe-inset: 2px;
 
   --workbench-space-2xs: 4px;
   --workbench-space-xs: 6px;
@@ -143,7 +138,6 @@
   --workbench-page-pad-x: 20px;
   --workbench-page-pad-y: 16px;
   --workbench-panel-pad: 16px;
-  --workbench-mark-size: 32px;
   --workbench-control-height: 32px;
   --workbench-item-row-height: 46px;
 

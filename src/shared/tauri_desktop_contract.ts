@@ -1,7 +1,3 @@
-import {
-  validate_and_parse_analysis,
-  type ParsedAnalysis,
-} from "../visualize/data/analysis";
 import { validate_display_config } from "../visualize/data/validate_display_config";
 import type { Analysis } from "../visualize/types/analysis";
 import type { DisplayConfig } from "../visualize/types/display_config";
@@ -11,7 +7,7 @@ import type {
   ConfigSource,
   InstalledConfig,
 } from "./installed_config";
-import { DISPLAY_FIELD_KEYS, type DisplayFields } from "./result_editor";
+import type { DisplayFields } from "./result_editor";
 import type {
   DesktopExportEvent,
   ExportCancelRequest,
@@ -87,20 +83,16 @@ export type SimulationCommandRequest = {
   threads: number;
 };
 
-const SIMULATION_STATUSES = [
-  "idle",
-  "starting",
-  "running",
-  "saving",
-  "completed",
-  "failed",
-  "cancelling",
-  "cancelled",
-] as const;
-const SIMULATION_STAGES = ["loadingConfig", "simulating", "saving"] as const;
-
-export type SimulationStatus = (typeof SIMULATION_STATUSES)[number];
-export type SimulationStage = (typeof SIMULATION_STAGES)[number];
+export type SimulationStatus =
+  | "idle"
+  | "starting"
+  | "running"
+  | "saving"
+  | "completed"
+  | "failed"
+  | "cancelling"
+  | "cancelled";
+export type SimulationStage = "loadingConfig" | "simulating" | "saving";
 /** Canonical unsigned 64-bit decimal string. Use BigInt for arithmetic. */
 export type U64Decimal = string;
 export type SimulationTaskSnapshot = {
@@ -272,15 +264,6 @@ export function safeFilename(value: unknown): value is string {
   );
 }
 
-function isU64Decimal(value: unknown): value is U64Decimal {
-  return (
-    typeof value === "string" &&
-    value.length <= 20 &&
-    /^(?:0|[1-9][0-9]*)$/.test(value) &&
-    BigInt(value) <= 0xffff_ffff_ffff_ffffn
-  );
-}
-
 export function validateSimulationCommandRequest(
   value: unknown,
   maxThreads: number,
@@ -326,77 +309,6 @@ export function validateSimulationCommandRequest(
   return value as SimulationCommandRequest;
 }
 
-export function validateSimulationTaskSnapshot(
-  value: unknown,
-): SimulationTaskSnapshot {
-  const snapshot = exactObject(
-    value,
-    [
-      "taskId",
-      "seq",
-      "status",
-      "stage",
-      "completedRuns",
-      "totalRuns",
-      "totalResult",
-      "resultFilename",
-      "message",
-    ],
-    "simulation snapshot",
-  );
-  if (
-    !(snapshot.taskId === null || safeInteger(snapshot.taskId, 1)) ||
-    !safeInteger(snapshot.seq, 0) ||
-    !SIMULATION_STATUSES.some((status) => status === snapshot.status) ||
-    !(
-      snapshot.stage === null ||
-      SIMULATION_STAGES.some((stage) => stage === snapshot.stage)
-    ) ||
-    !safeInteger(snapshot.totalRuns, 0, MAX_RUNS) ||
-    !safeInteger(snapshot.completedRuns, 0, snapshot.totalRuns) ||
-    !(snapshot.totalResult === null || isU64Decimal(snapshot.totalResult)) ||
-    !(
-      snapshot.resultFilename === null || safeFilename(snapshot.resultFilename)
-    ) ||
-    !(snapshot.message === null || typeof snapshot.message === "string")
-  ) {
-    throw new Error("invalid simulation snapshot");
-  }
-  return value as SimulationTaskSnapshot;
-}
-
-export function validateSimulationTaskEvent(
-  value: unknown,
-): SimulationTaskEvent {
-  const event = exactObject(
-    value,
-    ["taskId", "seq", "snapshot"],
-    "simulation event",
-  );
-  const snapshot = validateSimulationTaskSnapshot(event.snapshot);
-  if (
-    snapshot.taskId === null ||
-    event.taskId !== snapshot.taskId ||
-    event.seq !== snapshot.seq
-  )
-    throw new Error("simulation event identity differs from its snapshot");
-  return { taskId: snapshot.taskId, seq: snapshot.seq, snapshot };
-}
-
-export function displayConfigForMissingSidecar(
-  resultItemName: string,
-): DisplayConfig {
-  return {
-    display_version: 2,
-    title: "标题待填写",
-    target: "目标待填写",
-    result_item_name: resultItemName,
-    note: "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",
-    subtitle: "副标题待填写",
-    result_item_unit: "",
-  };
-}
-
 export function validateDisplayConfig(value: unknown): DisplayConfig {
   const display = validate_display_config(value);
   if (
@@ -405,206 +317,4 @@ export function validateDisplayConfig(value: unknown): DisplayConfig {
   )
     throw new Error("DisplayConfig sidecar exceeds 16 MiB");
   return display;
-}
-
-export function validateResultCandidateSessionWithParsed(value: unknown): {
-  candidate: ResultCandidateSession;
-  parsed: ParsedAnalysis;
-} {
-  const candidate = exactObject(
-    value,
-    ["sessionId", "filename", "fields", "analysis", "display"],
-    "result candidate",
-  );
-  if (
-    typeof candidate.sessionId !== "string" ||
-    !candidate.sessionId ||
-    !safeFilename(candidate.filename)
-  )
-    throw new Error("invalid result candidate identity");
-  const fields = exactObject(
-    candidate.fields,
-    DISPLAY_FIELD_KEYS,
-    "display fields",
-  );
-  if (
-    !DISPLAY_FIELD_KEYS.every((key) => typeof fields[key] === "string") ||
-    !fields.result_item_name
-  )
-    throw new Error("invalid display fields");
-  const parsed = validate_and_parse_analysis(candidate.analysis);
-  const display = validateDisplayConfig(candidate.display);
-  if (DISPLAY_FIELD_KEYS.some((key) => fields[key] !== display[key]))
-    throw new Error("Result candidate fields differ from display");
-  return {
-    candidate: {
-      sessionId: candidate.sessionId,
-      filename: candidate.filename,
-      fields: candidate.fields as DisplayFields,
-      analysis: parsed.analysis,
-      display,
-    },
-    parsed,
-  };
-}
-
-export function validateResultCandidateSession(
-  value: unknown,
-): ResultCandidateSession {
-  return validateResultCandidateSessionWithParsed(value).candidate;
-}
-
-function isCancelling(status: SimulationStatus): boolean {
-  return status === "cancelling" || status === "cancelled";
-}
-
-/** Bind to the current task with a command response or get_simulation_state. */
-export class SimulationClientTracker {
-  #snapshot: Readonly<SimulationTaskSnapshot> = {
-    taskId: null,
-    seq: 0,
-    status: "idle",
-    stage: null,
-    completedRuns: 0,
-    totalRuns: 0,
-    totalResult: null,
-    resultFilename: null,
-    message: null,
-  };
-  #cancelPending = false;
-  #freezeReadings = false;
-  #hydrated = false;
-  #futureEvent: SimulationTaskEvent | null = null;
-  #deferredSnapshot: SimulationTaskSnapshot | null = null;
-
-  get snapshot(): Readonly<SimulationTaskSnapshot> {
-    return this.#snapshot;
-  }
-
-  /** Freeze readings before invoking cancel_simulation. */
-  requestCancel(): CancelSimulationRequest | null {
-    const { taskId, status } = this.#snapshot;
-    if (
-      taskId === null ||
-      this.#cancelPending ||
-      !(status === "starting" || status === "running" || status === "saving")
-    )
-      return null;
-    this.#cancelPending = true;
-    this.#freezeReadings = true;
-    return { taskId };
-  }
-
-  applyEvent(event: SimulationTaskEvent): boolean {
-    if (
-      event.taskId !== event.snapshot.taskId ||
-      event.seq !== event.snapshot.seq ||
-      event.taskId < (this.#snapshot.taskId ?? 0) ||
-      event.seq <= this.#snapshot.seq
-    )
-      return false;
-    if (!this.#hydrated) {
-      if (event.seq > (this.#futureEvent?.seq ?? 0)) this.#futureEvent = event;
-      return false;
-    }
-    if (
-      this.#cancelPending &&
-      event.taskId === this.#snapshot.taskId &&
-      this.#snapshot.status !== "cancelling" &&
-      !isCancelling(event.snapshot.status)
-    ) {
-      if (event.seq > (this.#futureEvent?.seq ?? 0)) this.#futureEvent = event;
-      return false;
-    }
-    const applied = this.reconcileSnapshot(event.snapshot, false);
-    return this.replayFutureEvent() || applied;
-  }
-
-  reconcile(snapshot: SimulationTaskSnapshot): boolean {
-    return this.reconcileHostSnapshot(snapshot, false);
-  }
-
-  /** After a cancel response, or after fetching fresh state on command rejection. */
-  reconcileAfterCancel(snapshot: SimulationTaskSnapshot): boolean {
-    return this.reconcileHostSnapshot(snapshot, true);
-  }
-
-  private reconcileHostSnapshot(
-    snapshot: SimulationTaskSnapshot,
-    cancelSettled: boolean,
-  ): boolean {
-    const applied = this.reconcileSnapshot(snapshot, cancelSettled);
-    this.#hydrated = true;
-    return this.replayFutureEvent() || applied;
-  }
-
-  private replayFutureEvent(): boolean {
-    if (!this.#hydrated || this.#cancelPending) return false;
-    const future = this.#futureEvent;
-    const deferred = this.#deferredSnapshot;
-    if (future === null && deferred === null) return false;
-    this.#futureEvent = null;
-    this.#deferredSnapshot = null;
-    if (future !== null && (deferred === null || future.seq >= deferred.seq)) {
-      return this.applyEvent(future);
-    }
-    return deferred !== null ? this.reconcileSnapshot(deferred, false) : false;
-  }
-
-  private reconcileSnapshot(
-    next: SimulationTaskSnapshot,
-    cancelSettled: boolean,
-  ): boolean {
-    const current = this.#snapshot;
-    const sameTask = current.taskId === next.taskId;
-    if (
-      next.seq < current.seq ||
-      (next.seq === current.seq &&
-        !(sameTask && cancelSettled && this.#cancelPending)) ||
-      (next.taskId ?? 0) < (current.taskId ?? 0)
-    )
-      return false;
-
-    const cancelling = isCancelling(next.status);
-    const failedCleanup =
-      sameTask && current.status === "cancelling" && next.status === "failed";
-    if (sameTask) {
-      if (
-        current.status === "cancelled" ||
-        current.status === "completed" ||
-        current.status === "failed"
-      )
-        return false;
-      if (
-        !cancelling &&
-        !failedCleanup &&
-        (isCancelling(current.status) ||
-          (this.#cancelPending && !cancelSettled))
-      ) {
-        if (
-          !isCancelling(current.status) &&
-          this.#cancelPending &&
-          !cancelSettled &&
-          next.seq > (this.#deferredSnapshot?.seq ?? 0)
-        ) {
-          this.#deferredSnapshot = { ...next };
-        }
-        return false;
-      }
-    }
-
-    this.#freezeReadings =
-      sameTask && (cancelling || failedCleanup) && this.#freezeReadings;
-    this.#snapshot = this.#freezeReadings
-      ? {
-          ...next,
-          completedRuns: current.completedRuns,
-          totalRuns: current.totalRuns,
-          totalResult: current.totalResult,
-          resultFilename: current.resultFilename,
-        }
-      : { ...next };
-    this.#cancelPending = false;
-    return true;
-  }
 }

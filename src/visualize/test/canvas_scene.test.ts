@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import example_analysis from "../fixtures/example_analysis.json";
 import example_display from "../fixtures/example_display.json";
-import { ANIMATION_TOTAL_MS } from "../animation/timeline";
+import { ANIMATION_TIMELINE, ANIMATION_TOTAL_MS } from "../animation/timeline";
 import { build_animation_progress } from "../animation/progress";
 import { resolve_export_frame_state } from "../animation/export_frame";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
-import { build_curve_view_model } from "../data/curve_model";
+import { CANVAS_HEIGHT, CANVAS_WIDTH, VIDEO_FPS } from "../constants";
+import {
+  build_curve_view_model,
+  type ExactCDFPoint,
+} from "../data/curve_model";
 import type { Analysis } from "../types/analysis";
 import type { DisplayConfig } from "../types/display_config";
 import {
@@ -761,4 +764,285 @@ test("render_visualize_scene computes top-meta layout once per frame and support
     1,
   );
   assert.equal(without_rects.measured.filter((t) => t === "累计").length, 1);
+});
+
+test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column while preserving geometry, Manhattan length, and quantile reveal alignment", () => {
+  const count = 60_000;
+  const values = new Array<string>(count);
+  const cumulative = new Array<number>(count);
+  let total_sum = 0n;
+
+  // Build a realistic smooth-plus-steep monotonic CDF across 60,000 distinct draws.
+  let raw_total = 0;
+  const weights = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const t = i / (count - 1);
+    const bell = Math.exp(-Math.pow((t - 0.55) / 0.16, 2));
+    const w = 0.05 + bell;
+    weights[i] = w;
+    raw_total += w;
+  }
+  let acc = 0;
+  let weighted_draw_sum = 0;
+  for (let i = 0; i < count; i += 1) {
+    const draw = i + 1;
+    values[i] = String(draw);
+    acc += weights[i];
+    cumulative[i] = i === count - 1 ? 1 : acc / raw_total;
+    total_sum += BigInt(draw);
+    weighted_draw_sum += draw * (weights[i] / raw_total);
+  }
+
+  const quantile_draw = (level: number): string => {
+    let low = 0;
+    let high = count - 1;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (cumulative[mid] < level) low = mid + 1;
+      else high = mid;
+    }
+    return values[low];
+  };
+  const mean_draw = Math.round(weighted_draw_sum);
+  const mean_level = cumulative[mean_draw - 1];
+
+  const high_card_analysis: Analysis = {
+    result_item: { id: "draw_count", name: "抽数" },
+    totals: { runs: String(count), result: total_sum.toString() },
+    values,
+    cumulative,
+    statistic: {
+      P5: quantile_draw(0.05),
+      P25: quantile_draw(0.25),
+      P50: quantile_draw(0.5),
+      P75: quantile_draw(0.75),
+      P95: quantile_draw(0.95),
+      MIN: values[0],
+      MEAN_LEVEL: mean_level,
+      MEAN: String(mean_draw),
+      MAX: values[count - 1],
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+
+  const model = build_curve_view_model(
+    high_card_analysis,
+    example_display as DisplayConfig,
+  );
+  assert.equal(model.chart_points.length, count);
+
+  const scene_plot = get_chart_plot_box(
+    SCENE_GEOMETRY.chart.x,
+    SCENE_GEOMETRY.chart.y,
+  );
+  assert.equal(scene_plot.width, 2488);
+  const max_expected_vertices = (Math.floor(scene_plot.width * 2) + 1) * 2;
+  assert.equal(max_expected_vertices, 9954);
+
+  const geometry = get_staircase_geometry(model.chart_points, scene_plot);
+
+  // 1. Vertex count is strictly bounded by the 0.5px column grid (<= 9,954)
+  assert.ok(
+    geometry.vertices.length <= max_expected_vertices,
+    `Expected <= ${max_expected_vertices} vertices, got ${geometry.vertices.length}`,
+  );
+  assert.ok(geometry.vertices.length >= 2);
+
+  // 2. Zero NaN / non-finite coordinates, within plot bounds, monotonic & rectilinear
+  assert.ok(Number.isFinite(geometry.total_length));
+  let decimated_manhattan = 0;
+  for (let i = 0; i < geometry.vertices.length; i += 1) {
+    const v = geometry.vertices[i];
+    assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y));
+    assert.ok(v.x >= scene_plot.left - 1e-9 && v.x <= scene_plot.right + 1e-9);
+    assert.ok(v.y >= scene_plot.top - 1e-9 && v.y <= scene_plot.bottom + 1e-9);
+    if (i > 0) {
+      const prev = geometry.vertices[i - 1];
+      assert.ok(v.x >= prev.x, `Non-monotonic x at vertex ${i}`);
+      assert.ok(v.y <= prev.y, `Non-monotonic y at vertex ${i}`);
+      assert.ok(
+        v.x === prev.x || v.y === prev.y,
+        `Non-rectilinear diagonal segment at vertex ${i}`,
+      );
+      decimated_manhattan += Math.abs(v.x - prev.x) + Math.abs(v.y - prev.y);
+    }
+  }
+
+  // 3. Exact start and end anchors preserved
+  const first_pt = model.chart_points[0];
+  const last_pt = model.chart_points[count - 1];
+  const expected_first_x =
+    scene_plot.left + first_pt.x_ratio * scene_plot.width;
+  const expected_first_y =
+    scene_plot.bottom - first_pt.cumulative * scene_plot.height;
+  const expected_last_x = scene_plot.left + last_pt.x_ratio * scene_plot.width;
+  const expected_last_y =
+    scene_plot.bottom - last_pt.cumulative * scene_plot.height;
+
+  assert.equal(geometry.vertices[0].x, expected_first_x);
+  assert.equal(geometry.vertices[0].y, expected_first_y);
+  assert.equal(
+    geometry.vertices[geometry.vertices.length - 1].x,
+    expected_last_x,
+  );
+  assert.equal(
+    geometry.vertices[geometry.vertices.length - 1].y,
+    expected_last_y,
+  );
+
+  // 4. Total Manhattan length matches the undecimated staircase identically
+  let undecimated_manhattan = 0;
+  let prev_x = expected_first_x;
+  let prev_y = expected_first_y;
+  for (let i = 1; i < count; i += 1) {
+    const pt = model.chart_points[i];
+    const x = scene_plot.left + pt.x_ratio * scene_plot.width;
+    const y = scene_plot.bottom - pt.cumulative * scene_plot.height;
+    undecimated_manhattan += Math.abs(x - prev_x) + Math.abs(y - prev_y);
+    prev_x = x;
+    prev_y = y;
+  }
+  assert.ok(Math.abs(geometry.total_length - undecimated_manhattan) < 1e-6);
+  assert.ok(Math.abs(decimated_manhattan - undecimated_manhattan) < 1e-6);
+
+  // 5. Quantile reveal frames stay computed on raw ExactCDFPoint and align with
+  //    the decimated polyline tip at the exact P50 and P95 reveal frames
+  const quantiles = quantile_reveal_frames_curve(model);
+  const p50_marker = model.markers.find((m) => m.key === "P50")!;
+  const p95_marker = model.markers.find((m) => m.key === "P95")!;
+  const { start_frame, completion_frame } = ANIMATION_TIMELINE.CURVE;
+
+  const expected_frame_for = (x_ratio: number, level: number) => {
+    const dist =
+      (x_ratio - first_pt.x_ratio) * scene_plot.width +
+      Math.max(0, level - first_pt.cumulative) * scene_plot.height;
+    return (
+      start_frame +
+      (dist / undecimated_manhattan) * (completion_frame - start_frame)
+    );
+  };
+  assert.ok(
+    Math.abs(quantiles.P50 - expected_frame_for(p50_marker.x_ratio, 0.5)) <
+      1e-9,
+  );
+  assert.ok(
+    Math.abs(quantiles.P95 - expected_frame_for(p95_marker.x_ratio, 0.95)) <
+      1e-9,
+  );
+
+  const capture_curve_tip_at_frame = (frame: number) => {
+    const { ctx } = create_mock_canvas_context();
+    const strokes: Array<Array<{ x: number; y: number }>> = [];
+    let current_path: Array<{ x: number; y: number }> = [];
+    ctx.beginPath = () => {
+      current_path = [];
+    };
+    ctx.moveTo = (x, y) => {
+      assert.ok(Number.isFinite(x) && Number.isFinite(y));
+      current_path.push({ x, y });
+    };
+    ctx.lineTo = (x, y) => {
+      assert.ok(Number.isFinite(x) && Number.isFinite(y));
+      current_path.push({ x, y });
+    };
+    ctx.stroke = () => {
+      if (ctx.lineWidth === 7) {
+        strokes.push(current_path);
+      }
+    };
+    const elapsed_ms = (frame / VIDEO_FPS) * 1000;
+    const res = render_visualize_scene(ctx, model, {
+      elapsed_ms,
+      include_editable_rects: false,
+    });
+    assert.equal(strokes.length, 1);
+    assert.ok(strokes[0].length <= max_expected_vertices);
+    return { tip: strokes[0][strokes[0].length - 1], res };
+  };
+
+  for (const [key, frame, level] of [
+    ["P50", quantiles.P50, 0.5],
+    ["P95", quantiles.P95, 0.95],
+  ] as const) {
+    const { tip, res } = capture_curve_tip_at_frame(frame);
+    const marker_view = res.marker_views.find((v) => v.marker.key === key)!;
+    const expected_y = scene_plot.bottom - level * scene_plot.height;
+    assert.ok(
+      Math.abs(tip.x - marker_view.x) <= 0.5,
+      `${key} tip.x (${tip.x}) drifted from marker.x (${marker_view.x})`,
+    );
+    assert.ok(
+      Math.abs(tip.y - expected_y) <= 0.5,
+      `${key} tip.y (${tip.y}) drifted from expected_y (${expected_y})`,
+    );
+  }
+
+  // 6. Full 4K terminal render produces finite coordinates and bounded curve path
+  const terminal = capture_curve_tip_at_frame(
+    (ANIMATION_TOTAL_MS / 1000) * VIDEO_FPS,
+  );
+  assert.equal(terminal.tip.x, expected_last_x);
+  assert.equal(terminal.tip.y, expected_last_y);
+  assert.equal(terminal.res.marker_views.length, 8);
+});
+
+test("staircase decimation edge cases: full [0,1] span worst-case bound and single-column datasets", () => {
+  const plot = get_chart_plot_box(0, 0);
+  const max_vertices = (Math.floor(plot.width * 2) + 1) * 2;
+  assert.equal(max_vertices, 9954);
+
+  // Worst-case dense points spanning [0, 1] hitting every 0.5px column (0..4976)
+  const dense_count = 50_000;
+  const dense_points: ExactCDFPoint[] = new Array(dense_count);
+  for (let i = 0; i < dense_count; i += 1) {
+    const ratio = i / (dense_count - 1);
+    dense_points[i] = {
+      draw: BigInt(i),
+      draw_text: String(i),
+      x_ratio: ratio,
+      cumulative: ratio,
+    };
+  }
+  const dense_geo = get_staircase_geometry(dense_points, plot);
+  assert.ok(dense_geo.vertices.length <= max_vertices);
+  assert.equal(dense_geo.vertices[0].x, plot.left);
+  assert.equal(dense_geo.vertices[0].y, plot.bottom);
+  assert.equal(dense_geo.vertices[dense_geo.vertices.length - 1].x, plot.right);
+  assert.equal(dense_geo.vertices[dense_geo.vertices.length - 1].y, plot.top);
+  assert.ok(
+    Math.abs(dense_geo.total_length - (plot.width + plot.height)) < 1e-9,
+  );
+
+  // All points falling within a single 0.5px column with distinct x
+  const single_col_points: ExactCDFPoint[] = [
+    { draw: 1n, draw_text: "1", x_ratio: 0.00001, cumulative: 0.1 },
+    { draw: 2n, draw_text: "2", x_ratio: 0.00005, cumulative: 0.5 },
+    { draw: 3n, draw_text: "3", x_ratio: 0.0001, cumulative: 1.0 },
+  ];
+  const single_col_geo = get_staircase_geometry(single_col_points, plot);
+  assert.equal(single_col_geo.vertices.length, 3);
+  assert.equal(single_col_geo.vertices[0].x, plot.left + 0.00001 * plot.width);
+  assert.equal(single_col_geo.vertices[0].y, plot.bottom - 0.1 * plot.height);
+  assert.equal(single_col_geo.vertices[2].x, plot.left + 0.0001 * plot.width);
+  assert.equal(single_col_geo.vertices[2].y, plot.bottom - 1.0 * plot.height);
+  assert.ok(
+    Math.abs(
+      single_col_geo.total_length -
+        ((0.0001 - 0.00001) * plot.width + 0.9 * plot.height),
+    ) < 1e-9,
+  );
+
+  // Low-cardinality example_analysis retains exact undecimated 2*N - 1 vertices
+  const low_card_model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  const low_card_geo = get_staircase_geometry(
+    low_card_model.chart_points,
+    plot,
+  );
+  assert.equal(
+    low_card_geo.vertices.length,
+    low_card_model.chart_points.length * 2 - 1,
+  );
 });

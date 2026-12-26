@@ -1,6 +1,6 @@
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
-use crate::{ConfigItem, ConfigSnapshot, DesktopError, TerminationSource};
+use crate::{ConfigItem, ConfigSnapshot, DesktopError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,7 +24,6 @@ pub struct InstalledConfig {
     pub description: String,
     pub source: ConfigSource,
     pub terminations: Vec<InstalledTermination>,
-    #[serde(with = "config_items")]
     pub items: Vec<ConfigItem>,
 }
 
@@ -61,7 +60,6 @@ pub struct ConfigRepositoryState {
 pub struct ResolvedConfigSnapshot {
     pub source: ConfigSource,
     pub config_id: String,
-    #[serde(with = "ConfigSnapshotWire")]
     pub snapshot: ConfigSnapshot,
 }
 
@@ -74,87 +72,4 @@ pub trait ConfigSnapshotProvider: Send + Sync {
         source: ConfigSource,
         config_id: &str,
     ) -> Result<ResolvedConfigSnapshot, DesktopError>;
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "ConfigSnapshot",
-    rename_all = "camelCase",
-    deny_unknown_fields
-)]
-pub(crate) struct ConfigSnapshotWire {
-    manifest_yaml: String,
-    config_yaml: String,
-    #[serde(with = "termination_sources")]
-    terminations: Vec<TerminationSource>,
-}
-
-mod config_items {
-    use super::*;
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(remote = "ConfigItem", deny_unknown_fields)]
-    struct ItemWire {
-        id: String,
-        name: String,
-    }
-
-    #[derive(Serialize)]
-    #[serde(transparent)]
-    struct ItemRef<'a>(#[serde(with = "ItemWire")] &'a ConfigItem);
-
-    #[derive(Deserialize)]
-    #[serde(transparent)]
-    struct Item(#[serde(with = "ItemWire")] ConfigItem);
-
-    pub(super) fn serialize<S: Serializer>(
-        items: &[ConfigItem],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(items.iter().map(ItemRef))
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Vec<ConfigItem>, D::Error> {
-        Ok(Vec::<Item>::deserialize(deserializer)?
-            .into_iter()
-            .map(|item| item.0)
-            .collect())
-    }
-}
-
-mod termination_sources {
-    use super::*;
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(remote = "TerminationSource", deny_unknown_fields)]
-    struct TerminationWire {
-        file: String,
-        content: String,
-    }
-
-    #[derive(Serialize)]
-    #[serde(transparent)]
-    struct TerminationRef<'a>(#[serde(with = "TerminationWire")] &'a TerminationSource);
-
-    #[derive(Deserialize)]
-    #[serde(transparent)]
-    struct Termination(#[serde(with = "TerminationWire")] TerminationSource);
-
-    pub(super) fn serialize<S: Serializer>(
-        sources: &[TerminationSource],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(sources.iter().map(TerminationRef))
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Vec<TerminationSource>, D::Error> {
-        Ok(Vec::<Termination>::deserialize(deserializer)?
-            .into_iter()
-            .map(|source| source.0)
-            .collect())
-    }
 }

@@ -1,8 +1,4 @@
-import {
-  consume_wire_parsed_analysis,
-  parse_canonical_u64,
-  validate_and_parse_analysis,
-} from "./analysis";
+import { parse_canonical_u64, validate_and_parse_analysis } from "./analysis";
 import type { Analysis, TerminationReason } from "../types/analysis";
 import type { MarkerKey, MarkerWeight, StatisticKey } from "../types/cdf";
 import type { DisplayConfig } from "../types/display_config";
@@ -150,8 +146,7 @@ export function get_cdf_level_at_exact_draw(
 }
 
 export function prepare_curve_data(input: Analysis): PreparedCurveData {
-  const parsed =
-    consume_wire_parsed_analysis(input) ?? validate_and_parse_analysis(input);
+  const parsed = validate_and_parse_analysis(input);
   const { analysis, runs, total_result } = parsed;
 
   const stat_entries: Partial<Record<StatisticKey, ExactStatisticReading>> = {};

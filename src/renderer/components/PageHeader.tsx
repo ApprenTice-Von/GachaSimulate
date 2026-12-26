@@ -5,7 +5,6 @@ import { WorkbenchIcon } from "./WorkbenchIcon";
 export interface PageHeaderProps {
   readonly icon: LucideIcon;
   readonly icon_size?: number;
-  readonly eyebrow?: string;
   readonly title: string;
   readonly subtitle?: ReactNode;
   readonly title_id?: string;
@@ -22,13 +21,7 @@ export function PageHeader({
   actions,
   className = "",
 }: PageHeaderProps) {
-  const classes = [
-    "page-heading",
-    actions ? "page-heading--with-action" : "",
-    className,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const classes = className ? `page-heading ${className}` : "page-heading";
 
   return (
     <header className={classes}>

@@ -12,14 +12,13 @@ import {
 } from "../visualize/data/curve_model";
 import type { Analysis } from "../visualize/types/analysis";
 import type { DisplayConfig } from "../visualize/types/display_config";
-import type {
-  Canvas2DContext,
-  EditableFieldRectMap,
-} from "../visualize/canvas";
 import {
-  CanvasSceneViewport,
-  type CanvasSceneControls,
-} from "./components/CanvasSceneViewport";
+  CDF_CHART_SIZE,
+  type Canvas2DContext,
+  type EditableFieldRectMap,
+} from "../visualize/canvas";
+import { CanvasChartPreview } from "./components/CanvasChartPreview";
+import { CanvasSceneViewport } from "./components/CanvasSceneViewport";
 
 interface CanvasDrawRecord {
   readonly width: number;
@@ -258,7 +257,23 @@ function create_fake_canvas_ctx(
       }
     },
     strokeRect() {},
-    clearRect() {},
+    clearRect(x, y, w, h) {
+      if (
+        x === 0 &&
+        y === 0 &&
+        w === CDF_CHART_SIZE.width &&
+        h === CDF_CHART_SIZE.height
+      ) {
+        const size = get_size();
+        current_draw = {
+          width: size.width,
+          height: size.height,
+          texts: [],
+          max_note_alpha: 0,
+        };
+        draws.push(current_draw);
+      }
+    },
     setLineDash() {},
     createLinearGradient() {
       return { addColorStop() {} };
@@ -492,7 +507,6 @@ test("after replay completes, scale/resize changes redraw terminal frame without
   try {
     const model = make_model({ note: "终态底部备注" });
     const animating_history: boolean[] = [];
-    let latest_controls: CanvasSceneControls | null = null;
 
     await act(async () => {
       env.root.render(
@@ -501,10 +515,6 @@ test("after replay completes, scale/resize changes redraw terminal frame without
           editing: false,
           replay_token: 0,
           on_animating_change: (flag) => animating_history.push(flag),
-          render_controls: (controls) => {
-            latest_controls = controls;
-            return null;
-          },
         }),
       );
     });
@@ -516,9 +526,16 @@ test("after replay completes, scale/resize changes redraw terminal frame without
     assert.equal(env.pending_rafs.size, 0);
     assert.equal(animating_history.at(-1), false);
 
-    // Click replay via controls and complete the replayed animation
+    // Trigger replay via replay_token and complete the replayed animation
     await act(async () => {
-      latest_controls!.replay();
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: model,
+          editing: false,
+          replay_token: 1,
+          on_animating_change: (flag) => animating_history.push(flag),
+        }),
+      );
     });
     assert.equal(env.pending_rafs.size, 1);
     assert.equal(animating_history.at(-1), true);
@@ -529,6 +546,9 @@ test("after replay completes, scale/resize changes redraw terminal frame without
 
     const root_el = env.container.findByTestId("visualize-root");
     assert.equal(root_el?.getAttribute("data-animation-state"), "idle");
+    assert.equal(root_el?.getAttribute("data-load-state"), null);
+    assert.equal(root_el?.getAttribute("data-render-mode"), null);
+    assert.equal(env.container.findByTestId("visualize-a11y-summary"), null);
 
     // Resize viewport after replay completed -> MUST NOT restart animation from 0ms
     const rafs_before_resize = env.raf_scheduled_total;
@@ -553,7 +573,7 @@ test("after replay completes, scale/resize changes redraw terminal frame without
         createElement(CanvasSceneViewport, {
           data: model,
           editing: true,
-          replay_token: 0,
+          replay_token: 1,
           on_animating_change: (flag) => animating_history.push(flag),
         }),
       );
@@ -563,7 +583,7 @@ test("after replay completes, scale/resize changes redraw terminal frame without
         createElement(CanvasSceneViewport, {
           data: model,
           editing: false,
-          replay_token: 0,
+          replay_token: 1,
           on_animating_change: (flag) => animating_history.push(flag),
         }),
       );
@@ -589,7 +609,7 @@ test("in edit mode, a single edit triggers exactly one redraw and preserves edit
           editing: true,
           render_field_overlay: (rects) => {
             seen_rects.push(rects);
-            return null;
+            return createElement("span", { "data-testid": "overlay-probe" });
           },
         }),
       );
@@ -598,6 +618,12 @@ test("in edit mode, a single edit triggers exactly one redraw and preserves edit
     assert.equal(env.pending_rafs.size, 0, "pending_rafs");
     assert.equal(env.draws.length, 1, "initial draws");
     assert.ok(seen_rects.length >= 1, "initial seen_rects");
+    const overlay_probe = env.container.findByTestId("overlay-probe");
+    assert.ok(overlay_probe);
+    const overlay_wrapper = overlay_probe.parentNode as FakeElement;
+    assert.equal(overlay_wrapper.className, "");
+    assert.equal(overlay_wrapper.style.position, "absolute");
+    assert.equal(overlay_wrapper.style.pointerEvents, "none");
     const first_rects = seen_rects.at(-1)!;
     // Hidden editable text is not drawn on canvas during edit mode
     assert.ok(!env.draws[0].texts.includes("初始标题"));
@@ -747,6 +773,36 @@ test("mid-animation resize and fonts_ready keep RAF timeline running without res
     assert.equal(final_draw.height, 720);
     assert.ok(final_draw.texts.includes("动画中缩放备注"));
     assert.equal(final_draw.max_note_alpha, 1);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("CanvasChartPreview uses shared fitted canvas scaling for resize and font readiness", async () => {
+  const env = setup_viewport_env();
+  try {
+    const model = make_model({ title: "预览测试" });
+
+    await act(async () => {
+      env.root.render(createElement(CanvasChartPreview, { data: model }));
+    });
+
+    const preview_root = env.container.findByTestId("result-cdf-preview");
+    const preview_canvas = env.container.findByTestId("cdf-preview-canvas");
+    assert.ok(preview_root);
+    assert.ok(preview_canvas);
+    assert.ok(env.draws.length >= 1);
+    assert.equal(env.draws.at(-1)!.width, 960);
+    assert.equal(env.draws.at(-1)!.height, 480);
+
+    const draws_before_resize = env.draws.length;
+    await env.trigger_resize(1400, 700);
+    assert.equal(env.draws.length, draws_before_resize + 1);
+    assert.equal(env.draws.at(-1)!.width, 1400);
+    assert.equal(env.draws.at(-1)!.height, 700);
+
+    await env.finish_fonts();
+    assert.equal(env.draws.length, draws_before_resize + 2);
   } finally {
     await env.cleanup();
   }

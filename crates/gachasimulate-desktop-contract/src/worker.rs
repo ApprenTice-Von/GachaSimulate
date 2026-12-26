@@ -1,7 +1,6 @@
 use gachasimulate_types::SimulationOptions;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::config::ConfigSnapshotWire;
 use crate::simulation::total_result;
 use crate::{ConfigSnapshot, SimulationStage};
 
@@ -10,7 +9,6 @@ use crate::{ConfigSnapshot, SimulationStage};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerSimulationJob {
-    #[serde(with = "ConfigSnapshotWire")]
     pub snapshot: ConfigSnapshot,
     pub termination_file: String,
     pub result_item: String,

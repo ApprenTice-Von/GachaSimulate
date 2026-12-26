@@ -17,7 +17,8 @@ pub const REPOSITORY_TERMINATION_NAME_BYTE_LIMIT: usize = 128;
 pub const CONFIG_PACKAGE_FILE_LIMIT: usize = 64;
 pub const CONFIG_PACKAGE_FILE_SIZE_LIMIT: u64 = YAML_TEXT_LIMIT as u64;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigSnapshot {
     pub manifest_yaml: String,
     pub config_yaml: String,
@@ -31,7 +32,8 @@ impl ConfigSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TerminationSource {
     pub file: String,
     pub content: String,
@@ -57,7 +59,8 @@ pub struct ConfigTermination {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigItem {
     pub id: String,
     pub name: String,

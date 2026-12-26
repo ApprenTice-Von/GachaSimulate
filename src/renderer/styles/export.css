@@ -121,37 +121,6 @@
     font-size: var(--workbench-font-meta);
   }
 
-  .export-name-input {
-    background: var(--workbench-input-bg);
-    border: 1px solid var(--workbench-border-control);
-    border-radius: var(--workbench-radius-control);
-    color: var(--workbench-text);
-    font: var(--workbench-font-content) var(--workbench-font-mono);
-    min-height: var(--workbench-control-height);
-    padding: var(--workbench-space-xs) var(--workbench-space-sm);
-  }
-
-  .export-name-input::placeholder {
-    color: var(--workbench-text-faint);
-  }
-
-  .export-name-input:hover:not(:disabled) {
-    border-color: var(--workbench-primary);
-  }
-
-  .export-name-input:focus-visible {
-    border-color: var(--workbench-focus);
-    outline: 2px solid var(--workbench-focus);
-    outline-offset: -2px;
-  }
-
-  .export-name-input:disabled {
-    background: var(--workbench-disabled-bg);
-    border-color: var(--workbench-disabled-border);
-    color: var(--workbench-disabled-text);
-    cursor: not-allowed;
-  }
-
   .export-preview,
   .export-dialog li {
     color: var(--workbench-text);

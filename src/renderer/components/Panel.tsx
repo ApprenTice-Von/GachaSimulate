@@ -1,7 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 
 export interface PanelProps extends ComponentProps<"section"> {
-  readonly kicker?: string;
   readonly title: string;
   readonly title_id?: string;
   readonly header_extra?: ReactNode;
@@ -9,7 +8,6 @@ export interface PanelProps extends ComponentProps<"section"> {
 }
 
 export function Panel({
-  kicker,
   title,
   title_id,
   header_extra,
@@ -17,7 +15,6 @@ export function Panel({
   children,
   ...rest
 }: PanelProps) {
-  void kicker;
   return (
     <section {...rest} className={`instrument-panel ${className}`.trim()}>
       <header className="panel-heading">

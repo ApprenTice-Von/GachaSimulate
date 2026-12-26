@@ -35,7 +35,7 @@ export class ResultErrorBoundary extends Component<
   render() {
     if (this.state.error)
       return (
-        <section className="renderer-placeholder result-load-page">
+        <section className="renderer-placeholder">
           <ResultLoadPanel
             description="结果画面无法显示，请重新选择 GSR 文件。"
             loading={this.state.loading}

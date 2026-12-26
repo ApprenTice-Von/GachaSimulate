@@ -9,62 +9,6 @@
     margin-bottom: 0;
   }
 
-  /* Rectilinear segmented source switch inside PageHeader actions */
-  .repository-source-switch {
-    align-items: stretch;
-    background: var(--workbench-surface-muted);
-    border: 1px solid var(--workbench-border-strong);
-    border-radius: var(
-      --workbench-radius-control,
-      var(--workbench-radius-button)
-    );
-    display: inline-flex;
-    flex-shrink: 0;
-    height: 30px;
-    overflow: hidden;
-  }
-
-  .repository-source-tab {
-    align-items: center;
-    appearance: none;
-    background: transparent;
-    border: 0;
-    border-right: 1px solid var(--workbench-border);
-    color: var(--workbench-text-muted);
-    cursor: pointer;
-    display: inline-flex;
-    font: inherit;
-    font-size: var(--workbench-font-meta);
-    font-weight: 500;
-    justify-content: center;
-    padding: 0 12px;
-    transition:
-      background-color 0.12s ease,
-      color 0.12s ease;
-    white-space: nowrap;
-  }
-
-  .repository-source-tab:last-child {
-    border-right: 0;
-  }
-
-  .repository-source-tab:hover:not(.is-active) {
-    background: var(--workbench-hover);
-    color: var(--workbench-text);
-  }
-
-  .repository-source-tab.is-active {
-    background: var(--workbench-surface);
-    box-shadow: inset 0 -2px 0 var(--workbench-primary);
-    color: var(--workbench-text);
-    font-weight: 600;
-  }
-
-  .repository-source-tab:focus-visible {
-    outline: 2px solid var(--workbench-focus);
-    outline-offset: -2px;
-  }
-
   /* Unified single-row toolbar */
   .repository-toolbar {
     align-items: center;
@@ -130,51 +74,9 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .repository-search {
-    align-items: center;
-    background: var(--workbench-input-bg);
-    border: 1px solid
-      var(--workbench-border-control, var(--workbench-border-strong));
-    border-radius: var(
-      --workbench-radius-control,
-      var(--workbench-radius-button)
-    );
-    color: var(--workbench-text-muted);
-    display: flex;
+  .repository-toolbar .workbench-search {
     flex: 0 1 220px;
-    font-size: var(--workbench-font-meta);
-    gap: var(--workbench-space-xs);
     min-width: 150px;
-    padding: 0 8px;
-  }
-
-  .repository-search svg {
-    color: var(--workbench-text-faint);
-    flex: 0 0 auto;
-  }
-
-  .repository-search:focus-within {
-    border-color: var(--workbench-focus);
-    outline: 2px solid var(--workbench-focus);
-    outline-offset: -2px;
-  }
-
-  .repository-search input {
-    background: transparent;
-    border: 0;
-    color: var(--workbench-text);
-    min-height: 26px;
-    min-width: 0;
-    outline: 0;
-    width: 100%;
-  }
-
-  .repository-search input::placeholder {
-    color: var(--workbench-text-faint);
-  }
-
-  .repository-search input::-webkit-search-cancel-button {
-    opacity: 0.55;
   }
 
   .repository-status {

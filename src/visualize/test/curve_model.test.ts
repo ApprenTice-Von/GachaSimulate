@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { displayConfigForMissingSidecar } from "../../shared/tauri_desktop_contract";
 import {
   apply_curve_display,
   build_curve_view_model,
@@ -14,6 +13,19 @@ import {
 } from "../data/curve_model";
 import { validate_display_config } from "../data/validate_display_config";
 import type { Analysis } from "../types/analysis";
+import type { DisplayConfig } from "../types/display_config";
+
+function make_display(result_item_name: string): DisplayConfig {
+  return {
+    display_version: 2,
+    title: "标题待填写",
+    target: "目标待填写",
+    result_item_name,
+    note: "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",
+    subtitle: "副标题待填写",
+    result_item_unit: "",
+  };
+}
 
 const LARGE_TOTAL_CANDIDATE_PATH = resolve(
   __dirname,
@@ -30,7 +42,7 @@ function load_large_total_analysis(): Analysis {
 test("prepare_curve_data and apply_curve_display preserve exact 9007199254740993 total", () => {
   const analysis = load_large_total_analysis();
   const display = {
-    ...displayConfigForMissingSidecar(analysis.result_item.name),
+    ...make_display(analysis.result_item.name),
     result_item_unit: "积分",
   };
   const prepared = prepare_curve_data(analysis);
@@ -78,10 +90,7 @@ test("curve model handles u64::MAX values with exact BigInt readings and finite 
     },
     termination_reason: [{ reason: "done", proportion: 100 }],
   };
-  const model = build_curve_view_model(
-    analysis,
-    displayConfigForMissingSidecar("积分"),
-  );
+  const model = build_curve_view_model(analysis, make_display("积分"));
   assert.equal(model.total_result, 18446744073709551615n);
   assert.equal(model.total_result_display, u64Max);
   assert.equal(
@@ -149,7 +158,7 @@ test("apply_curve_display allows temporary empty result_item_name for edit previ
   const analysis = load_large_total_analysis();
   const prepared = prepare_curve_data(analysis);
   const draft_display = {
-    ...displayConfigForMissingSidecar(analysis.result_item.name),
+    ...make_display(analysis.result_item.name),
     result_item_name: "",
   };
 

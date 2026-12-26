@@ -261,7 +261,7 @@ export function TauriSimulationPage({
                     {filtered_items.length} / {selected?.items.length ?? 0}
                   </small>
                 </div>
-                <label className="item-search">
+                <label className="workbench-search">
                   <WorkbenchIcon icon={Search} aria-hidden="true" size={14} />
                   <span className="sr-only">搜索统计物品</span>
                   <input

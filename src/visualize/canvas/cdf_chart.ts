@@ -390,32 +390,89 @@ const STAIRCASE_GEOMETRY_CACHE = new WeakMap<
   Map<string, StaircaseGeometry>
 >();
 
+// Quantize horizontal coordinates into 0.5px columns (at most 2 * width + 1
+// columns; 4,977 columns / 9,954 vertices for the 2488px design plot width).
+const STAIRCASE_COLUMN_SUBDIVISIONS = 2;
+
 function build_staircase_vertices(
   points: readonly ExactCDFPoint[],
   plot: ChartPlotBox,
 ): StairVertex[] {
   if (points.length === 0) return [];
+
   const vertices: StairVertex[] = [];
-  let prev_y = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    const pt = points[i];
-    const x = plot.left + clamp(pt.x_ratio, 0, 1) * plot.width;
-    const y = plot.bottom - clamp(pt.cumulative, 0, 1) * plot.height;
-    if (i === 0) {
-      vertices.push({ x, y });
-    } else {
-      vertices.push({ x, y: prev_y });
-      vertices.push({ x, y });
+  const first_rel_x = clamp(points[0].x_ratio, 0, 1) * plot.width;
+  const first_x = plot.left + first_rel_x;
+  const first_y = plot.bottom - clamp(points[0].cumulative, 0, 1) * plot.height;
+
+  // Always preserve the exact start anchor.
+  vertices.push({ x: first_x, y: first_y });
+  if (points.length === 1) return vertices;
+
+  let col_key = Math.floor(first_rel_x * STAIRCASE_COLUMN_SUBDIVISIONS);
+  let col_last_x = first_x;
+  let col_last_y = first_y;
+  let prev_y = first_y;
+  let is_first_col = true;
+
+  const flush_column = (is_final_col: boolean): void => {
+    if (is_first_col) {
+      if (is_final_col) {
+        // Every point falls into a single 0.5px column: preserve the exact end
+        // anchor with a valid rectilinear step.
+        if (col_last_x !== first_x) {
+          vertices.push({ x: col_last_x, y: first_y });
+        }
+        if (col_last_y !== first_y) {
+          vertices.push({ x: col_last_x, y: col_last_y });
+        }
+      } else if (col_last_y !== first_y) {
+        // Collapse intra-column steps in the first column into a single
+        // vertical rise from entry y (first_y) to exit y (col_last_y).
+        vertices.push({ x: first_x, y: col_last_y });
+      }
+      prev_y = col_last_y;
+      is_first_col = false;
+      return;
     }
-    prev_y = y;
+
+    // Subsequent column: horizontal run at entry y (prev_y), then vertical rise
+    // to exit y (col_last_y).
+    vertices.push({ x: col_last_x, y: prev_y });
+    if (col_last_y !== prev_y) {
+      vertices.push({ x: col_last_x, y: col_last_y });
+    }
+    prev_y = col_last_y;
+  };
+
+  for (let i = 1; i < points.length; i += 1) {
+    const pt = points[i];
+    const rel_x = clamp(pt.x_ratio, 0, 1) * plot.width;
+    const x = plot.left + rel_x;
+    const y = plot.bottom - clamp(pt.cumulative, 0, 1) * plot.height;
+    const key = Math.floor(rel_x * STAIRCASE_COLUMN_SUBDIVISIONS);
+
+    if (key === col_key) {
+      col_last_x = x;
+      col_last_y = y;
+    } else {
+      flush_column(false);
+      col_key = key;
+      col_last_x = x;
+      col_last_y = y;
+    }
   }
+
+  flush_column(true);
   return vertices;
 }
 
 /**
- * Prepares and caches the static staircase vertices and total Manhattan path
- * length for `(points, plot)`. Since CDF staircases are monotonic in both axes,
- * the total path length is directly `|last.x - first.x| + |last.y - first.y|`.
+ * Prepares and caches the static staircase vertices (decimated per 0.5px pixel
+ * column while preserving start/end anchors, monotonicity, and rectilinear
+ * geometry) and total Manhattan path length for `(points, plot)`. Since CDF
+ * staircases are monotonic in both axes, the total path length equals
+ * `|last.x - first.x| + |last.y - first.y|`, identical to the undecimated path.
  */
 export function get_staircase_geometry(
   points: readonly ExactCDFPoint[],

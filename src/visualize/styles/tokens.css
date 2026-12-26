@@ -2,18 +2,15 @@
   color-scheme: dark;
   --color-cyan: #22d3ee;
   --color-rarity-red: #f87586;
-  --color-host-divider: #555555;
   --color-panel: #17151f;
   --color-panel-soft: #211e2c;
   --color-hairline: #373143;
   --color-hairline-strong: #514761;
   --color-text-primary: #f7f3ff;
   --color-text-faint: rgba(247, 243, 255, 0.6);
-  --color-cdf-line: var(--color-cyan);
 
   --font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
   /* Fixed 3840 x 2160 design-canvas font scale; decoupled from Workbench desktop tokens. */
-  --visualize-font-content: 38px;
   --visualize-font-body: 42px;
 }
 
