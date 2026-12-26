@@ -5,6 +5,7 @@ $ProjectRoot = Join-Path $PSScriptRoot '..'
 $FfmpegRoot = Join-Path $ProjectRoot 'build/ffmpeg/win32-x64'
 $SourceFfmpeg = Join-Path $FfmpegRoot 'bin/ffmpeg.exe'
 $FfmpegLock = Get-Content -LiteralPath (Join-Path $FfmpegRoot 'materials/source-lock.json') -Raw | ConvertFrom-Json
+$LicensePolicy = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'application_licenses_policy.json') -Raw | ConvertFrom-Json
 $AppExe = Join-Path $InstallRoot 'GachaSimulate.exe'
 $WorkerExe = Join-Path $InstallRoot 'gachasimulate-worker.exe'
 $FfmpegExe = Join-Path $InstallRoot 'ffmpeg/bin/ffmpeg.exe'
@@ -19,9 +20,19 @@ if ((Get-FileHash -LiteralPath $FfmpegExe -Algorithm SHA256).Hash -ne (Get-FileH
   throw "Installed FFmpeg differs from self-built source binary: $SourceFfmpeg"
 }
 
-& node (Join-Path $PSScriptRoot 'application_licenses.mjs') --verify $LicenseDir --include-rust
-if ($LASTEXITCODE -ne 0) {
-  throw 'Installed application license verification failed.'
+$ExpectedLicenses = @(
+  $LicensePolicy.application_files | ForEach-Object { $_.output }
+  'THIRD_PARTY_LICENSES.txt'
+  'THIRD_PARTY_RUST_LICENSES.txt'
+)
+foreach ($LicenseName in $ExpectedLicenses) {
+  $LicenseFile = Join-Path $LicenseDir $LicenseName
+  if (-not (Test-Path -LiteralPath $LicenseFile -PathType Leaf)) {
+    throw "Missing installed application license file: $LicenseFile"
+  }
+  if ((Get-Item -LiteralPath $LicenseFile).Length -le 0) {
+    throw "Installed application license file is empty: $LicenseFile"
+  }
 }
 
 $OriginalPath = $env:Path

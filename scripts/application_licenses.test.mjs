@@ -236,6 +236,46 @@ test("Rust runtime crate license inventory validates expressions, overrides, and
       /Permission is hereby granted/,
     );
 
+    const generatedDir = path.join(root, "generated-with-rust");
+    const rustInventory = [
+      {
+        name: "webview2-com",
+        version: "0.39.1",
+        license: "MIT",
+        repository: "https://github.com/wravery/webview2-rs",
+        directory: emptyOverrideDir,
+      },
+      {
+        name: "alpha-crate",
+        version: "1.0.0",
+        license: "MIT OR Apache-2.0",
+        repository: null,
+        directory: okCrateDir,
+      },
+    ];
+    const generated = await generateApplicationLicenses({
+      inventory: inventoryFor([]),
+      outputDirectory: generatedDir,
+      projectRoot,
+      rustInventory,
+    });
+    assert.deepEqual(
+      generated.rustPackages.map((entry) => entry.key),
+      ["alpha-crate@1.0.0", "webview2-com@0.39.1"],
+    );
+    const rustOutput = await fs.readFile(
+      path.join(generatedDir, "THIRD_PARTY_RUST_LICENSES.txt"),
+      "utf8",
+    );
+    assert.match(rustOutput, /alpha-crate@1\.0\.0/);
+    assert.match(rustOutput, /webview2-com@0\.39\.1/);
+    await verifyApplicationLicenses({
+      inventory: inventoryFor([]),
+      directory: generatedDir,
+      projectRoot,
+      rustInventory,
+    });
+
     await assert.rejects(
       collectRustPackages(
         [

@@ -56,27 +56,20 @@ export async function loadLicensePolicy(projectRoot) {
 }
 
 export function readPnpmLicenseInventory(projectRoot) {
-  const executable =
-    process.platform === "win32" ? process.env.ComSpec : "pnpm";
-  const args =
-    process.platform === "win32"
-      ? ["/d", "/s", "/c", "pnpm licenses list --prod --json"]
-      : ["licenses", "list", "--prod", "--json"];
-  const output = execFileSync(executable, args, {
-    cwd: projectRoot,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-  });
+  const output = execFileSync(
+    process.env.ComSpec || "cmd.exe",
+    ["/d", "/s", "/c", "pnpm licenses list --prod --json"],
+    {
+      cwd: projectRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
   return JSON.parse(output);
 }
 
-export async function collectPackages(inventory, policy, projectRoot) {
+export async function collectPackages(inventory, policy) {
   const allowed = new Set(policy.allowed_license_expressions);
-  const reviewedPackageNames = new Set(
-    Object.keys(policy.reviewed_overrides).map((key) =>
-      key.slice(0, key.lastIndexOf("@")),
-    ),
-  );
   const packages = new Map();
 
   for (const group of Object.values(inventory)) {
@@ -119,32 +112,9 @@ export async function collectPackages(inventory, policy, projectRoot) {
         }
 
         const key = `${metadata.name}@${metadata.version}`;
-        const override = policy.reviewed_overrides[key];
-        let licenseFiles;
-        if (override) {
-          if (override.license_expression !== metadata.license) {
-            throw new Error(`Reviewed override license mismatch for ${key}.`);
-          }
-          licenseFiles = [
-            {
-              name: path.basename(override.license_file),
-              text: normalizeText(
-                await fs.readFile(
-                  path.join(projectRoot, override.license_file),
-                  "utf8",
-                ),
-              ),
-            },
-          ];
-        } else if (reviewedPackageNames.has(metadata.name)) {
-          throw new Error(
-            `Unreviewed version of specially handled package: ${key}.`,
-          );
-        } else {
-          licenseFiles = await readLicenseFiles(packageDirectory);
-          if (licenseFiles.length === 0) {
-            throw new Error(`Missing license text for ${key}.`);
-          }
+        const licenseFiles = await readLicenseFiles(packageDirectory);
+        if (licenseFiles.length === 0) {
+          throw new Error(`Missing license text for ${key}.`);
         }
 
         const candidate = {
@@ -342,14 +312,25 @@ export function renderRustThirdPartyLicenses(packages) {
 async function prepareApplicationLicenses(
   inventory,
   projectRoot,
-  rustInventory = null,
+  rustInventory = [],
 ) {
   const policy = await loadLicensePolicy(projectRoot);
-  const packages = await collectPackages(inventory, policy, projectRoot);
+  const packages = await collectPackages(inventory, policy);
   const aggregate = renderThirdPartyLicenses(packages);
   if (aggregate.toLowerCase().includes(projectRoot.toLowerCase())) {
     throw new Error(
       "Application license inventory exposes the workspace path.",
+    );
+  }
+  const rustPackages = await collectRustPackages(
+    rustInventory,
+    policy,
+    projectRoot,
+  );
+  const rustAggregate = renderRustThirdPartyLicenses(rustPackages);
+  if (rustAggregate.toLowerCase().includes(projectRoot.toLowerCase())) {
+    throw new Error(
+      "Rust application license inventory exposes the workspace path.",
     );
   }
   const materials = await Promise.all(
@@ -358,42 +339,30 @@ async function prepareApplicationLicenses(
       content: await fs.readFile(path.join(projectRoot, source)),
     })),
   );
-  materials.push({
-    name: "THIRD_PARTY_LICENSES.txt",
-    content: Buffer.from(aggregate),
-  });
-  let rustPackages = null;
-  if (rustInventory !== null) {
-    rustPackages = await collectRustPackages(
-      rustInventory,
-      policy,
-      projectRoot,
-    );
-    const rustAggregate = renderRustThirdPartyLicenses(rustPackages);
-    if (rustAggregate.toLowerCase().includes(projectRoot.toLowerCase())) {
-      throw new Error(
-        "Rust application license inventory exposes the workspace path.",
-      );
-    }
-    materials.push({
+  materials.push(
+    {
+      name: "THIRD_PARTY_LICENSES.txt",
+      content: Buffer.from(aggregate),
+    },
+    {
       name: "THIRD_PARTY_RUST_LICENSES.txt",
       content: Buffer.from(rustAggregate),
-    });
-  }
+    },
+  );
   for (const material of materials) {
     if (!material.content.length)
       throw new Error(`Empty application license material: ${material.name}`);
   }
-  return { aggregate, packages, rustPackages, materials };
+  return { aggregate, rustAggregate, packages, rustPackages, materials };
 }
 
 export async function generateApplicationLicenses({
   inventory,
   outputDirectory,
   projectRoot,
-  rustInventory = null,
+  rustInventory = [],
 }) {
-  const { aggregate, packages, rustPackages, materials } =
+  const { aggregate, rustAggregate, packages, rustPackages, materials } =
     await prepareApplicationLicenses(inventory, projectRoot, rustInventory);
 
   await fs.rm(outputDirectory, { recursive: true, force: true });
@@ -404,14 +373,14 @@ export async function generateApplicationLicenses({
       material.content,
     );
   }
-  return { aggregate, packages, rustPackages };
+  return { aggregate, rustAggregate, packages, rustPackages };
 }
 
 export async function verifyApplicationLicenses({
   inventory,
   directory,
   projectRoot,
-  rustInventory = null,
+  rustInventory = [],
 }) {
   const { materials } = await prepareApplicationLicenses(
     inventory,
@@ -441,20 +410,15 @@ async function main() {
     "..",
   );
   const args = process.argv.slice(2);
-  const includeRust = args.includes("--include-rust");
-  const filteredArgs = args.filter((arg) => arg !== "--include-rust");
   const inventory = readPnpmLicenseInventory(projectRoot);
-  const rustInventory = includeRust
-    ? readRustLicenseInventory(projectRoot)
-    : null;
-  if (filteredArgs.length) {
-    if (filteredArgs.length !== 2 || filteredArgs[0] !== "--verify")
-      throw new Error(
-        "Usage: application_licenses.mjs [--verify <directory>] [--include-rust]",
-      );
+  const rustInventory = readRustLicenseInventory(projectRoot);
+  if (args.length) {
+    if (args.length !== 2 || args[0] !== "--verify") {
+      throw new Error("Usage: application_licenses.mjs [--verify <directory>]");
+    }
     await verifyApplicationLicenses({
       inventory,
-      directory: path.resolve(filteredArgs[1]),
+      directory: path.resolve(args[1]),
       projectRoot,
       rustInventory,
     });
@@ -464,7 +428,7 @@ async function main() {
   const outputDirectory = path.join(
     projectRoot,
     "build",
-    includeRust ? "tauri-application-licenses" : "application-licenses",
+    "tauri-application-licenses",
   );
   const { packages, rustPackages } = await generateApplicationLicenses({
     inventory,
@@ -472,11 +436,8 @@ async function main() {
     projectRoot,
     rustInventory,
   });
-  const rustSummary = rustPackages
-    ? ` and ${rustPackages.length} Rust runtime crates`
-    : "";
   process.stdout.write(
-    `Prepared application licenses for ${packages.length} production packages${rustSummary}.\n`,
+    `Prepared application licenses for ${packages.length} production packages and ${rustPackages.length} Rust runtime crates.\n`,
   );
 }
 

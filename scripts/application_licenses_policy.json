@@ -52,7 +52,6 @@
       "license_file": "third_party/licenses/webview2-rs-MIT.txt"
     }
   },
-  "reviewed_overrides": {},
   "application_files": [
     {
       "source": "third_party/licenses/JetBrainsMono-OFL-1.1.txt",

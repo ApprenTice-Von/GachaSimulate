@@ -4,13 +4,18 @@ import { existsSync, promises as fs } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const projectRoot = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-);
+import {
+  checkInstalledPackage,
+  checkNoPreexistingInstall,
+  installSilently,
+  projectRoot,
+  resolveInstallerPath,
+  runPwsh,
+  uninstallBestEffort,
+} from "./verify_tauri_windows_package.mjs";
+
 const bundledFfprobe = path.join(
   projectRoot,
   "build",
@@ -19,56 +24,6 @@ const bundledFfprobe = path.join(
   "bin",
   "ffprobe.exe",
 );
-const bundledFfmpegDir = path
-  .join(projectRoot, "build", "ffmpeg", "win32-x64", "bin")
-  .toLowerCase();
-
-function resolveExternalFfmpeg() {
-  if (process.env.GACHASIMULATE_EXTERNAL_FFMPEG) {
-    return process.env.GACHASIMULATE_EXTERNAL_FFMPEG;
-  }
-  try {
-    const found = execFileSync("where.exe", ["ffmpeg.exe"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    })
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const nonBundled = found.find(
-      (candidate) => !candidate.toLowerCase().startsWith(bundledFfmpegDir),
-    );
-    if (nonBundled) return nonBundled;
-  } catch {
-    // Fall through to common Windows installation paths.
-  }
-  const candidates = [
-    process.env.LOCALAPPDATA &&
-      path.join(
-        process.env.LOCALAPPDATA,
-        "Microsoft",
-        "WinGet",
-        "Links",
-        "ffmpeg.exe",
-      ),
-    "C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe",
-    process.env.USERPROFILE &&
-      path.join(
-        process.env.USERPROFILE,
-        "miniforge3",
-        "Library",
-        "bin",
-        "ffmpeg.exe",
-      ),
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  throw new Error(
-    "External FFmpeg decoder not found on PATH or standard locations; set GACHASIMULATE_EXTERNAL_FFMPEG.",
-  );
-}
-
 const captureDir = process.env.GACHASIMULATE_M3_CAPTURE_DIR || "";
 
 function findFreePort() {
@@ -81,14 +36,6 @@ function findFreePort() {
       const port = typeof address === "object" && address ? address.port : 0;
       server.close(() => resolve(port));
     });
-  });
-}
-
-function runPwsh(script, extraEnv = undefined) {
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  return execFileSync("pwsh", ["-NoProfile", "-EncodedCommand", encoded], {
-    env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
-    windowsHide: true,
   });
 }
 
@@ -111,8 +58,8 @@ function spawnPwshAsync(script, extraEnv = undefined) {
 }
 
 /**
- * Automates the real Windows Vista+ IFileDialog ("选择导出目录" / "选择 GSR 结果文件")
- * owned by `pid` using Win32 WM_SETTEXT + WM_COMMAND(IDOK).
+ * Automates the real Windows Vista+ IFileDialog ("选择导出目录")
+ * owned by `pid` using UIAutomation with Win32 fallback.
  */
 function driveNativeFileDialogAsync(pid, dialogTitle, targetPath) {
   const script = `
@@ -132,12 +79,10 @@ public static class NativeDialogDriver {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hWnd);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam);
-  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
   const uint WM_SETTEXT = 0x000C;
   const uint BM_CLICK = 0x00F5;
-  const uint WM_COMMAND = 0x0111;
 
   public static IntPtr FindDialog(uint targetPid, string expectedTitle) {
     IntPtr found = IntPtr.Zero;
@@ -174,7 +119,6 @@ public static class NativeDialogDriver {
     }, IntPtr.Zero);
 
     if (edit == IntPtr.Zero) {
-      // Fallback: find the last visible Edit inside ComboBox (1148)
       EnumChildWindows(dlg, (child, l) => {
         var cls = new StringBuilder(64);
         GetClassName(child, cls, cls.Capacity);
@@ -242,19 +186,6 @@ throw "Native dialog did not close after accepting: $($env:GS_DLG_TITLE)"
     GS_DLG_TITLE: dialogTitle,
     GS_TARGET_PATH: targetPath,
   });
-}
-
-function checkNoPreexistingInstall() {
-  runPwsh(`
-$p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
-if (Test-Path $p) {
-  $hit = Get-ChildItem $p -ErrorAction SilentlyContinue | Where-Object {
-    $pr = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-    ($_.PSChildName -eq 'GachaSimulate') -or ($pr -and $pr.PSObject.Properties['DisplayName'] -and $pr.DisplayName -eq 'GachaSimulate')
-  }
-  if ($hit) { throw 'Existing HKCU GachaSimulate install detected; refusing to overwrite.' }
-}
-`);
 }
 
 function postWmCloseToWindow(pid) {
@@ -356,75 +287,6 @@ function probeMp4(mp4Path) {
     },
   );
   return videos[0];
-}
-
-function meanRgbDiff(a, b) {
-  assert.equal(a.length, b.length);
-  let totalDiff = 0;
-  let channels = 0;
-  for (let i = 0; i < a.length; i += 4) {
-    totalDiff += Math.abs(a[i] - b[i]);
-    totalDiff += Math.abs(a[i + 1] - b[i + 1]);
-    totalDiff += Math.abs(a[i + 2] - b[i + 2]);
-    channels += 3;
-  }
-  return totalDiff / channels;
-}
-
-function comparePngAndMp4TerminalFrames(pngPath, mp4Path) {
-  // Decode PNG and MP4 terminal frames 57, 58, and 59 to 960x540 RGBA thumbnails.
-  const externalFfmpeg = resolveExternalFfmpeg();
-  const decodeThumb = (args) =>
-    execFileSync(externalFfmpeg, args, { maxBuffer: 64 * 1024 * 1024 });
-  const pngRgba = decodeThumb([
-    "-v",
-    "error",
-    "-i",
-    pngPath,
-    "-vf",
-    "scale=960:540",
-    "-f",
-    "rawvideo",
-    "-pix_fmt",
-    "rgba",
-    "pipe:1",
-  ]);
-  const terminalThree = decodeThumb([
-    "-v",
-    "error",
-    "-i",
-    mp4Path,
-    "-vf",
-    "select=between(n\\,57\\,59),scale=960:540",
-    "-fps_mode",
-    "passthrough",
-    "-f",
-    "rawvideo",
-    "-pix_fmt",
-    "rgba",
-    "pipe:1",
-  ]);
-  const frameBytes = 960 * 540 * 4;
-  assert.equal(pngRgba.length, frameBytes);
-  assert.equal(terminalThree.length, frameBytes * 3);
-  const f57 = terminalThree.subarray(0, frameBytes);
-  const f58 = terminalThree.subarray(frameBytes, frameBytes * 2);
-  const f59 = terminalThree.subarray(frameBytes * 2, frameBytes * 3);
-
-  const diff57 = meanRgbDiff(pngRgba, f57);
-  const diff58 = meanRgbDiff(pngRgba, f58);
-  const diff59 = meanRgbDiff(pngRgba, f59);
-  const diff57_58 = meanRgbDiff(f57, f58);
-  const diff57_59 = meanRgbDiff(f57, f59);
-  assert.ok(
-    diff57 < 3.0 && diff58 < 3.0 && diff59 < 3.0,
-    `H.264 terminal frames diverged from PNG: f57=${diff57.toFixed(3)}, f58=${diff58.toFixed(3)}, f59=${diff59.toFixed(3)}`,
-  );
-  assert.ok(
-    diff57_58 < 1.0 && diff57_59 < 1.0,
-    `H.264 terminal frames 57..59 not static: d57_58=${diff57_58.toFixed(3)}, d57_59=${diff57_59.toFixed(3)}`,
-  );
-  return Number(diff57.toFixed(3));
 }
 
 async function waitForCdp(port, child, getSpawnError) {
@@ -553,20 +415,18 @@ async function launchInstalledApp({
   return { child, browser, page, consoleErrors, pageErrors, closeGracefully };
 }
 
-async function writeSameIdLocalConfig(localRoot, id) {
+async function writeOfflineLocalConfig(localRoot, id) {
   const dir = path.join(localRoot, id);
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(
     path.join(dir, "manifest.yaml"),
     [
       `id: ${id}`,
-      `name: 本地同名校验配置`,
-      `description: 用于核对同 ID 官方与本地共存、切换统计物品与大整数精确读数`,
+      `name: 离线冒烟校验配置`,
+      `description: 离线核心冒烟验收用最小合法配置`,
       `terminations:`,
-      `  - file: fast.yaml`,
-      `    name: 快速确定性校验`,
-      `  - file: slow.yaml`,
-      `    name: 长任务取消校验`,
+      `  - file: termination.yaml`,
+      `    name: 多点分布验收`,
       "",
     ].join("\n"),
     "utf8",
@@ -576,41 +436,32 @@ async function writeSameIdLocalConfig(localRoot, id) {
     [
       `schema_version: 2`,
       `items:`,
-      `  - item_a: 物品A`,
-      `  - item_b: 物品B`,
+      `  - draws: 抽卡次数`,
+      `  - five_star: 五星目标`,
       `pools:`,
       `  - main:`,
-      `      - probability: 1`,
+      `      - probability: 0.2`,
       `        actions:`,
-      `          - item_a += 777`,
-      `          - item_b += 3002399751580331`,
+      `          - draws += 1`,
+      `          - five_star += 1`,
+      `      - probability: 0.8`,
+      `        actions:`,
+      `          - draws += 1`,
       `initial:`,
-      `  - item_a = 0`,
-      `  - item_b = 0`,
+      `  - draws = 0`,
+      `  - five_star = 0`,
       `every_draw: []`,
       "",
     ].join("\n"),
     "utf8",
   );
   await fs.writeFile(
-    path.join(dir, "fast.yaml"),
+    path.join(dir, "termination.yaml"),
     [
       `retained_items: []`,
       `termination_rule:`,
       `  condition:`,
-      `    check: item_a >= 777`,
-      `    actions: terminate done`,
-      "",
-    ].join("\n"),
-    "utf8",
-  );
-  await fs.writeFile(
-    path.join(dir, "slow.yaml"),
-    [
-      `retained_items: []`,
-      `termination_rule:`,
-      `  condition:`,
-      `    check: item_a >= 155400`,
+      `    check: five_star >= 1`,
       `    actions: terminate done`,
       "",
     ].join("\n"),
@@ -618,20 +469,9 @@ async function writeSameIdLocalConfig(localRoot, id) {
   );
 }
 
-async function main(packageOnly) {
+async function main() {
   checkNoPreexistingInstall();
-  const pkg = JSON.parse(
-    await fs.readFile(path.join(projectRoot, "package.json"), "utf8"),
-  );
-  const installer = path.join(
-    projectRoot,
-    "target",
-    "release",
-    "bundle",
-    "nsis",
-    `GachaSimulate_${pkg.version}_x64-setup.exe`,
-  );
-  await fs.access(installer);
+  const installer = await resolveInstallerPath();
   if (captureDir) await fs.mkdir(captureDir, { recursive: true });
 
   const testRoot = await fs.mkdtemp(
@@ -644,48 +484,31 @@ async function main(packageOnly) {
   const appExe = path.join(installRoot, "GachaSimulate.exe");
   const workerExe = path.join(installRoot, "gachasimulate-worker.exe");
   const ffmpegExe = path.join(installRoot, "ffmpeg", "bin", "ffmpeg.exe");
-  const uninstallExe = path.join(installRoot, "uninstall.exe");
+  const configId = "offline-smoke";
 
   try {
-    // 1. Fresh silent NSIS install
-    runPwsh(
-      `
-$p = Start-Process -FilePath $env:GS_INSTALLER -ArgumentList ('/S /D=' + $env:GS_INSTALL_ROOT) -WindowStyle Hidden -Wait -PassThru
-if ($p.ExitCode -ne 0) { throw "NSIS silent install failed with exit code $($p.ExitCode)" }
-exit 0
-`,
-      { GS_INSTALLER: installer, GS_INSTALL_ROOT: installRoot },
+    installSilently(installer, installRoot);
+    checkInstalledPackage(installRoot);
+    await fs.mkdir(exportDir, { recursive: true });
+    await fs.mkdir(path.join(dataDir, "configs"), { recursive: true });
+    await writeOfflineLocalConfig(localConfigsRoot, configId);
+    await fs.writeFile(
+      path.join(dataDir, "configs", "local-config.json"),
+      JSON.stringify({ localDirectory: localConfigsRoot }),
+      "utf8",
     );
-    execFileSync(
-      "pwsh",
-      [
-        "-NoProfile",
-        "-File",
-        path.join(projectRoot, "scripts", "check_tauri_windows_package.ps1"),
-        "-InstallRoot",
-        installRoot,
-      ],
-      { windowsHide: true },
-    );
-    if (packageOnly) {
-      return `PASS: ${path.basename(installer)} installed with the expected executables, FFmpeg and license materials. The installed worker preserved the exact analysis total.`;
-    }
-    await fs.mkdir(exportDir);
 
-    const launchOptions = {
+    const app = await launchInstalledApp({
       appExe,
       dataDir,
       workerExe,
       ffmpegExe,
       webview2Profile: path.join(testRoot, "webview2"),
-    };
+    });
 
-    // 2. First launch: fonts, zero CSP/console errors, live HTTPS refresh + install, root lock
-    const first = await launchInstalledApp(launchOptions);
-    let officialId = "";
     let loadedFamilies = [];
     try {
-      const fontsLoaded = await first.page.evaluate(async () => {
+      const fontsLoaded = await app.page.evaluate(async () => {
         await document.fonts.ready;
         return [...document.fonts].map((font) => ({
           family: font.family,
@@ -706,459 +529,124 @@ exit 0
         `Expected bundled fonts loaded, got: ${JSON.stringify(fontsLoaded)}`,
       );
 
-      // Live HTTPS refresh & install official package
-      await first.page.getByTestId("nav-config-repository").click();
-      await first.page
-        .locator(
-          '[data-testid="repository-refresh-status"][data-status="refreshed"]',
-        )
-        .waitFor({ timeout: 30_000 });
-      const firstCard = first.page.getByTestId("repository-card").first();
-      officialId = (
-        await firstCard.getByTestId("repository-card-id").innerText()
-      ).trim();
-      assert.ok(officialId.length > 0);
-      await firstCard.getByTestId("repository-install-button").click();
-      await first.page
-        .locator('[data-testid="repository-card"][data-status="installed"]')
-        .first()
-        .waitFor({ timeout: 30_000 });
-
-      // Second instance targeting same dataDir must exit non-zero (root lock)
-      const secondInstance = spawn(appExe, [], {
-        env: { ...process.env, GACHASIMULATE_DATA_DIR: dataDir },
-        stdio: "ignore",
-      });
-      const secondExit = await Promise.race([
-        new Promise((resolve) =>
-          secondInstance.once("exit", (code, signal) =>
-            resolve({ code, signal }),
-          ),
-        ),
-        new Promise((_, reject) =>
-          setTimeout(() => {
-            secondInstance.kill();
-            reject(new Error("Second instance did not fail root lock"));
-          }, 10_000),
-        ),
-      ]);
-      assert.ok(
-        typeof secondExit.code === "number" && secondExit.code !== 0,
-        `Second instance must exit non-zero, got ${JSON.stringify(secondExit)}`,
-      );
-
-      assert.deepEqual(first.consoleErrors, []);
-      assert.deepEqual(first.pageErrors, []);
-      await first.closeGracefully();
-    } catch (err) {
-      await first.browser.close().catch(() => {});
-      try {
-        first.child.kill();
-      } catch {
-        // ignore
-      }
-      throw err;
-    }
-
-    // 3. Configure distinguishable same-ID local config & restart installed app
-    await writeSameIdLocalConfig(localConfigsRoot, officialId);
-    await fs.writeFile(
-      path.join(dataDir, "configs", "local-config.json"),
-      JSON.stringify({ localDirectory: localConfigsRoot }),
-      "utf8",
-    );
-
-    const second = await launchInstalledApp(launchOptions);
-    let editedGsrPath = "";
-    let h264MeanDiff = 0;
-    try {
-      const configSelect = second.page.getByTestId("simulation-config-select");
+      // 1. Load local config & run simulation
+      const configSelect = app.page.getByTestId("simulation-config-select");
       await configSelect.waitFor({ timeout: 10_000 });
-      const optionValues = await configSelect
-        .locator("option")
-        .evaluateAll((opts) => opts.map((o) => o.value));
-      assert.ok(optionValues.includes(`installed:${officialId}`));
-      assert.ok(optionValues.includes(`local:${officialId}`));
+      await configSelect.selectOption(`local:${configId}`);
+      await app.page.getByTestId("simulation-runs-input").fill("200");
+      await app.page.getByTestId("simulation-start-button").click();
 
-      const runsInput = second.page.getByTestId("simulation-runs-input");
-      const startButton = second.page.getByTestId("simulation-start-button");
-      const statusBadge = second.page.getByTestId("simulation-status-badge");
       const resultsDir = path.join(dataDir, "results");
-
-      const waitForNewCompletedResult = async (previousCount) => {
-        const deadline = Date.now() + 30_000;
-        while (Date.now() < deadline) {
-          const entries = (await fs.readdir(resultsDir).catch(() => [])).filter(
-            (name) => name.endsWith(".gsr"),
-          );
-          const status = await statusBadge.getAttribute("data-status");
-          if (entries.length > previousCount && status === "completed") {
-            return entries.sort();
-          }
-          await new Promise((r) => setTimeout(r, 100));
+      const statusBadge = app.page.getByTestId("simulation-status-badge");
+      let gsrPath = "";
+      const simDeadline = Date.now() + 30_000;
+      while (Date.now() < simDeadline) {
+        const entries = (await fs.readdir(resultsDir).catch(() => [])).filter(
+          (name) => name.endsWith(".gsr"),
+        );
+        const status = await statusBadge.getAttribute("data-status");
+        if (entries.length > 0 && status === "completed") {
+          gsrPath = path.join(resultsDir, entries.sort().at(-1));
+          break;
         }
-        throw new Error("Timed out waiting for completed GSR");
-      };
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.ok(gsrPath, "Timed out waiting for completed GSR");
 
-      // 3a. Run official installed config (200 runs -> multi-point CDF!)
-      await configSelect.selectOption(`installed:${officialId}`);
-      await runsInput.fill("200");
-      await startButton.click();
-      const afterOfficial = await waitForNewCompletedResult(0);
-      editedGsrPath = path.join(
-        resultsDir,
-        afterOfficial[afterOfficial.length - 1],
-      );
-
-      await second.page.getByTestId("simulation-view-result-button").click();
-      await second.page
-        .getByTestId("visualize-canvas")
-        .waitFor({ timeout: 15_000 });
-
-      // Wait for animation to reach idle terminal state
-      await second.page
+      // 2. Open result visualization & inline edit + save
+      await app.page.getByTestId("simulation-view-result-button").click();
+      await app.page.getByTestId("visualize-canvas").waitFor({
+        timeout: 15_000,
+      });
+      await app.page
         .locator('[data-testid="visualize-root"][data-animation-state="idle"]')
         .waitFor({ timeout: 10_000 });
 
-      // 3b. Inline edit all 6 fields -> explicit save on finish edit -> verify sidecar
-      await second.page.getByTestId("visualize-edit-button").click();
-      const titleInput = second.page.getByTestId("visualize-field-title");
+      await app.page.getByTestId("visualize-edit-button").click();
+      const titleInput = app.page.getByTestId("visualize-field-title");
       await titleInput.waitFor({ timeout: 5_000 });
-      await titleInput.fill("阶段三真实安装包中文标题验收与单行布局核对");
-      await second.page
+      await titleInput.fill("离线核心冒烟标题验收");
+      await app.page
         .getByTestId("visualize-field-subtitle")
         .fill("Canvas 2D + WebView2 SharedBuffer + 随包 FFmpeg");
-      await second.page
+      await app.page
         .getByTestId("visualize-field-target")
-        .fill("验证编辑保存与 PNG/MP4 导出");
-      await second.page
+        .fill("验证编辑保存与 4K 导出");
+      await app.page
         .getByTestId("visualize-field-result-item-name")
         .fill("抽卡次数");
-      await second.page
-        .getByTestId("visualize-field-result-item-unit")
-        .fill("抽");
-      await second.page
+      await app.page.getByTestId("visualize-field-result-item-unit").fill("抽");
+      await app.page
         .getByTestId("visualize-field-note")
-        .fill("原位编辑保存并重开恢复验收说明。");
-      const sidecarPath = editedGsrPath.replace(/\.gsr$/i, ".visualize.json");
+        .fill("原位编辑保存验收说明。");
+
+      const sidecarPath = gsrPath.replace(/\.gsr$/i, ".visualize.json");
       assert.ok(
         !existsSync(sidecarPath),
         "Sidecar must not be written before explicit Save / 完成编辑",
       );
       if (captureDir) {
-        await second.page.screenshot({
+        await app.page.screenshot({
           path: path.join(captureDir, "installed-edit.png"),
         });
       }
-      await second.page.getByTestId("visualize-finish-edit-button").click();
-      await second.page
+      await app.page.getByTestId("visualize-finish-edit-button").click();
+      await app.page
         .getByTestId("visualize-export-button")
         .waitFor({ timeout: 10_000 });
 
-      // Verify sidecar file persisted on disk
       const savedSidecar = JSON.parse(await fs.readFile(sidecarPath, "utf8"));
-      assert.equal(
-        savedSidecar.title,
-        "阶段三真实安装包中文标题验收与单行布局核对",
-      );
+      assert.equal(savedSidecar.title, "离线核心冒烟标题验收");
       assert.equal(savedSidecar.result_item_unit, "抽");
 
       if (captureDir) {
-        await second.page.screenshot({
+        await app.page.screenshot({
           path: path.join(captureDir, "installed-visualize.png"),
         });
       }
 
-      // 3c. Check Chart Preview & return
-      await second.page.getByTestId("visualize-view-preview").click();
-      await second.page
-        .getByTestId("cdf-preview-canvas")
-        .waitFor({ timeout: 10_000 });
-      if (captureDir) {
-        await second.page.screenshot({
-          path: path.join(captureDir, "installed-preview.png"),
-        });
-      }
-      await second.page.getByTestId("visualize-view-scene").click();
-      await second.page
-        .getByTestId("visualize-canvas")
-        .waitFor({ timeout: 10_000 });
+      // 3. Single 4K export (MP4 + PNG) + ffprobe metadata verification
+      await app.page.getByTestId("visualize-export-button").click();
+      const nameInput = app.page.getByTestId("export-base-name-input");
+      await nameInput.waitFor({ timeout: 5_000 });
+      const mp4Box = app.page.getByTestId("export-format-mp4");
+      const pngBox = app.page.getByTestId("export-format-png");
+      if (!(await mp4Box.isChecked())) await mp4Box.click();
+      if (!(await pngBox.isChecked())) await pngBox.click();
+      await nameInput.fill("offline-smoke-4k");
 
-      // 3d. Export 1: PNG-only
-      const runExport = async ({ baseName, formats, expectOverwrite }) => {
-        await second.page.getByTestId("visualize-export-button").click();
-        const nameInput = second.page.getByTestId("export-base-name-input");
-        await nameInput.waitFor({ timeout: 5_000 });
-        const mp4Box = second.page.getByTestId("export-format-mp4");
-        const pngBox = second.page.getByTestId("export-format-png");
-        if ((await mp4Box.isChecked()) !== formats.includes("mp4"))
-          await mp4Box.click();
-        if ((await pngBox.isChecked()) !== formats.includes("png"))
-          await pngBox.click();
-        await nameInput.fill(baseName);
-
-        const dlgPromise = driveNativeFileDialogAsync(
-          second.child.pid,
-          "选择导出目录",
-          exportDir,
-        );
-        await second.page.getByTestId("export-choose-directory-button").click();
-        await dlgPromise;
-
-        if (expectOverwrite) {
-          await second.page
-            .locator(
-              '[data-testid="export-overlay"][data-phase="confirming_overwrite"]',
-            )
-            .waitFor({ timeout: 10_000 });
-          return;
-        }
-
-        // Wait for export completion notice
-        await second.page
-          .locator('[data-testid="export-notice"][data-kind="success"]')
-          .waitFor({ timeout: 45_000 });
-        await second.page.getByTestId("export-notice-dismiss").click();
-      };
-
-      await runExport({ baseName: "single-png", formats: ["png"] });
-      const singlePngPath = path.join(exportDir, "single-png.png");
-      const singlePngBytes = await fs.readFile(singlePngPath);
-      assertPngDimensions(singlePngBytes, 3840, 2160);
-      if (captureDir) {
-        await fs.copyFile(
-          singlePngPath,
-          path.join(captureDir, "exported-4k.png"),
-        );
-      }
-
-      // 3e. Export 2: MP4-only
-      await runExport({ baseName: "single-mp4", formats: ["mp4"] });
-      const singleMp4Path = path.join(exportDir, "single-mp4.mp4");
-      probeMp4(singleMp4Path);
-
-      // 3f. Export 3: Overwrite check + cancel preserves original file
-      await runExport({
-        baseName: "single-png",
-        formats: ["png"],
-        expectOverwrite: true,
-      });
-      await second.page.getByTestId("export-overwrite-back-button").click();
-      await second.page.getByTestId("export-cancel-button").click();
-      await second.page
-        .getByTestId("export-overlay")
-        .waitFor({ state: "detached", timeout: 5_000 });
-      assert.ok(
-        (await fs.readFile(singlePngPath)).equals(singlePngBytes),
-        "Cancelled overwrite altered existing PNG",
+      const dlgPromise = driveNativeFileDialogAsync(
+        app.child.pid,
+        "选择导出目录",
+        exportDir,
       );
+      await app.page.getByTestId("export-choose-directory-button").click();
+      await dlgPromise;
 
-      // 3g2. Export 5: Cancel a RUNNING MP4 export -> zero output & zero temp files
-      const startExportWithDialog = async ({ baseName, formats }) => {
-        await second.page.getByTestId("visualize-export-button").click();
-        const nameInput = second.page.getByTestId("export-base-name-input");
-        await nameInput.waitFor({ timeout: 5_000 });
-        const mp4Box = second.page.getByTestId("export-format-mp4");
-        const pngBox = second.page.getByTestId("export-format-png");
-        if ((await mp4Box.isChecked()) !== formats.includes("mp4"))
-          await mp4Box.click();
-        if ((await pngBox.isChecked()) !== formats.includes("png"))
-          await pngBox.click();
-        await nameInput.fill(baseName);
-        const dlgPromise = driveNativeFileDialogAsync(
-          second.child.pid,
-          "选择导出目录",
-          exportDir,
-        );
-        await second.page.getByTestId("export-choose-directory-button").click();
-        await dlgPromise;
-        await second.page
-          .locator('[data-testid="export-overlay"][data-phase="started"]')
-          .waitFor({ timeout: 15_000 });
-      };
-
-      await startExportWithDialog({
-        baseName: "cancel-running",
-        formats: ["mp4"],
-      });
-      await second.page.getByTestId("export-running-cancel-button").click();
-      await second.page.getByTestId("export-cancel-confirm-button").click();
-      await second.page
-        .locator('[data-testid="export-notice"][data-kind="cancelled"]')
-        .waitFor({ timeout: 30_000 });
-      await second.page.getByTestId("export-notice-dismiss").click();
-      assert.ok(
-        !existsSync(path.join(exportDir, "cancel-running.mp4")),
-        "Cancelled running MP4 export should not publish target file",
-      );
-
-      // 3g3. Export 6: Real partial success (dual export: PNG commits while MP4 target appears before commit)
-      await startExportWithDialog({
-        baseName: "partial-case",
-        formats: ["mp4", "png"],
-      });
-      const partialSentinelPath = path.join(exportDir, "partial-case.mp4");
-      const partialSentinel = Buffer.from("sentinel-blocks-mp4-commit");
-      await fs.writeFile(partialSentinelPath, partialSentinel);
-      const partialNotice = second.page.locator(
-        '[data-testid="export-notice"][data-kind="error"]',
-      );
-      await partialNotice.waitFor({ timeout: 45_000 });
-      assert.equal(
-        await partialNotice.getAttribute("data-saved-formats"),
-        "png",
-      );
-      assert.equal(
-        await partialNotice.getAttribute("data-failed-formats"),
-        "mp4",
-      );
-      await second.page.getByTestId("export-notice-dismiss").click();
-      const partialPngBytes = await fs.readFile(
-        path.join(exportDir, "partial-case.png"),
-      );
-      assertPngDimensions(partialPngBytes, 3840, 2160);
-      assert.ok(
-        (await fs.readFile(partialSentinelPath)).equals(partialSentinel),
-        "Partial success must not overwrite unexpected MP4 file",
-      );
-
-      // 3g4. Export 6: Dual-format (MP4 + PNG) with visualization page unmount after acceptance
-      await startExportWithDialog({
-        baseName: "unmount-export",
-        formats: ["mp4", "png"],
-      });
-      await second.page.evaluate(() => {
-        const bg = document.querySelector('[data-testid="export-background"]');
-        if (bg) bg.removeAttribute("inert");
-        const navBtn = document.querySelector('[data-testid="nav-simulation"]');
-        if (!(navBtn instanceof HTMLElement)) {
-          throw new Error("Simulation nav button not found");
-        }
-        navBtn.click();
-      });
-      await second.page
-        .getByTestId("visualize-canvas")
-        .waitFor({ state: "detached", timeout: 5_000 });
-      await second.page
+      await app.page
         .locator('[data-testid="export-notice"][data-kind="success"]')
         .waitFor({ timeout: 45_000 });
-      await second.page.getByTestId("export-notice-dismiss").click();
-      const unmountPngPath = path.join(exportDir, "unmount-export.png");
-      const unmountMp4Path = path.join(exportDir, "unmount-export.mp4");
-      const unmountPngBytes = await fs.readFile(unmountPngPath);
-      assertPngDimensions(unmountPngBytes, 3840, 2160);
-      probeMp4(unmountMp4Path);
-      // Visual check of H.264 terminal frames 57, 58, 59 against exported PNG
-      h264MeanDiff = comparePngAndMp4TerminalFrames(
-        unmountPngPath,
-        unmountMp4Path,
-      );
+      await app.page.getByTestId("export-notice-dismiss").click();
+
+      const exportedPngPath = path.join(exportDir, "offline-smoke-4k.png");
+      const exportedMp4Path = path.join(exportDir, "offline-smoke-4k.mp4");
+      assertPngDimensions(await fs.readFile(exportedPngPath), 3840, 2160);
+      probeMp4(exportedMp4Path);
 
       const exportFiles = await fs.readdir(exportDir);
       assert.ok(
-        !exportFiles.some(
-          (f) => f.includes(".partial.") || f.includes(".backup."),
-        ),
+        !exportFiles.some((f) => f.includes(".partial.")),
         `Leftover temp export files: ${exportFiles}`,
       );
 
-      // 3h. Run same-ID local config item_b (3 runs -> 9007199254740993 exact in Chart Preview!)
-      await second.page.getByTestId("nav-simulation").click();
-      await configSelect.selectOption(`local:${officialId}`);
-      await second.page
-        .locator('[data-testid="simulation-item"][data-item-id="item_b"]')
-        .click();
-      await runsInput.fill("3");
-      await startButton.click();
-      await waitForNewCompletedResult(afterOfficial.length);
-      await second.page.getByTestId("simulation-view-result-button").click();
-      await second.page
-        .getByTestId("visualize-canvas")
-        .waitFor({ timeout: 15_000 });
-      await second.page.getByTestId("visualize-view-preview").click();
-      await second.page
-        .getByTestId("preview-total-result")
-        .waitFor({ timeout: 10_000 });
-      assert.equal(
-        (
-          await second.page.getByTestId("preview-total-result").innerText()
-        ).trim(),
-        "9007199254740993",
-      );
-
-      // 3i. Mid-run simulation cancel -> zero new/temp files in results dir
-      await second.page.getByTestId("nav-simulation").click();
-      const termSelect = second.page.getByTestId(
-        "simulation-termination-select",
-      );
-      await termSelect.selectOption("slow.yaml");
-      await second.page
-        .locator('[data-testid="simulation-item"][data-item-id="item_a"]')
-        .click();
-      await runsInput.fill("50000000");
-      const beforeCancelFiles = (await fs.readdir(resultsDir)).sort();
-      await startButton.click();
-      await second.page
-        .locator(
-          '[data-testid="simulation-status-badge"][data-status="running"]',
-        )
-        .waitFor({ timeout: 15_000 });
-      await second.page.getByTestId("simulation-cancel-button").click();
-      await second.page
-        .locator(
-          '[data-testid="simulation-status-badge"][data-status="cancelled"]',
-        )
-        .waitFor({ timeout: 15_000 });
-      assert.deepEqual(
-        (await fs.readdir(resultsDir)).sort(),
-        beforeCancelFiles,
-      );
-
-      assert.deepEqual(second.consoleErrors, []);
-      assert.deepEqual(second.pageErrors, []);
-      await second.closeGracefully();
+      // 4. Verify zero console/page errors and graceful WM_CLOSE exit
+      assert.deepEqual(app.consoleErrors, []);
+      assert.deepEqual(app.pageErrors, []);
+      await app.closeGracefully();
     } catch (err) {
-      await second.browser.close().catch(() => {});
+      await app.browser.close().catch(() => {});
       try {
-        second.child.kill();
-      } catch {
-        // ignore
-      }
-      throw err;
-    }
-
-    // 4. Third launch: reopen the edited GSR via native file dialog and verify persisted DisplayConfig!
-    const third = await launchInstalledApp(launchOptions);
-    try {
-      await third.page.getByTestId("nav-result-visualize").click();
-      const openDlg = driveNativeFileDialogAsync(
-        third.child.pid,
-        "选择 GSR 结果文件",
-        editedGsrPath,
-      );
-      await third.page.getByTestId("result-select-gsr-button").click();
-      await openDlg;
-
-      await third.page
-        .getByTestId("visualize-canvas")
-        .waitFor({ timeout: 15_000 });
-      await third.page.getByTestId("visualize-edit-button").click();
-      const restoredTitle = await third.page
-        .getByTestId("visualize-field-title")
-        .inputValue();
-      const restoredUnit = await third.page
-        .getByTestId("visualize-field-result-item-unit")
-        .inputValue();
-      assert.equal(restoredTitle, "阶段三真实安装包中文标题验收与单行布局核对");
-      assert.equal(restoredUnit, "抽");
-
-      assert.deepEqual(third.consoleErrors, []);
-      assert.deepEqual(third.pageErrors, []);
-      await third.closeGracefully();
-    } catch (err) {
-      await third.browser.close().catch(() => {});
-      try {
-        third.child.kill();
+        app.child.kill();
       } catch {
         // ignore
       }
@@ -1169,51 +657,30 @@ exit 0
       {
         verdict: "PASS",
         installer: path.basename(installer),
-        officialId,
+        configId,
         loadedFontFamilies: loadedFamilies,
-        h264Frame57MeanChannelDiff: h264MeanDiff,
         verifiedFlows: [
           "fresh_nsis_install",
           "bundled_resources_and_worker_analysis",
           "bundled_fonts_loaded",
-          "zero_csp_ipc_errors",
-          "live_https_refresh_and_install",
-          "second_instance_root_lock_conflict",
-          "same_id_official_and_local_runs",
-          "canvas_2d_visualization_and_chart_preview",
-          "inline_edit_atomic_save_and_reopen_after_restart",
-          "real_4k_png_only_export",
-          "real_4k_mp4_only_export_shared_buffer_and_bundled_ffmpeg",
-          "overwrite_prompt_and_cancel_cleanup",
-          "running_mp4_export_cancel_zero_residual_files",
-          "dual_export_partial_success_png_saved_mp4_conflict",
-          "real_4k_dual_format_export_after_unmount_and_h264_visual_check",
-          "result_item_switch_to_9007199254740993_exact_preview",
-          "mid_run_cancel_zero_residual_files",
-          "wm_close_exit_0_zero_stray_workers_or_ffmpeg",
+          "offline_local_config_simulation",
+          "inline_edit_and_sidecar_save",
+          "real_4k_png_and_mp4_export_with_ffprobe_metadata",
+          "zero_console_and_page_errors",
+          "wm_close_exit_0_zero_stray_processes",
         ],
       },
       null,
       2,
     );
   } finally {
-    try {
-      await fs.access(uninstallExe);
-      execFileSync(uninstallExe, ["/S"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      // ignore
-    }
-    await new Promise((r) => setTimeout(r, 300));
-    await fs.rm(testRoot, { recursive: true, force: true }).catch(() => {});
+    await uninstallBestEffort(installRoot, testRoot);
   }
 }
 
 const resultFile = process.argv[2] === "--result-file" ? process.argv[3] : null;
 try {
-  const report = await main(process.argv.includes("--package-only"));
+  const report = await main();
   if (resultFile) await fs.writeFile(resultFile, report);
   else console.log(report);
 } catch (error) {

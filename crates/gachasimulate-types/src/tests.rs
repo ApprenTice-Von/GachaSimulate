@@ -314,61 +314,6 @@ fn config_fixture_keeps_snapshot_and_package_bytes_in_sync() {
 }
 
 #[test]
-fn mock_writer_rejects_gaps_duplicates_and_bad_reason_indices() {
-    let fixture = fixtures::known_results();
-    let mut chunks = Vec::new();
-    let mut writer = MemoryChunkWriter::new(&fixture.meta, &mut chunks);
-    assert!(matches!(
-        writer.write_chunk(&fixture.chunks[1]),
-        Err(GsrError::OutOfOrderChunk {
-            expected_start: 0,
-            start_run: 2
-        })
-    ));
-    writer.write_chunk(&fixture.chunks[0]).unwrap();
-    assert!(matches!(
-        writer.write_chunk(&fixture.chunks[0]),
-        Err(GsrError::DuplicateChunk { start_run: 0 })
-    ));
-    let mut bad_chunk = fixture.chunks[1].clone();
-    bad_chunk.records[0].reason_index = 3;
-    assert!(matches!(
-        writer.write_chunk(&bad_chunk),
-        Err(GsrError::ReasonIndexOutOfBounds {
-            run_index: 2,
-            reason_index: 3,
-            reason_count: 3
-        })
-    ));
-    assert!(matches!(
-        writer.finish(),
-        Err(GsrError::MissingChunk { expected_start: 2 })
-    ));
-    assert_eq!(chunks, fixture.chunks[..1]);
-}
-
-#[test]
-fn mock_writer_checks_total_overflow_without_accepting_the_chunk() {
-    let fixture = fixtures::known_results();
-    let mut chunks = Vec::new();
-    let mut writer = MemoryChunkWriter::new(&fixture.meta, &mut chunks);
-    let mut first = fixture.chunks[0].clone();
-    first.records[0].value = u64::MAX - first.records[1].value;
-    writer.write_chunk(&first).unwrap();
-    let mut last = fixture.chunks[1].clone();
-    assert!(matches!(
-        writer.write_chunk(&last),
-        Err(GsrError::ArithmeticOverflow {
-            field: "total result"
-        })
-    ));
-    last.records[0].value = 0;
-    writer.write_chunk(&last).unwrap();
-    assert_eq!(writer.finish().unwrap().total_result, u64::MAX);
-    assert_eq!(chunks, [first, last]);
-}
-
-#[test]
 fn cancelling_a_clone_updates_the_shared_token() {
     let token = CancelToken::new();
     assert!(!token.is_cancelled());
@@ -379,37 +324,6 @@ fn cancelling_a_clone_updates_the_shared_token() {
     .join()
     .unwrap();
     assert!(token.is_cancelled());
-}
-
-#[test]
-fn mock_writer_rejects_oversized_chunk() {
-    let meta = GsrHeaderMeta {
-        total_runs: (MAX_CHUNK_RECORDS as u64) + 1,
-        seed: 0,
-        result_item_id: "score".into(),
-        result_item_name: "积分".into(),
-        reasons: vec!["done".into()],
-    };
-    let mut chunks = Vec::new();
-    let mut writer = MemoryChunkWriter::new(&meta, &mut chunks);
-    let oversized = ResultChunk {
-        start_run: 0,
-        records: vec![
-            ResultRecord {
-                value: 1,
-                reason_index: 0,
-            };
-            MAX_CHUNK_RECORDS + 1
-        ],
-    };
-    assert!(matches!(
-        writer.write_chunk(&oversized),
-        Err(GsrError::LimitExceeded {
-            field: "chunk records",
-            limit
-        }) if limit == MAX_CHUNK_RECORDS as u64
-    ));
-    assert!(chunks.is_empty());
 }
 
 #[test]

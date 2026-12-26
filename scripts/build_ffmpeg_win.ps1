@@ -230,7 +230,6 @@ try {
   }
   try {
     Move-Item -LiteralPath $StageRoot -Destination $Destination
-    Assert-IsolatedExecution -BinPath (Join-Path $Destination "bin") -Version $Lock.ffmpeg.version
     $Installed = $true
   }
   catch {

@@ -29,7 +29,42 @@ import {
   type SharedBufferLease,
   type SharedBufferRegistry,
 } from "./tauri_export_runner";
-import { TauriExportWorkflowController } from "./tauri_export_workflow_controller";
+import {
+  TauriExportWorkflowController,
+  type ExportWorkflowState,
+} from "./tauri_export_workflow_controller";
+
+interface Deferred<T = void> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+function create_deferred<T = void>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function wait_for_state(
+  controller: TauriExportWorkflowController,
+  predicate: (state: ExportWorkflowState) => boolean,
+): Promise<ExportWorkflowState> {
+  const current = controller.get_snapshot();
+  if (predicate(current)) {
+    return Promise.resolve(current);
+  }
+  return new Promise<ExportWorkflowState>((resolve) => {
+    const unsubscribe = controller.subscribe(() => {
+      const next = controller.get_snapshot();
+      if (predicate(next)) {
+        unsubscribe();
+        resolve(next);
+      }
+    });
+  });
+}
 
 function make_model(title: string): CurveViewModel {
   return build_curve_view_model(example_analysis as Analysis, {
@@ -50,6 +85,7 @@ function create_fake_harness() {
 
   let disposed_canvases = 0;
   let released_buffers = 0;
+  const canvas_disposed = create_deferred();
   const rendered_frames: Array<{ frame: number; title: string }> = [];
   const pushed_video_frames: number[] = [];
   const pushed_png_frames: number[] = [];
@@ -93,6 +129,7 @@ function create_fake_harness() {
     },
     dispose() {
       disposed_canvases += 1;
+      canvas_disposed.resolve();
     },
   });
 
@@ -177,6 +214,9 @@ function create_fake_harness() {
     get disposed_canvases() {
       return disposed_canvases;
     },
+    get canvas_disposed() {
+      return canvas_disposed.promise;
+    },
     get released_buffers() {
       return released_buffers;
     },
@@ -190,12 +230,6 @@ function create_fake_harness() {
       destination_response = resp;
     },
   };
-}
-
-async function flush_microtasks(turns = 10): Promise<void> {
-  for (let i = 0; i < turns; i += 1) {
-    await new Promise<void>((r) => setTimeout(r, 0));
-  }
 }
 
 test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and isolates snapshot across later edits", async () => {
@@ -255,7 +289,7 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
     current_model = make_model("导出开始后修改的新标题");
     release_frame_0();
 
-    await flush_microtasks(40);
+    await h.canvas_disposed;
     assert.equal(max_in_flight, 1);
     assert.equal(h.rendered_frames.length, EXPORT_FRAME_COUNT);
     assert.equal(h.pushed_video_frames.length, EXPORT_FRAME_COUNT);
@@ -313,7 +347,7 @@ test("PNG-only export skips shared buffer allocation and renders only frame 57",
       session_id: "sess-1",
       default_base_name: "frame",
     });
-    await flush_microtasks(20);
+    await h.canvas_disposed;
 
     assert.deepEqual(
       h.rendered_frames.map((r) => r.frame),
@@ -372,7 +406,7 @@ test("cancel mid-export stops frame loop immediately, releases resources, and re
 
     // Unblock frame 2; runner must NOT render frame 3 or call finishExportFrames!
     release_frame_2();
-    await flush_microtasks(20);
+    await h.canvas_disposed;
     assert.equal(h.rendered_frames.length, 3);
     assert.deepEqual(h.finished_tasks, []);
     assert.equal(h.disposed_canvases, 1);
@@ -430,7 +464,7 @@ test("overwrite confirmation and renderer encoding failure report failExportTask
     assert.equal(controller.get_snapshot().flow.phase, "confirming_overwrite");
 
     await controller.confirm_overwrite();
-    await flush_microtasks(20);
+    await h.canvas_disposed;
 
     assert.equal(h.failed_tasks.length, 1);
     assert.equal(h.failed_tasks[0].taskId, "task-overwrite");
@@ -443,14 +477,14 @@ test("overwrite confirmation and renderer encoding failure report failExportTask
 
 test("Started event arriving before selectExportDestination resolves does not launch runner prematurely or twice", async () => {
   const h = create_fake_harness();
-  let resolve_destination!: (res: ExportDestinationSelection) => void;
+  const destination_called = create_deferred();
+  const destination_response = create_deferred<ExportDestinationSelection>();
   let canvas_creations = 0;
   const client = {
     ...h.client,
     async selectExportDestination(): Promise<ExportDestinationSelection> {
-      return await new Promise<ExportDestinationSelection>((resolve) => {
-        resolve_destination = resolve;
-      });
+      destination_called.resolve();
+      return await destination_response.promise;
     },
   };
 
@@ -477,7 +511,7 @@ test("Started event arriving before selectExportDestination resolves does not la
       session_id: "sess-1",
       default_base_name: "order",
     });
-    await flush_microtasks(5);
+    await destination_called.promise;
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
 
     // Simulate Rust start_task emitting Started + Progress(preparing) before post_video_buffer/RPC finishes.
@@ -492,13 +526,12 @@ test("Started event arriving before selectExportDestination resolves does not la
       taskId: "task-ordered",
       stage: "preparing",
     });
-    await flush_microtasks(5);
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
     assert.equal(canvas_creations, 0);
 
-    resolve_destination({ status: "started", taskId: "task-ordered" });
+    destination_response.resolve({ status: "started", taskId: "task-ordered" });
     await start_promise;
-    await flush_microtasks(20);
+    await h.canvas_disposed;
 
     assert.equal(canvas_creations, 1);
     assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
@@ -572,7 +605,7 @@ test("Strict Mode double-init and reconnect keeps single WebView2 SharedBuffer l
         session_id: "sess-1",
         default_base_name: "strict-mp4",
       });
-      await flush_microtasks(5);
+      await start_promise;
       const shared_buf = new ArrayBuffer(EXPORT_RAW_FRAME_BYTES);
       for (const fn of listeners) {
         fn({
@@ -580,8 +613,7 @@ test("Strict Mode double-init and reconnect keeps single WebView2 SharedBuffer l
           getBuffer: () => shared_buf,
         });
       }
-      await start_promise;
-      await flush_microtasks(150);
+      await h.canvas_disposed;
 
       assert.equal(h.pushed_video_frames.length, EXPORT_FRAME_COUNT);
       assert.deepEqual(h.finished_tasks, ["task-1"]);
@@ -677,7 +709,7 @@ test("rejected cancelExport restores started flow and keeps active runner produc
     controller.cancel_or_return();
     assert.equal(controller.get_snapshot().flow.phase, "cancel_confirm");
     controller.confirm_cancel();
-    await flush_microtasks(15);
+    await wait_for_state(controller, (state) => state.flow.phase === "started");
 
     // Rejecting cancelExport while host is still running must return to `started`
     // and NOT abort the in-flight PNG runner!
@@ -688,7 +720,7 @@ test("rejected cancelExport restores started flow and keeps active runner produc
     );
 
     release_png();
-    await flush_microtasks(20);
+    await h.canvas_disposed;
     assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
     assert.deepEqual(h.finished_tasks, ["task-1"]);
   } finally {
@@ -698,14 +730,14 @@ test("rejected cancelExport restores started flow and keeps active runner produc
 
 test("cancel crossing task acceptance launches runner if task cancel rejects while host stays running", async () => {
   const h = create_fake_harness();
-  let resolve_destination!: (res: ExportDestinationSelection) => void;
+  const destination_called = create_deferred();
+  const destination_response = create_deferred<ExportDestinationSelection>();
   let cancel_calls = 0;
   const client = {
     ...h.client,
     async selectExportDestination(): Promise<ExportDestinationSelection> {
-      return await new Promise<ExportDestinationSelection>((resolve) => {
-        resolve_destination = resolve;
-      });
+      destination_called.resolve();
+      return await destination_response.promise;
     },
     async cancelExport() {
       cancel_calls += 1;
@@ -742,7 +774,7 @@ test("cancel crossing task acceptance launches runner if task cancel rejects whi
       session_id: "sess-1",
       default_base_name: "handoff",
     });
-    await flush_microtasks(10);
+    await destination_called.promise;
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
 
     // User cancels while destination selection is still pending, then destination returns Started.
@@ -755,9 +787,9 @@ test("cancel crossing task acceptance launches runner if task cancel rejects whi
       formats: ["png"],
       baseName: "handoff",
     });
-    resolve_destination({ status: "started", taskId: "task-handoff" });
+    destination_response.resolve({ status: "started", taskId: "task-handoff" });
     await start_promise;
-    await flush_microtasks(30);
+    await h.canvas_disposed;
 
     // Task cancel rejected while host stayed running -> runner MUST launch and finish!
     assert.equal(cancel_calls, 1);
@@ -772,13 +804,13 @@ test("cancel crossing task acceptance launches runner if task cancel rejects whi
 
 test("destination Returned during active cancellation closes as cancelled without hijacking back to editing", async () => {
   const h = create_fake_harness();
-  let resolve_destination!: (res: ExportDestinationSelection) => void;
+  const destination_called = create_deferred();
+  const destination_response = create_deferred<ExportDestinationSelection>();
   const client = {
     ...h.client,
     async selectExportDestination(): Promise<ExportDestinationSelection> {
-      return await new Promise<ExportDestinationSelection>((resolve) => {
-        resolve_destination = resolve;
-      });
+      destination_called.resolve();
+      return await destination_response.promise;
     },
   };
 
@@ -799,13 +831,13 @@ test("destination Returned during active cancellation closes as cancelled withou
       session_id: "sess-1",
       default_base_name: "cancel-dir",
     });
-    await flush_microtasks(10);
+    await destination_called.promise;
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
 
     controller.cancel_or_return();
     assert.equal(controller.get_snapshot().flow.phase, "cancelling");
 
-    resolve_destination({ status: "returned" });
+    destination_response.resolve({ status: "returned" });
     await start_promise;
     assert.equal(controller.get_snapshot().flow.phase, "closed");
     assert.equal(controller.get_snapshot().notice?.kind, "cancelled");
