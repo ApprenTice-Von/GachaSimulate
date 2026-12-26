@@ -413,10 +413,7 @@ fn validate_length(len: u64, limit: u64, field: &'static str) -> Result<(), GsrE
 }
 
 fn validate_identifier(id: &str) -> Result<(), GsrError> {
-    let mut bytes = id.bytes();
-    if !matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !gachasimulate_types::is_identifier(id) {
         return Err(GsrError::InvalidHeader {
             message: "invalid result item ID",
         });

@@ -4,7 +4,7 @@ use std::{
     ops::Range,
 };
 
-use gachasimulate_gsr::{
+use gachasimulate_engine::{
     analyze_gsr_file, analyze_gsr_file_with_json, analyze_gsr_reader, analyze_gsr_reader_with_json,
     Analysis, AnalysisValidationError, GsrError, GsrHeaderMeta, GSR_CHUNK_HEADER_BYTES,
     GSR_HEADER_BYTES, GSR_RECORD_BYTES, GSR_TRAILER_BYTES, MAX_ANALYSIS_JSON_BYTES,

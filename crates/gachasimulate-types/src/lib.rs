@@ -18,7 +18,7 @@ pub use program::*;
 pub use result::*;
 pub use simulation::*;
 
-fn is_identifier(value: &str) -> bool {
+pub fn is_identifier(value: &str) -> bool {
     let mut bytes = value.bytes();
     matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')

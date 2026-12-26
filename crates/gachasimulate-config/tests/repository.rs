@@ -51,17 +51,16 @@ fn validates_index_shape_fields_ids_and_sort_order() {
             .collect::<Vec<_>>(),
         ["a", "a_1", "b"]
     );
-    assert!(
-        read_repository_index("{\"format_version\":1.0,\"configs\":[]}")
-            .unwrap()
-            .configs
-            .is_empty()
-    );
     for (source, path, message) in [
-        ("null", "index", "must be an object"),
-        ("not json", "index", "must be valid JSON"),
-        ("{\"configs\":[]}", "index.format_version", "is required"),
-        ("{\"format_version\":1}", "index.configs", "is required"),
+        ("null", "index", "valid repository index JSON"),
+        ("not json", "index", "valid repository index JSON"),
+        ("{\"configs\":[]}", "index", "format_version"),
+        ("{\"format_version\":1}", "index", "configs"),
+        (
+            "{\"format_version\":1.0,\"configs\":[]}",
+            "index",
+            "valid repository index JSON",
+        ),
         (
             "{\"format_version\":2,\"configs\":[]}",
             "index.format_version",
@@ -69,28 +68,28 @@ fn validates_index_shape_fields_ids_and_sort_order() {
         ),
         (
             "{\"format_version\":\"1\",\"configs\":[]}",
-            "index.format_version",
-            "must be 1",
+            "index",
+            "valid repository index JSON",
         ),
         (
             "{\"format_version\":true,\"configs\":[]}",
-            "index.format_version",
-            "must be 1",
+            "index",
+            "valid repository index JSON",
         ),
         (
             "{\"format_version\":1,\"configs\":[],\"unknown\":true}",
-            "index.unknown",
-            "unsupported field",
+            "index",
+            "unknown field",
         ),
         (
             "{\"format_version\":1,\"configs\":{}}",
-            "index.configs",
-            "must be an array",
+            "index",
+            "valid repository index JSON",
         ),
         (
             "{\"format_version\":1,\"configs\":[null]}",
-            "index.configs[0]",
-            "must be an object",
+            "index",
+            "valid repository index JSON",
         ),
     ] {
         rejected(read_repository_index(source), path, message);
@@ -99,18 +98,30 @@ fn validates_index_shape_fields_ids_and_sort_order() {
     missing.as_object_mut().unwrap().remove("name");
     rejected(
         read_repository_index(&index(vec![missing])),
-        "index.configs[0].name",
-        "is required",
+        "index",
+        "name",
+    );
+    let mut unknown = entry("example");
+    unknown["unknown"] = json!(true);
+    rejected(
+        read_repository_index(&index(vec![unknown])),
+        "index",
+        "unknown field",
+    );
+    let mut bad_desc_type = entry("example");
+    bad_desc_type["description"] = json!(false);
+    rejected(
+        read_repository_index(&index(vec![bad_desc_type])),
+        "index",
+        "valid repository index JSON",
     );
     for (field, value, message) in [
-        ("unknown", json!(true), "unsupported field"),
         ("sha256", json!("A".repeat(64)), "lowercase SHA-256"),
         ("sha256", json!("0".repeat(63)), "lowercase SHA-256"),
         ("name", json!(""), "non-empty"),
-        ("name", json!(" \u{feff}\t"), "non-empty"),
+        ("name", json!(" \n\t"), "non-empty"),
         ("name", json!("名".repeat(86)), "256 UTF-8 bytes"),
         ("description", json!("说".repeat(2731)), "8192 UTF-8 bytes"),
-        ("description", json!(false), "must be a string"),
     ] {
         let mut modified = entry("example");
         modified[field] = value;
@@ -160,7 +171,7 @@ fn validates_index_shape_fields_ids_and_sort_order() {
 }
 
 #[test]
-fn checks_relative_download_paths_after_each_layer_of_utf8_percent_decoding() {
+fn checks_relative_download_paths_without_percent_encoding() {
     let with_url = |url: &str| {
         let mut modified = entry("example");
         modified["download_url"] = json!(url);
@@ -198,12 +209,8 @@ fn checks_relative_download_paths_after_each_layer_of_utf8_percent_decoding() {
         "packages/%zz.zip",
         "packages/%",
         "packages/%25",
-        "packages/%80",
-        "packages/%C0%AF",
-        "packages/%ED%A0%80",
-        "packages/%C3%25A9",
-        "packages/%%34%31",
-        "packages/%25%32e/file.zip",
+        "packages/file%20name.zip",
+        "packages/%E6%96%B0.zip",
     ] {
         rejected(
             read_repository_index(&with_url(url)),
@@ -212,21 +219,15 @@ fn checks_relative_download_paths_after_each_layer_of_utf8_percent_decoding() {
         );
     }
     for url in [
+        "packages/example.zip",
         "packages/新包.zip",
         "packages/file name.zip",
-        "packages/file%20name.zip",
-        "packages/%E6%96%B0.zip",
-        "packages/%25C3%25A9.zip",
-        "packages/name%3F.zip",
         "packages/sub:dir/package",
-        "packages/%25%34%31.zip",
         "packages/a..b",
     ] {
         let parsed = read_repository_index(&with_url(url)).unwrap();
         assert_eq!(parsed.configs[0].download_url, url);
     }
-    let long = format!("packages/%{}61", "25".repeat(80_000));
-    read_repository_index(&with_url(&long)).unwrap();
 }
 
 #[test]

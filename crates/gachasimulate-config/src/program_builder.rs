@@ -3,12 +3,11 @@ use std::fmt::Write;
 
 use gachasimulate_types::MAX_REASONS;
 
-use crate::source::{
-    diagnostic, is_identifier, is_js_whitespace, list, only_fields, safe_integer, trim,
-};
+use crate::source::{diagnostic, list, only_fields, safe_integer};
 use crate::yaml::{mapping, Value};
 use crate::{
-    Action, ActionRange, Comparison, CompileDiagnostic, ConditionNode, LogicOp, MAX_CONDITION_DEPTH,
+    is_identifier, Action, ActionRange, Comparison, CompileDiagnostic, ConditionNode, LogicOp,
+    MAX_CONDITION_DEPTH,
 };
 
 #[derive(Default)]
@@ -121,7 +120,7 @@ impl Arena {
     }
 
     fn action(&mut self, ids: &Ids, value: &str, path: &str) -> Result<Action, CompileDiagnostic> {
-        let text = trim(value);
+        let text = value.trim();
         if let Some((id, op, number)) = expression(text, &ITEM_OPERATORS) {
             let &item = ids
                 .items
@@ -136,11 +135,7 @@ impl Arena {
             });
         }
         if let Some((command @ ("draw" | "change" | "terminate"), target)) = text.split_once(' ') {
-            let target = target
-                .split(is_js_whitespace)
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let target = target.split_whitespace().collect::<Vec<_>>().join(" ");
             if command == "terminate" {
                 if !target.is_empty() {
                     let next = self.reasons.len() as u32;
@@ -195,7 +190,7 @@ impl Arena {
                 let text = check
                     .string()
                     .ok_or_else(|| diagnostic(&check_path, "must be a condition string"))?;
-                let (id, op, number) = expression(trim(text), &COMPARISONS)
+                let (id, op, number) = expression(text.trim(), &COMPARISONS)
                     .ok_or_else(|| diagnostic(&check_path, "unsupported condition"))?;
                 let &item = ids
                     .items

@@ -11,7 +11,7 @@ use crate::repository_error;
 pub const OFFICIAL_CONFIG_INDEX_URL: &str =
     "https://raw.githubusercontent.com/Apprentice-Geo/GachaSimulate-Configs/main/dist/index.json";
 pub const CONFIG_INDEX_DOWNLOAD_LIMIT: usize = 1024 * 1024;
-pub const CONFIG_ZIP_DOWNLOAD_LIMIT: usize = 8 * 1024 * 1024;
+pub const CONFIG_ZIP_DOWNLOAD_LIMIT: usize = gachasimulate_config::MAX_PACKAGE_ARCHIVE_BYTES;
 pub const CONFIG_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 pub const CONFIG_REDIRECT_LIMIT: usize = 5;
 

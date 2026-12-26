@@ -1,4 +1,4 @@
-use serde::{de, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub const YAML_TEXT_LIMIT: usize = 1024 * 1024;
@@ -29,14 +29,6 @@ impl ConfigSnapshot {
     pub fn termination(&self, file: &str) -> Option<&TerminationSource> {
         self.terminations.iter().find(|source| source.file == file)
     }
-
-    pub fn file(&self, file: &str) -> Option<&str> {
-        match file {
-            MANIFEST_FILE => Some(&self.manifest_yaml),
-            CONFIG_FILE => Some(&self.config_yaml),
-            _ => self.termination(file).map(|source| source.content.as_str()),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,24 +38,9 @@ pub struct TerminationSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfigPackageFile {
-    pub path: String,
-    pub size: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigPackageBytes {
     pub path: String,
     pub bytes: Vec<u8>,
-}
-
-impl ConfigPackageBytes {
-    pub fn metadata(&self) -> ConfigPackageFile {
-        ConfigPackageFile {
-            path: self.path.clone(),
-            size: self.bytes.len() as u64,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,45 +86,8 @@ pub struct BatchValidationError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigRepositoryIndex {
-    #[serde(deserialize_with = "deserialize_json_u32")]
     pub format_version: u32,
     pub configs: Vec<ConfigRepositoryEntry>,
-}
-
-fn deserialize_json_u32<'de, D>(deserializer: D) -> Result<u32, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct Visitor;
-
-    impl de::Visitor<'_> for Visitor {
-        type Value = u32;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a non-negative integral JSON number fitting in u32")
-        }
-
-        fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-            u32::try_from(value).map_err(|_| E::custom("integer out of u32 range"))
-        }
-
-        fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-            u32::try_from(value).map_err(|_| E::custom("integer out of u32 range"))
-        }
-
-        fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-            if value.is_finite()
-                && value.fract() == 0.0
-                && (0.0..=f64::from(u32::MAX)).contains(&value)
-            {
-                Ok(value as u32)
-            } else {
-                Err(E::custom("expected an integral JSON number fitting in u32"))
-            }
-        }
-    }
-
-    deserializer.deserialize_any(Visitor)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

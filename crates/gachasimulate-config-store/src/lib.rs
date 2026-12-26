@@ -12,7 +12,7 @@ use std::path::{self, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use std::time::{Duration, Instant};
 
-use gachasimulate_config::read_repository_index;
+use gachasimulate_config::{extract_package_zip, read_repository_index};
 use gachasimulate_desktop_contract::{
     ConfigRepositoryState, ConfigSnapshotProvider, ConfigSource, DesktopError, DesktopErrorCode,
     InstalledConfig, RepositoryConfig, RepositoryConfigStatus, ResolvedConfigSnapshot,
@@ -27,8 +27,7 @@ pub use download::{
     CONFIG_REDIRECT_LIMIT, CONFIG_ZIP_DOWNLOAD_LIMIT, OFFICIAL_CONFIG_INDEX_URL,
 };
 use package::{
-    check_id, extract_zip, read_directory, require_directory, validate_snapshot,
-    write_package_files,
+    check_id, read_directory, require_directory, validate_snapshot, write_package_files,
 };
 use storage::Storage;
 
@@ -262,7 +261,7 @@ impl ConfigStore {
         };
 
         // The index validator has already checked download_url's relative
-        // path syntax, including percent-encoded separators and traversals.
+        // path syntax and rejected percent-encoding and path traversals.
         let url = base
             .join(&entry.download_url)
             .map_err(|error| repository_error(format!("invalid package URL: {error}")))?;
@@ -278,7 +277,8 @@ impl ConfigStore {
             ));
         }
 
-        let files = extract_zip(&bytes)?;
+        let files =
+            extract_package_zip(&bytes).map_err(|error| repository_error(error.to_string()))?;
         validate_snapshot(id, ConfigSource::Installed, &files)?;
 
         let stage = self.storage.stage()?;

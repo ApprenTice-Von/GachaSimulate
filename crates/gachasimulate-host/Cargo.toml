@@ -10,8 +10,7 @@ path = "src/bin/worker.rs"
 [dependencies]
 gachasimulate-types.workspace = true
 gachasimulate-config.workspace = true
-gachasimulate-runtime.workspace = true
-gachasimulate-gsr.workspace = true
+gachasimulate-engine.workspace = true
 gachasimulate-desktop-contract.workspace = true
 serde.workspace = true
 serde_json.workspace = true

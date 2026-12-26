@@ -1,12 +1,8 @@
-use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use serde_json::{Map, Value};
-
-use crate::source::trim;
 use crate::{
-    read_config_manifest, ConfigManifest, ConfigPackageBytes, ConfigRepositoryEntry,
-    ConfigRepositoryIndex, RepositoryError, CONFIG_FILE, CONFIG_PACKAGE_FILE_LIMIT,
+    read_config_manifest, ConfigManifest, ConfigPackageBytes, ConfigRepositoryIndex,
+    ConfigSnapshot, RepositoryError, TerminationSource, CONFIG_FILE, CONFIG_PACKAGE_FILE_LIMIT,
     CONFIG_PACKAGE_FILE_SIZE_LIMIT, CONFIG_REPOSITORY_FORMAT_VERSION, MANIFEST_FILE,
     REPOSITORY_CONFIG_LIMIT, REPOSITORY_DESCRIPTION_BYTE_LIMIT, REPOSITORY_ID_BYTE_LIMIT,
     REPOSITORY_INDEX_TEXT_LIMIT, REPOSITORY_NAME_BYTE_LIMIT,
@@ -21,31 +17,13 @@ fn invalid(path: &str, message: impl Into<String>) -> RepositoryError {
     }
 }
 
-fn object<'a>(
-    value: &'a Value,
-    path: &str,
-    fields: &[&str],
-) -> Result<&'a Map<String, Value>, RepositoryError> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| invalid(path, "must be an object"))?;
-    for key in object.keys() {
-        if !fields.contains(&key.as_str()) {
-            return Err(invalid(&format!("{path}.{key}"), "unsupported field"));
-        }
-    }
-    for key in fields {
-        if !object.contains_key(*key) {
-            return Err(invalid(&format!("{path}.{key}"), "is required"));
-        }
-    }
-    Ok(object)
-}
-
-fn string<'a>(value: &'a Value, path: &str) -> Result<&'a str, RepositoryError> {
-    value
-        .as_str()
-        .ok_or_else(|| invalid(path, "must be a string"))
+/// Returns true if `value` is a canonical 64-character lowercase hexadecimal
+/// SHA-256 digest.
+pub fn is_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn check_string(
@@ -54,7 +32,7 @@ fn check_string(
     limit: usize,
     nonempty: bool,
 ) -> Result<(), RepositoryError> {
-    if nonempty && trim(text).is_empty() {
+    if nonempty && text.trim().is_empty() {
         return Err(invalid(path, "must be a non-empty string"));
     }
     if text.len() > limit {
@@ -80,6 +58,13 @@ fn windows_device(text: &str) -> bool {
         )
 }
 
+pub(crate) fn is_safe_yaml_filename(name: &str) -> bool {
+    name.len() <= REPOSITORY_TERMINATION_FILE_BYTE_LIMIT
+        && name
+            .strip_suffix(".yaml")
+            .is_some_and(|stem| lowercase_name(stem) && !windows_device(stem))
+}
+
 fn check_id(id: &str, path: &str) -> Result<(), RepositoryError> {
     check_string(id, path, REPOSITORY_ID_BYTE_LIMIT, false)?;
     if !lowercase_name(id) || windows_device(id) {
@@ -96,96 +81,23 @@ fn has_scheme(url: &str) -> bool {
     })
 }
 
-fn hex(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn decode_escape(bytes: &mut [u8], next: &mut [usize], at: usize) -> Option<u8> {
-    let high = next[at];
-    let low = *next.get(high)?;
-    let byte = (hex(bytes[high])? << 4) | hex(*bytes.get(low)?)?;
-    bytes[at] = byte;
-    next[at] = next[low];
-    Some(byte)
-}
-
-// Decode successive layers like decodeURIComponent. A layer visits only
-// surviving percent escapes, so long chains of %25 remain linear in size.
-fn decode_segment(segment: &str) -> Option<Cow<'_, str>> {
-    if !segment.contains('%') {
-        return Some(Cow::Borrowed(segment));
-    }
-    let mut bytes = segment.as_bytes().to_vec();
-    let mut next: Vec<_> = (1..=bytes.len()).collect();
-    let mut positions: Vec<_> = bytes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &byte)| (byte == b'%').then_some(index))
-        .collect();
-    let mut following = Vec::new();
-    while !positions.is_empty() {
-        let mut escapes = positions.drain(..);
-        while let Some(at) = escapes.next() {
-            let first = decode_escape(&mut bytes, &mut next, at)?;
-            let width = match first {
-                b'%' => {
-                    following.push(at);
-                    continue;
-                }
-                0..=127 => continue,
-                0xc2..=0xdf => 2,
-                0xe0..=0xef => 3,
-                0xf0..=0xf4 => 4,
-                _ => return None,
-            };
-            let mut utf8 = [first, 0, 0, 0];
-            let mut end = at;
-            for byte in &mut utf8[1..width] {
-                let at = escapes.next().filter(|&index| index == next[end])?;
-                *byte = decode_escape(&mut bytes, &mut next, at)?;
-                end = at;
-            }
-            std::str::from_utf8(&utf8[..width]).ok()?;
-        }
-        drop(escapes);
-        std::mem::swap(&mut positions, &mut following);
-    }
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        decoded.push(bytes[at]);
-        at = next[at];
-    }
-    String::from_utf8(decoded).ok().map(Cow::Owned)
-}
-
 fn check_download_url(url: &str, path: &str) -> Result<(), RepositoryError> {
-    // URL parsing can strip outer spaces and ASCII controls before resolving segments.
+    // Reject absolute/scheme URLs, percent-encoding, query/fragment, backslashes,
+    // control characters, and outer spaces so relative URL resolution stays safe.
     if url.is_empty()
         || url.trim_matches(' ') != url
         || url.bytes().any(|byte| byte.is_ascii_control())
         || url.starts_with('/')
-        || url.contains(['\\', '?', '#'])
+        || url.contains(['\\', '?', '#', '%'])
         || has_scheme(url)
     {
         return Err(invalid(path, "must be a safe relative URL path"));
     }
-    for raw in url.split('/') {
-        if raw.is_empty() {
+    for segment in url.split('/') {
+        if segment.is_empty() {
             return Err(invalid(path, "must not contain empty path segments"));
         }
-        let segment = decode_segment(raw)
-            .ok_or_else(|| invalid(path, "contains invalid percent encoding"))?;
-        if matches!(segment.as_ref(), "." | "..")
-            || segment
-                .bytes()
-                .any(|b| b.is_ascii_control() || matches!(b, b'/' | b'\\'))
-        {
+        if matches!(segment, "." | "..") {
             return Err(invalid(path, "must not contain unsafe path segments"));
         }
     }
@@ -196,79 +108,54 @@ pub fn read_repository_index(index_json: &str) -> Result<ConfigRepositoryIndex, 
     if index_json.len() > REPOSITORY_INDEX_TEXT_LIMIT {
         return Err(invalid("index", "must not exceed 1 MiB"));
     }
-    let value =
-        serde_json::from_str(index_json).map_err(|_| invalid("index", "must be valid JSON"))?;
-    let index = object(&value, "index", &["format_version", "configs"])?;
-    if index["format_version"].as_f64() != Some(f64::from(CONFIG_REPOSITORY_FORMAT_VERSION)) {
+    let index: ConfigRepositoryIndex = serde_json::from_str(index_json).map_err(|error| {
+        invalid(
+            "index",
+            format!("must be valid repository index JSON: {error}"),
+        )
+    })?;
+    if index.format_version != CONFIG_REPOSITORY_FORMAT_VERSION {
         return Err(invalid("index.format_version", "must be 1"));
     }
-    let raw = index["configs"]
-        .as_array()
-        .ok_or_else(|| invalid("index.configs", "must be an array"))?;
-    if raw.len() > REPOSITORY_CONFIG_LIMIT {
+    if index.configs.len() > REPOSITORY_CONFIG_LIMIT {
         return Err(invalid(
             "index.configs",
             format!("must not contain more than {REPOSITORY_CONFIG_LIMIT} entries"),
         ));
     }
-    let mut configs = Vec::with_capacity(raw.len());
     let mut ids = HashSet::new();
     let mut previous = "";
-    for (position, raw) in raw.iter().enumerate() {
+    for (position, entry) in index.configs.iter().enumerate() {
         let path = format!("index.configs[{position}]");
-        let entry = object(
-            raw,
-            &path,
-            &["id", "name", "description", "download_url", "sha256"],
-        )?;
         let id_path = format!("{path}.id");
-        let id = string(&entry["id"], &id_path)?;
-        check_id(id, &id_path)?;
-        if !ids.insert(id) {
+        check_id(&entry.id, &id_path)?;
+        if !ids.insert(entry.id.as_str()) {
             return Err(invalid(&id_path, "must be unique"));
         }
-        if previous > id {
+        if previous > entry.id.as_str() {
             return Err(invalid(
                 "index.configs",
                 "must be sorted by id in ASCII order",
             ));
         }
-        previous = id;
+        previous = entry.id.as_str();
         let sha_path = format!("{path}.sha256");
-        let sha256 = string(&entry["sha256"], &sha_path)?;
-        if sha256.len() != 64
-            || !sha256
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        if !is_sha256(&entry.sha256) {
             return Err(invalid(&sha_path, "must be a lowercase SHA-256 digest"));
         }
         let name_path = format!("{path}.name");
-        let name = string(&entry["name"], &name_path)?;
-        check_string(name, &name_path, REPOSITORY_NAME_BYTE_LIMIT, true)?;
+        check_string(&entry.name, &name_path, REPOSITORY_NAME_BYTE_LIMIT, true)?;
         let desc_path = format!("{path}.description");
-        let description = string(&entry["description"], &desc_path)?;
         check_string(
-            description,
+            &entry.description,
             &desc_path,
             REPOSITORY_DESCRIPTION_BYTE_LIMIT,
             false,
         )?;
         let url_path = format!("{path}.download_url");
-        let download_url = string(&entry["download_url"], &url_path)?;
-        check_download_url(download_url, &url_path)?;
-        configs.push(ConfigRepositoryEntry {
-            id: id.into(),
-            name: name.into(),
-            description: description.into(),
-            download_url: download_url.into(),
-            sha256: sha256.into(),
-        });
+        check_download_url(&entry.download_url, &url_path)?;
     }
-    Ok(ConfigRepositoryIndex {
-        format_version: CONFIG_REPOSITORY_FORMAT_VERSION,
-        configs,
-    })
+    Ok(index)
 }
 
 pub fn read_repository_manifest(manifest_yaml: &str) -> Result<ConfigManifest, RepositoryError> {
@@ -296,11 +183,7 @@ pub fn read_repository_manifest(manifest_yaml: &str) -> Result<ConfigManifest, R
     for (index, term) in manifest.terminations.iter().enumerate() {
         let path = format!("manifest.terminations[{index}]");
         let file_path = format!("{path}.file");
-        let safe = term
-            .file
-            .strip_suffix(".yaml")
-            .is_some_and(|stem| lowercase_name(stem) && !windows_device(stem));
-        if !safe || term.file.len() > REPOSITORY_TERMINATION_FILE_BYTE_LIMIT {
+        if !is_safe_yaml_filename(&term.file) {
             return Err(invalid(
                 &file_path,
                 "must be a safe lowercase .yaml file name",
@@ -386,4 +269,46 @@ pub fn validate_config_package(
         }
     }
     Ok(manifest)
+}
+
+/// Validates a package file set and extracts a single in-memory `ConfigSnapshot`.
+pub fn build_package_snapshot(
+    directory_id: &str,
+    files: &[ConfigPackageBytes],
+) -> Result<(ConfigManifest, ConfigSnapshot), RepositoryError> {
+    let manifest = validate_config_package(directory_id, files)?;
+    let mut by_name: HashMap<&str, &[u8]> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.bytes.as_slice()))
+        .collect();
+    let mut take_text = |name: &str| -> Result<String, RepositoryError> {
+        let bytes = by_name
+            .remove(name)
+            .ok_or_else(|| invalid("files", format!("missing required file: {name}")))?;
+        std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_| invalid(name, "must be valid UTF-8"))
+    };
+    let manifest_yaml = take_text(MANIFEST_FILE)?;
+    let config_yaml = take_text(CONFIG_FILE)?;
+    let mut terminations = Vec::with_capacity(manifest.terminations.len());
+    for term in &manifest.terminations {
+        let content = match term.file.as_str() {
+            MANIFEST_FILE => manifest_yaml.clone(),
+            CONFIG_FILE => config_yaml.clone(),
+            name => take_text(name)?,
+        };
+        terminations.push(TerminationSource {
+            file: term.file.clone(),
+            content,
+        });
+    }
+    Ok((
+        manifest,
+        ConfigSnapshot {
+            manifest_yaml,
+            config_yaml,
+            terminations,
+        },
+    ))
 }

@@ -19,14 +19,12 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
 mod export_commands;
-#[cfg(windows)]
 mod shared_buffer;
 
 pub struct AppState {
     pub config_store: Arc<ConfigStore>,
     pub host: Arc<DesktopHost>,
     export_picker: tauri::async_runtime::Mutex<()>,
-    #[cfg(windows)]
     shared_frames: shared_buffer::SharedFrameBuffers,
     mutation_gate: Arc<Mutex<()>>,
     shutdown_in_progress: AtomicBool,
@@ -102,7 +100,6 @@ impl AppState {
             config_store,
             host,
             export_picker: tauri::async_runtime::Mutex::new(()),
-            #[cfg(windows)]
             shared_frames: shared_buffer::SharedFrameBuffers::default(),
             mutation_gate,
             shutdown_in_progress: AtomicBool::new(false),
@@ -123,16 +120,8 @@ fn resolve_data_root(app: &tauri::App) -> Result<PathBuf, DesktopError> {
 }
 
 fn resolve_worker_binary(app: &tauri::App) -> PathBuf {
-    let exe_name = if cfg!(windows) {
-        "gachasimulate-worker.exe"
-    } else {
-        "gachasimulate-worker"
-    };
-    let triple_name = if cfg!(windows) {
-        "gachasimulate-worker-x86_64-pc-windows-msvc.exe"
-    } else {
-        "gachasimulate-worker"
-    };
+    let exe_name = "gachasimulate-worker.exe";
+    let triple_name = "gachasimulate-worker-x86_64-pc-windows-msvc.exe";
     if let Ok(current) = std::env::current_exe() {
         if let Some(dir) = current.parent() {
             for candidate in [dir.join(exe_name), dir.join(triple_name)] {
@@ -404,7 +393,6 @@ pub fn run() {
                     {
                         eprintln!("[gachasimulate-tauri] Shutdown task failed: {error}");
                     }
-                    #[cfg(windows)]
                     let _ = export_commands::release_inactive_buffers(
                         window_handle.app_handle(),
                         &state,

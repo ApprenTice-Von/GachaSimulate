@@ -44,8 +44,8 @@ pub(crate) struct Scratch {
 impl Scratch {
     pub(crate) fn new(program: &CompiledProgram) -> Self {
         Self {
-            inventory: vec![0; program.items.len()],
-            once_fired: vec![false; program.rules.len()],
+            inventory: vec![0; program.items().len()],
+            once_fired: vec![false; program.rules().len()],
             frames: Vec::new(),
             collected_actions: Vec::new(),
         }
@@ -94,15 +94,15 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn execute(mut self) -> Result<ResultRecord, SimulationError> {
-        self.execute_actions(self.program.initial)?;
+        self.execute_actions(self.program.initial())?;
         while !self.stop {
-            self.execute_actions(self.program.every_draw)?;
+            self.execute_actions(self.program.every_draw())?;
             if self.stop {
                 break;
             }
             let actions = self.draw(self.pool);
             self.execute_actions(actions)?;
-            for (index, rule) in self.program.rules.iter().enumerate() {
+            for (index, rule) in self.program.rules().iter().enumerate() {
                 if self.stop {
                     break;
                 }
@@ -119,12 +119,12 @@ impl Run<'_> {
                     }
                 }
             }
-            if !self.stop && self.matches(self.program.termination_condition)? {
+            if !self.stop && self.matches(self.program.termination_condition())? {
                 self.execute_collected()?;
             }
         }
 
-        let value = self.scratch.inventory[self.program.result_item as usize];
+        let value = self.scratch.inventory[self.program.result_item() as usize];
         Ok(ResultRecord {
             value: u64::try_from(value).map_err(|_| SimulationError::NegativeResultItem {
                 run_index: self.run_index,
@@ -150,9 +150,9 @@ impl Run<'_> {
     }
 
     fn draw(&mut self, pool: u32) -> ActionRange {
-        let entries = self.program.pools[pool as usize]
+        let entries = self.program.pools()[pool as usize]
             .entries
-            .get(&self.program.pool_entries)
+            .get(self.program.pool_entries())
             .expect("validated pool entry range");
         entries[self.rng.entry_index(entries)].actions
     }
@@ -167,7 +167,7 @@ impl Run<'_> {
     fn collect_condition_actions(&mut self, condition: u32) -> Result<bool, SimulationError> {
         self.step()?;
         let start = self.scratch.collected_actions.len();
-        let matched = match self.program.condition_nodes[condition as usize] {
+        let matched = match self.program.condition_nodes()[condition as usize] {
             ConditionNode::Check {
                 item,
                 op,
@@ -197,7 +197,7 @@ impl Run<'_> {
                     self.scratch.collected_actions.push(actions);
                 }
                 let children = children
-                    .get(&self.program.condition_children)
+                    .get(self.program.condition_children())
                     .expect("validated condition child range");
                 // AND stops on false, OR on true.
                 let short_circuit = op == LogicOp::Or;
@@ -242,7 +242,7 @@ impl Run<'_> {
     }
 
     fn enqueue_resolve(&mut self, item: usize) -> Result<(), SimulationError> {
-        if let Some(resolve) = self.program.item_resolves[item] {
+        if let Some(resolve) = self.program.item_resolves()[item] {
             let surplus = i128::from(self.scratch.inventory[item]) - i128::from(resolve.retain);
             if surplus > 0 {
                 let batches = surplus as u64 / resolve.reduce_per_batch;
@@ -277,7 +277,7 @@ impl Run<'_> {
                 run_index: self.run_index,
                 item,
             };
-            match self.program.actions[index] {
+            match self.program.actions()[index] {
                 Action::AddItem { item, amount } => {
                     let inventory = &mut self.scratch.inventory[item as usize];
                     *inventory = inventory

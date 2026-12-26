@@ -11,8 +11,10 @@ use gachasimulate_cli::{
     load_package_zip_snapshot, paths_refer_to_same_file, read_bounded_archive,
 };
 use gachasimulate_config::compile_snapshot;
-use gachasimulate_gsr::{analyze_gsr_file_with_json, GsrFileWriter, GsrHeaderMeta};
-use gachasimulate_runtime::{simulate_to_writer, CancelToken, SimulationOptions};
+use gachasimulate_engine::{
+    analyze_gsr_file_with_json, simulate_to_writer, CancelToken, GsrFileWriter, GsrHeaderMeta,
+    SimulationOptions,
+};
 
 fn main() -> ExitCode {
     match run(env::args().skip(1).collect()) {
@@ -113,8 +115,6 @@ fn run_simulate(args: &[String]) -> Result<(), String> {
         total_runs: runs,
         seed,
         threads,
-        chunk_size: None,
-        max_in_flight_chunks: None,
     };
     let meta = GsrHeaderMeta::from_program(&program, &options)
         .map_err(|error| format!("header metadata error: {error}"))?;

@@ -104,7 +104,7 @@ pub struct ItemResolve {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CompiledProgram {
+pub struct CompiledProgramParts {
     pub result_item: u32,
     pub items: Vec<ConfigItem>,
     /// Unique, non-empty reasons in ascending UTF-8 byte order.
@@ -119,6 +119,79 @@ pub struct CompiledProgram {
     pub initial: ActionRange,
     pub every_draw: ActionRange,
     pub termination_condition: u32,
+}
+
+/// An invariant-validated, immutable compiled simulation program.
+///
+/// Construction is only possible through [`CompiledProgram::try_from_parts`],
+/// guaranteeing arena bounds, identifier validity, threshold monotonicity, and
+/// acyclic condition depth before execution.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledProgram(CompiledProgramParts);
+
+impl CompiledProgram {
+    /// Validates all structural invariants and constructs a `CompiledProgram`.
+    pub fn try_from_parts(parts: CompiledProgramParts) -> Result<Self, ProgramInvariantError> {
+        parts.validate_invariants()?;
+        Ok(Self(parts))
+    }
+
+    /// Consumes the program and returns its mutable underlying parts.
+    pub fn into_parts(self) -> CompiledProgramParts {
+        self.0
+    }
+
+    pub fn result_item(&self) -> u32 {
+        self.0.result_item
+    }
+
+    pub fn items(&self) -> &[ConfigItem] {
+        &self.0.items
+    }
+
+    pub fn reasons(&self) -> &[String] {
+        &self.0.reasons
+    }
+
+    pub fn actions(&self) -> &[Action] {
+        &self.0.actions
+    }
+
+    pub fn pools(&self) -> &[Pool] {
+        &self.0.pools
+    }
+
+    pub fn pool_entries(&self) -> &[PoolEntry] {
+        &self.0.pool_entries
+    }
+
+    pub fn rules(&self) -> &[Rule] {
+        &self.0.rules
+    }
+
+    pub fn condition_nodes(&self) -> &[ConditionNode] {
+        &self.0.condition_nodes
+    }
+
+    pub fn condition_children(&self) -> &[u32] {
+        &self.0.condition_children
+    }
+
+    pub fn item_resolves(&self) -> &[Option<ItemResolve>] {
+        &self.0.item_resolves
+    }
+
+    pub fn initial(&self) -> ActionRange {
+        self.0.initial
+    }
+
+    pub fn every_draw(&self) -> ActionRange {
+        self.0.every_draw
+    }
+
+    pub fn termination_condition(&self) -> u32 {
+        self.0.termination_condition
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -164,10 +237,10 @@ fn validate_ids<'a>(
     Ok(())
 }
 
-impl CompiledProgram {
-    /// Checks arena structure and references before execution. The compiler
-    /// proves the source-level rules for repeat exits, termination paths, and
-    /// synchronous pool/resolver calls.
+impl CompiledProgramParts {
+    /// Checks arena structure and references before constructing a
+    /// [`CompiledProgram`]. The compiler proves the source-level rules for
+    /// repeat exits, termination paths, and synchronous pool/resolver calls.
     pub fn validate_invariants(&self) -> Result<(), ProgramInvariantError> {
         if self.items.is_empty() {
             return Err(field("items", "must be non-empty"));

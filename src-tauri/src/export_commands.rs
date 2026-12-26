@@ -73,7 +73,6 @@ async fn post_video_buffer(
     if !state.host.export.video_frame_buffer_needed(task_id)? {
         return Ok(());
     }
-    #[cfg(windows)]
     let posted = {
         let host = state.host.clone();
         // SAFETY: only the application's main page receives this mapping.
@@ -89,11 +88,6 @@ async fn post_video_buffer(
                 )
                 .await
         }
-    };
-    #[cfg(not(windows))]
-    let posted = {
-        let _ = window;
-        Err(DesktopError::not_implemented())
     };
     if let Err(error) = posted {
         let host = state.host.clone();
@@ -111,23 +105,15 @@ pub(super) async fn push_export_video_frame(
     state: State<'_, AppState>,
     request: PushExportVideoFrameRequest,
 ) -> Result<ExportFrameAck, DesktopError> {
-    #[cfg(windows)]
-    {
-        let frame = state.shared_frames.get(&request.task_id)?;
-        let task_id = request.task_id.clone();
-        with_buffer_release(&window, &state, &task_id, move |host| {
-            frame.read_slice(request.byte_length as usize, |rgba| {
-                host.export
-                    .push_video_frame(&request.task_id, request.frame_index, rgba)
-            })?
-        })
-        .await
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (window, state, request);
-        Err(DesktopError::not_implemented())
-    }
+    let frame = state.shared_frames.get(&request.task_id)?;
+    let task_id = request.task_id.clone();
+    with_buffer_release(&window, &state, &task_id, move |host| {
+        frame.read_slice(request.byte_length as usize, |rgba| {
+            host.export
+                .push_video_frame(&request.task_id, request.frame_index, rgba)
+        })?
+    })
+    .await
 }
 
 #[tauri::command]
@@ -230,7 +216,6 @@ async fn with_buffer_release<T: Send + 'static>(
 ) -> Result<T, DesktopError> {
     let host = state.host.clone();
     let result = run_blocking(move || operation(host)).await;
-    #[cfg(windows)]
     if state.host.export.can_release_video_buffer(task_id) {
         let closed = state
             .shared_frames
@@ -240,12 +225,9 @@ async fn with_buffer_release<T: Send + 'static>(
             closed?;
         }
     }
-    #[cfg(not(windows))]
-    let _ = (window, task_id);
     result
 }
 
-#[cfg(windows)]
 pub(super) async fn release_inactive_buffers(
     app: &tauri::AppHandle,
     state: &AppState,

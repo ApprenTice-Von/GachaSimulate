@@ -421,7 +421,7 @@ fn desktop_host_fresh_install_e2e_covers_config_store_simulation_and_cancel() {
     let large_gsr = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("gachasimulate-gsr/fixtures/large-total-9007199254740993.gsr");
+        .join("gachasimulate-engine/fixtures/large-total-9007199254740993.gsr");
     let large_candidate = restarted_host
         .results
         .select_gsr_result(Some(&large_gsr))

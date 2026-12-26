@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gachasimulate_config::is_sha256;
 use gachasimulate_desktop_contract::{DesktopError, DesktopErrorCode};
 use serde::{Deserialize, Serialize};
 
@@ -187,13 +188,6 @@ impl Storage {
             Err(error) => Err(io_error(&self.staging, error)),
         }
     }
-}
-
-fn is_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), DesktopError> {

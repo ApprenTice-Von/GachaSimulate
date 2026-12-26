@@ -9,8 +9,7 @@ use std::{
 
 use gachasimulate_config::compile_snapshot;
 use gachasimulate_desktop_contract::{SimulationStage, WorkerSimulationEvent, WorkerSimulationJob};
-use gachasimulate_gsr::{analyze_gsr_file_with_json, GsrFileWriter};
-use gachasimulate_runtime::simulate_to_writer;
+use gachasimulate_engine::{analyze_gsr_file_with_json, simulate_to_writer, GsrFileWriter};
 use gachasimulate_types::{
     CancelToken, GsrError, GsrHeaderMeta, GsrWriteSummary, ResultChunk, ResultChunkWriter,
 };

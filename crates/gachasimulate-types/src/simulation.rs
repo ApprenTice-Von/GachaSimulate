@@ -15,11 +15,6 @@ pub struct SimulationOptions {
     pub total_runs: u64,
     pub seed: i64,
     pub threads: usize,
-    /// None lets the scheduler choose a chunk size.
-    pub chunk_size: Option<u64>,
-    /// Bounds the total number of chunks computing or waiting to be written.
-    /// None lets the scheduler choose the window.
-    pub max_in_flight_chunks: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

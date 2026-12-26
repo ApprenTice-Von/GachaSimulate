@@ -36,7 +36,7 @@ try {
     throw "Installed FFmpeg reports unexpected version: $FfmpegVersion"
   }
 
-  $LargeFixture = Join-Path $ProjectRoot 'crates/gachasimulate-gsr/fixtures/large-total-9007199254740993.gsr'
+  $LargeFixture = Join-Path $ProjectRoot 'crates/gachasimulate-engine/fixtures/large-total-9007199254740993.gsr'
   $AnalysisJson = & $WorkerExe analyze --input $LargeFixture
   if ($LASTEXITCODE -ne 0) {
     throw "Installed worker analyze failed with exit code $LASTEXITCODE"

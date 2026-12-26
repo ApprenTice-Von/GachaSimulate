@@ -3,11 +3,14 @@ name = "gachasimulate-config"
 version.workspace = true
 edition.workspace = true
 
+[features]
+zip = ["dep:zip"]
+
 [dependencies]
 gachasimulate-types.workspace = true
 granit-parser = { version = "2.0.0", default-features = false, features = ["error_messages"] }
-num-bigint = "0.4.6"
 serde_json.workspace = true
+zip = { workspace = true, optional = true }
 
 [dev-dependencies]
 gachasimulate-types = { workspace = true, features = ["fixtures"] }

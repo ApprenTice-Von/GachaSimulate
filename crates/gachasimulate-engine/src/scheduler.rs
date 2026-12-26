@@ -35,22 +35,31 @@ pub fn simulate_to_writer<W: ResultChunkWriter, F: FnMut(SimulationProgress) + S
     program: &CompiledProgram,
     options: &SimulationOptions,
     cancel: &CancelToken,
+    writer: W,
+    on_progress: F,
+) -> Result<GsrWriteSummary, SimulationError> {
+    let batch = Batch::new(program, options, cancel)?;
+    run_batch(batch, writer, on_progress)
+}
+
+fn run_batch<W: ResultChunkWriter, F: FnMut(SimulationProgress) + Send>(
+    batch: Batch<'_>,
     mut writer: W,
     mut on_progress: F,
 ) -> Result<GsrWriteSummary, SimulationError> {
-    program.validate_invariants()?;
-    let batch = Batch::new(program, options, cancel)?;
-    if *writer.metadata() != GsrHeaderMeta::from_program(program, options)? {
+    if *writer.metadata() != GsrHeaderMeta::from_program(batch.program, batch.options)? {
         return Err(SimulationError::HeaderMismatch);
     }
-    check_cancelled(cancel)?;
+    check_cancelled(batch.cancel)?;
 
+    let total_runs = batch.options.total_runs;
+    let cancel = batch.cancel;
     let mut write = |chunk: &ResultChunk| {
         check_cancelled(cancel)?;
         writer.write_chunk(chunk)?;
         on_progress(SimulationProgress {
             completed_runs: chunk.start_run + chunk.records.len() as u64,
-            total_runs: options.total_runs,
+            total_runs,
         });
         check_cancelled(cancel)
     };
@@ -61,7 +70,7 @@ pub fn simulate_to_writer<W: ResultChunkWriter, F: FnMut(SimulationProgress) + S
             batch.compute_chunk(start, scratch, control)
         })
     };
-    check_cancelled(cancel)?;
+    check_cancelled(batch.cancel)?;
     result?;
     Ok(writer.finish()?)
 }
@@ -95,6 +104,16 @@ impl<'a> Batch<'a> {
         options: &'a SimulationOptions,
         cancel: &'a CancelToken,
     ) -> Result<Self, SimulationError> {
+        Self::build(program, options, cancel, None, None)
+    }
+
+    fn build(
+        program: &'a CompiledProgram,
+        options: &'a SimulationOptions,
+        cancel: &'a CancelToken,
+        chunk_size: Option<u64>,
+        max_in_flight_chunks: Option<usize>,
+    ) -> Result<Self, SimulationError> {
         if !(1..=MAX_RUNS).contains(&options.total_runs) {
             return Err(invalid_options(format!(
                 "total_runs must be in 1..={MAX_RUNS}"
@@ -106,7 +125,7 @@ impl<'a> Batch<'a> {
             )));
         }
         let max_chunk_size = MAX_CHUNK_RECORDS as u64;
-        let chunk_size = options.chunk_size.unwrap_or_else(|| {
+        let chunk_size = chunk_size.unwrap_or_else(|| {
             let target_chunks = if options.threads == 1 {
                 1
             } else {
@@ -122,9 +141,8 @@ impl<'a> Batch<'a> {
                 "chunk_size must be in 1..={max_chunk_size}"
             )));
         }
-        let window_size = options
-            .max_in_flight_chunks
-            .unwrap_or_else(|| options.threads.saturating_mul(2).max(2));
+        let window_size =
+            max_in_flight_chunks.unwrap_or_else(|| options.threads.saturating_mul(2).max(2));
         if window_size == 0 {
             return Err(invalid_options("max_in_flight_chunks must be positive"));
         }
@@ -336,9 +354,14 @@ impl Drop for AbortOnExit<'_> {
 mod tests {
     use std::{sync::mpsc, time::Instant};
 
-    use gachasimulate_types::fixtures::deterministic_program;
+    use gachasimulate_types::{
+        fixtures::{deterministic_program, MemoryChunkWriter},
+        Action, ActionRange, Comparison, ConditionNode, GsrError, LogicOp, PoolEntry, ResultRecord,
+        Rule, RuleMode,
+    };
 
     use super::*;
+    use crate::run_single_deterministic;
 
     const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -347,8 +370,354 @@ mod tests {
             total_runs: 20,
             seed: 0,
             threads: 8,
-            chunk_size: Some(1),
-            max_in_flight_chunks: Some(3),
+        }
+    }
+
+    fn simulate_with_schedule<W: ResultChunkWriter, F: FnMut(SimulationProgress) + Send>(
+        program: &CompiledProgram,
+        options: &SimulationOptions,
+        cancel: &CancelToken,
+        writer: W,
+        on_progress: F,
+        chunk_size: Option<u64>,
+        max_in_flight_chunks: Option<usize>,
+    ) -> Result<GsrWriteSummary, SimulationError> {
+        let batch = Batch::build(program, options, cancel, chunk_size, max_in_flight_chunks)?;
+        run_batch(batch, writer, on_progress)
+    }
+
+    fn random_program() -> CompiledProgram {
+        let mut parts = deterministic_program().into_parts();
+        parts.initial = ActionRange::EMPTY;
+        parts.reasons.push("other".into());
+        parts.actions.extend([
+            Action::AddItem { item: 0, amount: 4 },
+            Action::AddItem { item: 0, amount: 2 },
+            Action::Terminate { reason: 1 },
+        ]);
+        parts.pool_entries[0].threshold = 0.5;
+        parts.pool_entries.push(PoolEntry {
+            threshold: 1.0,
+            actions: ActionRange::new(4, 1),
+        });
+        parts.pools[0].entries.count = 2;
+        parts.condition_nodes = vec![
+            ConditionNode::Check {
+                item: 0,
+                op: Comparison::Eq,
+                value: 8,
+                actions: ActionRange::new(3, 1),
+            },
+            ConditionNode::Check {
+                item: 0,
+                op: Comparison::Gt,
+                value: 8,
+                actions: ActionRange::new(6, 1),
+            },
+            ConditionNode::Logic {
+                op: LogicOp::Or,
+                children: ActionRange::new(0, 2),
+                actions: ActionRange::EMPTY,
+            },
+            ConditionNode::Check {
+                item: 0,
+                op: Comparison::Ge,
+                value: 1,
+                actions: ActionRange::new(5, 1),
+            },
+        ];
+        parts.condition_children = vec![0, 1];
+        parts.termination_condition = 2;
+        parts.rules.push(Rule {
+            id: "bonus".into(),
+            mode: RuleMode::Once,
+            condition: 3,
+        });
+        CompiledProgram::try_from_parts(parts).unwrap()
+    }
+
+    fn collect_batch(
+        program: &CompiledProgram,
+        options: &SimulationOptions,
+        chunk_size: Option<u64>,
+        max_in_flight_chunks: Option<usize>,
+        expected_chunk_size: u64,
+    ) -> Vec<ResultRecord> {
+        let meta = GsrHeaderMeta::from_program(program, options).unwrap();
+        let mut chunks = Vec::new();
+        let writer = MemoryChunkWriter::new(&meta, &mut chunks);
+        let mut progress = Vec::new();
+        let summary = simulate_with_schedule(
+            program,
+            options,
+            &CancelToken::new(),
+            writer,
+            |update| progress.push(update),
+            chunk_size,
+            max_in_flight_chunks,
+        )
+        .unwrap();
+        assert_eq!(summary.total_runs, options.total_runs);
+        assert_eq!(
+            summary.chunks_written,
+            options.total_runs.div_ceil(expected_chunk_size)
+        );
+        assert_eq!(progress.len() as u64, summary.chunks_written);
+        assert_eq!(chunks.len(), progress.len());
+
+        let mut all_records = Vec::new();
+        for (chunk, update) in chunks.into_iter().zip(progress) {
+            assert_eq!(chunk.start_run, all_records.len() as u64);
+            assert_eq!(
+                chunk.records.len() as u64,
+                expected_chunk_size.min(options.total_runs - chunk.start_run)
+            );
+            all_records.extend(chunk.records);
+            assert_eq!(
+                update,
+                SimulationProgress {
+                    completed_runs: all_records.len() as u64,
+                    total_runs: options.total_runs,
+                }
+            );
+        }
+        assert_eq!(
+            summary.total_result,
+            all_records.iter().map(|record| record.value).sum::<u64>()
+        );
+        all_records
+    }
+
+    #[derive(Default)]
+    struct WriterCalls {
+        starts: Vec<u64>,
+        finished: bool,
+    }
+
+    struct ObservedWriter<'a> {
+        meta: GsrHeaderMeta,
+        calls: &'a mut WriterCalls,
+        fail_at: Option<u64>,
+    }
+
+    impl ResultChunkWriter for ObservedWriter<'_> {
+        fn metadata(&self) -> &GsrHeaderMeta {
+            &self.meta
+        }
+
+        fn write_chunk(&mut self, chunk: &ResultChunk) -> Result<(), GsrError> {
+            self.calls.starts.push(chunk.start_run);
+            if self.fail_at == Some(chunk.start_run) {
+                return Err(GsrError::Io(std::io::Error::other(
+                    "injected write failure",
+                )));
+            }
+            Ok(())
+        }
+
+        fn finish(self) -> Result<GsrWriteSummary, GsrError> {
+            self.calls.finished = true;
+            Ok(GsrWriteSummary {
+                total_runs: self.meta.total_runs,
+                total_result: 0,
+                chunks_written: self.calls.starts.len() as u64,
+                file_size: 0,
+            })
+        }
+    }
+
+    #[test]
+    fn records_are_ordered_and_stable_across_schedules_and_prefixes() {
+        let program = random_program();
+        let mut options = SimulationOptions {
+            total_runs: 19,
+            seed: -5,
+            threads: 4,
+        };
+        let mut expected: Vec<_> = (0..257)
+            .rev()
+            .map(|index| run_single_deterministic(&program, options.seed, index).unwrap())
+            .collect();
+        expected.reverse();
+        assert!(expected.iter().any(|record| record.reason_index == 0));
+        assert!(expected.iter().any(|record| record.reason_index == 1));
+
+        for threads in [1, 4, 8] {
+            for chunk_size in [1, 3, 17, 100] {
+                for max_in_flight in [None, Some(3)] {
+                    options.threads = threads;
+                    options.total_runs = 113;
+                    assert_eq!(
+                        collect_batch(
+                            &program,
+                            &options,
+                            Some(chunk_size),
+                            max_in_flight,
+                            chunk_size
+                        ),
+                        expected[..113]
+                    );
+                    options.total_runs = 257;
+                    assert_eq!(
+                        collect_batch(
+                            &program,
+                            &options,
+                            Some(chunk_size),
+                            max_in_flight,
+                            chunk_size
+                        ),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_slot_windows_and_invalid_schedule_overrides() {
+        let program = deterministic_program();
+        let options = SimulationOptions {
+            total_runs: 19,
+            seed: -5,
+            threads: MAX_THREADS,
+        };
+        assert_eq!(
+            collect_batch(&program, &options, Some(1), Some(1), 1).len() as u64,
+            options.total_runs
+        );
+        let cancel = CancelToken::new();
+        for (chunk_size, max_in_flight) in [
+            (Some(0), None),
+            (Some(MAX_CHUNK_RECORDS as u64 + 1), None),
+            (None, Some(0)),
+        ] {
+            assert!(matches!(
+                Batch::build(&program, &options, &cancel, chunk_size, max_in_flight),
+                Err(SimulationError::InvalidOptions { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn cancellation_from_progress_stops_after_the_accepted_chunk() {
+        let program = deterministic_program();
+        for threads in [1, 4] {
+            for (total_runs, cancel_after, expected_starts) in
+                [(19, 3, vec![0]), (4, 4, vec![0, 3])]
+            {
+                let options = SimulationOptions {
+                    threads,
+                    total_runs,
+                    seed: -5,
+                };
+                let mut calls = WriterCalls::default();
+                let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
+                let writer = ObservedWriter {
+                    meta,
+                    calls: &mut calls,
+                    fail_at: None,
+                };
+                let cancel = CancelToken::new();
+                let start = Instant::now();
+                let error = simulate_with_schedule(
+                    &program,
+                    &options,
+                    &cancel,
+                    writer,
+                    |update| {
+                        if update.completed_runs == cancel_after {
+                            cancel.cancel();
+                        }
+                    },
+                    Some(3),
+                    Some(2),
+                )
+                .unwrap_err();
+                assert!(matches!(error, SimulationError::Cancelled));
+                assert!(start.elapsed() < TIMEOUT);
+                assert_eq!(calls.starts, expected_starts);
+                assert!(!calls.finished);
+            }
+        }
+    }
+
+    #[test]
+    fn writer_failure_aborts_without_finishing_or_reporting_the_failed_chunk() {
+        let program = deterministic_program();
+        for threads in [1, 4] {
+            let options = SimulationOptions {
+                total_runs: 19,
+                seed: -5,
+                threads,
+            };
+            let mut calls = WriterCalls::default();
+            let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
+            let writer = ObservedWriter {
+                meta,
+                calls: &mut calls,
+                fail_at: Some(3),
+            };
+            let mut progress = Vec::new();
+            let error = simulate_with_schedule(
+                &program,
+                &options,
+                &CancelToken::new(),
+                writer,
+                |update| progress.push(update.completed_runs),
+                Some(3),
+                Some(2),
+            )
+            .unwrap_err();
+            assert!(matches!(error, SimulationError::Writer(GsrError::Io(error))
+                if error.to_string() == "injected write failure"));
+            assert_eq!(calls.starts, [0, 3]);
+            assert_eq!(progress, [3]);
+            assert!(!calls.finished);
+        }
+    }
+
+    #[test]
+    fn failed_run_preserves_only_whole_preceding_chunks_and_skips_finish() {
+        let mut parts = random_program().into_parts();
+        // Selecting the lower interval now overflows.
+        parts.actions[2] = Action::AddItem {
+            item: 0,
+            amount: i64::MAX,
+        };
+        let program = CompiledProgram::try_from_parts(parts).unwrap();
+        let first_error = (0..100)
+            .find(|&index| run_single_deterministic(&program, 0, index).is_err())
+            .unwrap();
+        assert!(first_error > 0);
+        for threads in [1, 4] {
+            let options = SimulationOptions {
+                threads,
+                total_runs: 100,
+                seed: 0,
+            };
+            let mut calls = WriterCalls::default();
+            let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
+            let writer = ObservedWriter {
+                meta,
+                calls: &mut calls,
+                fail_at: None,
+            };
+            let error = simulate_with_schedule(
+                &program,
+                &options,
+                &CancelToken::new(),
+                writer,
+                |_| {},
+                Some(1),
+                Some(2),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, SimulationError::InventoryOverflow { run_index, item: 0 }
+                if run_index == first_error)
+            );
+            assert_eq!(calls.starts, (0..first_error).collect::<Vec<_>>());
+            assert!(!calls.finished);
         }
     }
 
@@ -365,8 +734,6 @@ mod tests {
             let options = SimulationOptions {
                 total_runs,
                 threads,
-                chunk_size: None,
-                max_in_flight_chunks: None,
                 ..options()
             };
             let batch = Batch::new(&program, &options, &cancel).unwrap();
@@ -387,11 +754,10 @@ mod tests {
         let options = SimulationOptions {
             total_runs: 100,
             threads: 16,
-            chunk_size: None,
             ..options()
         };
         let cancel = CancelToken::new();
-        let batch = Batch::new(&program, &options, &cancel).unwrap();
+        let batch = Batch::build(&program, &options, &cancel, None, Some(3)).unwrap();
         assert_eq!(batch.chunk_size, 4);
         assert_eq!(batch.workers, 3);
         let (event, events) = mpsc::channel();
@@ -459,7 +825,7 @@ mod tests {
         let program = deterministic_program();
         let options = options();
         let cancel = CancelToken::new();
-        let batch = Batch::new(&program, &options, &cancel).unwrap();
+        let batch = Batch::build(&program, &options, &cancel, Some(1), Some(3)).unwrap();
         let error = batch
             .run_parallel(
                 |_| panic!("no chunks precede the first error"),
@@ -490,7 +856,7 @@ mod tests {
         let program = deterministic_program();
         let options = options();
         let cancel = CancelToken::new();
-        let batch = Batch::new(&program, &options, &cancel).unwrap();
+        let batch = Batch::build(&program, &options, &cancel, Some(1), Some(3)).unwrap();
         let (started, ready_to_cancel) = mpsc::channel();
         let (finished, result) = mpsc::channel();
 
@@ -531,8 +897,6 @@ mod tests {
                 total_runs: 100_000,
                 seed: 0,
                 threads,
-                chunk_size: None,
-                max_in_flight_chunks: None,
             };
             assert!(matches!(
                 Batch::new(&program, &options, &cancel),

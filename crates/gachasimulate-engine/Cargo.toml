@@ -1,5 +1,5 @@
 [package]
-name = "gachasimulate-runtime"
+name = "gachasimulate-engine"
 version.workspace = true
 edition.workspace = true
 

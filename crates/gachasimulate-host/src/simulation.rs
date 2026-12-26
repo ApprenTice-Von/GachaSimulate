@@ -17,8 +17,8 @@ use gachasimulate_desktop_contract::{
     SimulationTaskSnapshot, SimulationTaskStateMachine, WorkerSimulationEvent, WorkerSimulationJob,
     WorkerSimulationOptions,
 };
-use gachasimulate_gsr::{GsrReader, GSR_TRAILER_BYTES};
-use gachasimulate_types::{MAX_CHUNK_RECORDS, MAX_GSR_FILE_BYTES};
+use gachasimulate_engine::GsrReader;
+use gachasimulate_types::{GSR_TRAILER_BYTES, MAX_CHUNK_RECORDS, MAX_GSR_FILE_BYTES};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -302,8 +302,6 @@ impl SimulationInner {
                     total_runs: request.total_runs,
                     seed: request.seed,
                     threads: request.threads,
-                    chunk_size: None,
-                    max_in_flight_chunks: None,
                 },
                 temp_output_path: path_text,
             },

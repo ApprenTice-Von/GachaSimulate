@@ -116,7 +116,6 @@ pub(super) fn remove_partial_file(path: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(windows)]
 fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
 
@@ -135,11 +134,6 @@ fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
     } else {
         Ok(())
     }
-}
-
-#[cfg(not(windows))]
-fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to)
 }
 
 fn extension(format: ExportFormat) -> &'static str {

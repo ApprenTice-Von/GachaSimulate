@@ -1,4 +1,4 @@
-use gachasimulate_gsr::{
+use gachasimulate_engine::{
     analyze_gsr_file, analyze_gsr_reader, GsrError, GsrReader, GSR_CHUNK_HEADER_BYTES,
     GSR_HEADER_BYTES, GSR_RECORD_BYTES, GSR_TRAILER_BYTES, MAX_CHUNK_RECORDS, MAX_REASONS,
     MAX_RUNS, MAX_STRING_BYTES,

@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use crate::yaml::{self, mapping, Mapping, Value};
-use crate::{CompileDiagnostic, CompileError, ConfigItem, ConfigManifest, ConfigTermination};
+use crate::{
+    is_identifier, CompileDiagnostic, CompileError, ConfigItem, ConfigManifest, ConfigTermination,
+};
 
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
@@ -10,21 +12,6 @@ pub(crate) fn diagnostic(path: &str, message: impl Into<String>) -> CompileDiagn
         path: path.into(),
         message: message.into(),
     }
-}
-
-pub(crate) fn is_identifier(id: &str) -> bool {
-    let mut bytes = id.bytes();
-    matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-// Repository and manifest validation use the same trimmed-string test as JS.
-pub(crate) fn trim(text: &str) -> &str {
-    text.trim_matches(is_js_whitespace)
-}
-
-pub(crate) fn is_js_whitespace(ch: char) -> bool {
-    (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}'
 }
 
 pub(crate) fn list<'a>(
@@ -134,7 +121,7 @@ fn config_manifest(value: Value<'_>) -> Result<ConfigManifest, CompileDiagnostic
     let name = manifest
         .get("name")
         .string()
-        .filter(|name| !trim(name).is_empty())
+        .filter(|name| !name.trim().is_empty())
         .ok_or_else(|| diagnostic("manifest.name", "must be a non-empty string"))?;
     let description = manifest
         .get("description")
@@ -160,7 +147,7 @@ fn config_manifest(value: Value<'_>) -> Result<ConfigManifest, CompileDiagnostic
             let name = term
                 .get("name")
                 .string()
-                .filter(|name| !trim(name).is_empty())
+                .filter(|name| !name.trim().is_empty())
                 .ok_or_else(|| diagnostic(&format!("{path}.name"), "must be a non-empty string"))?;
             Ok(ConfigTermination {
                 file: file.into(),

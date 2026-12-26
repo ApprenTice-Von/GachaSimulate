@@ -23,9 +23,9 @@ use gachasimulate_types::fixtures::config_package;
 use tempfile::{tempdir, TempDir};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_gachasimulate-worker");
-const KNOWN: &[u8] = include_bytes!("../../gachasimulate-gsr/fixtures/known-results.gsr");
+const KNOWN: &[u8] = include_bytes!("../../gachasimulate-engine/fixtures/known-results.gsr");
 const LARGE: &[u8] =
-    include_bytes!("../../gachasimulate-gsr/fixtures/large-total-9007199254740993.gsr");
+    include_bytes!("../../gachasimulate-engine/fixtures/large-total-9007199254740993.gsr");
 const WAIT: Duration = Duration::from_secs(15);
 
 struct FixtureProvider;
@@ -682,8 +682,6 @@ fn worker_reports_real_output_errors_and_treats_stdin_eof_as_cancellation() {
             total_runs: 3,
             seed: -5,
             threads: 1,
-            chunk_size: None,
-            max_in_flight_chunks: None,
         },
         temp_output_path: directory_target.to_str().unwrap().to_owned(),
     };

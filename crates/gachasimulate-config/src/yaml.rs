@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use granit_parser::{ErrorKind, Event, Options, Parser, ScalarStyle, Tag};
-use num_bigint::BigUint;
 
 use crate::source::diagnostic;
 use crate::{CompileDiagnostic, YAML_TEXT_LIMIT};
@@ -36,7 +35,6 @@ impl Kind {
 
 enum Scalar {
     Null,
-    Bool(bool),
     Integer(String),
     Float(String),
     String(String),
@@ -216,7 +214,7 @@ fn scalar(text: String, style: ScalarStyle, tag: Option<&Tag>) -> Option<Scalar>
     if let Some(tag) = tag {
         return match tag.core_suffix() {
             Some("null") => is_null(&text).then_some(Scalar::Null),
-            Some("bool") => boolean(&text).map(Scalar::Bool),
+            Some("bool") => is_boolean(&text).then_some(Scalar::Other),
             Some("int") => {
                 integer_parts(&text)?;
                 Some(Scalar::Integer(text))
@@ -236,8 +234,8 @@ fn scalar(text: String, style: ScalarStyle, tag: Option<&Tag>) -> Option<Scalar>
     }
     if is_null(&text) {
         Some(Scalar::Null)
-    } else if let Some(value) = boolean(&text) {
-        Some(Scalar::Bool(value))
+    } else if is_boolean(&text) {
+        Some(Scalar::Other)
     } else if integer_parts(&text).is_some() {
         Some(Scalar::Integer(text))
     } else if let Some(value) = float(&text, false) {
@@ -251,12 +249,8 @@ fn is_null(text: &str) -> bool {
     matches!(text, "" | "~" | "null" | "Null" | "NULL")
 }
 
-fn boolean(text: &str) -> Option<bool> {
-    match text {
-        "true" | "True" | "TRUE" => Some(true),
-        "false" | "False" | "FALSE" => Some(false),
-        _ => None,
-    }
+fn is_boolean(text: &str) -> bool {
+    matches!(text, "true" | "True" | "TRUE" | "false" | "False" | "FALSE")
 }
 
 fn digits(text: &str) -> bool {
@@ -356,17 +350,6 @@ impl<'a> Value<'a> {
                     i64::try_from(amount).ok()
                 }
             }
-            Kind::Scalar(Scalar::Float(text)) => {
-                let value: f64 = text.parse().ok()?;
-                if value.is_finite()
-                    && value.fract() == 0.0
-                    && (-9_007_199_254_740_991.0..=9_007_199_254_740_991.0).contains(&value)
-                {
-                    Some(value as i64)
-                } else {
-                    None
-                }
-            }
             _ => None,
         }
     }
@@ -378,17 +361,9 @@ impl<'a> Value<'a> {
                 if radix == 10 {
                     return text.parse().ok();
                 }
-                let body = body.trim_start_matches('0');
-                if body.is_empty() {
-                    return Some(0.0);
-                }
-                if body.len() > 1024usize.div_ceil(radix.ilog2() as usize) {
-                    return Some(f64::INFINITY);
-                }
-                BigUint::parse_bytes(body.as_bytes(), radix)?
-                    .to_str_radix(10)
-                    .parse()
+                u128::from_str_radix(body, radix)
                     .ok()
+                    .map(|value| value as f64)
             }
             Kind::Scalar(Scalar::Float(text)) => text.parse().ok(),
             _ => None,
@@ -401,17 +376,6 @@ impl<'a> Value<'a> {
         };
         Some(ids.iter().map(move |&id| self.document.value(id)))
     }
-
-    fn schema_key(self) -> Option<&'a str> {
-        if let Some(text) = self.string() {
-            return Some(text);
-        }
-        match self.kind()? {
-            Kind::Scalar(Scalar::Bool(true)) => Some("true"),
-            Kind::Scalar(Scalar::Bool(false)) => Some("false"),
-            _ => None,
-        }
-    }
 }
 
 pub(crate) fn mapping<'a>(value: Value<'a>, path: &str) -> Result<Mapping<'a>, CompileDiagnostic> {
@@ -423,7 +387,7 @@ pub(crate) fn mapping<'a>(value: Value<'a>, path: &str) -> Result<Mapping<'a>, C
         let name = value
             .document
             .value(key)
-            .schema_key()
+            .string()
             .ok_or_else(|| diagnostic(path, "mapping keys must be strings"))?;
         if !names.insert(name) {
             return Err(diagnostic(path, format!("duplicate schema field: {name}")));
@@ -439,10 +403,7 @@ impl<'a> Mapping<'a> {
     pub(crate) fn entries(self) -> impl ExactSizeIterator<Item = (&'a str, Value<'a>)> {
         self.pairs.iter().map(move |&(key, value)| {
             (
-                self.document
-                    .value(key)
-                    .schema_key()
-                    .expect("validated key"),
+                self.document.value(key).string().expect("validated key"),
                 self.document.value(value),
             )
         })

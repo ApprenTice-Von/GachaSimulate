@@ -574,8 +574,6 @@ fn worker_job_serializes_the_same_owned_snapshot_and_options() {
         total_runs: 2,
         seed: -42,
         threads: 2,
-        chunk_size: Some(1),
-        max_in_flight_chunks: None,
     };
     let job = WorkerSimulationJob {
         snapshot,
@@ -592,7 +590,7 @@ fn worker_job_serializes_the_same_owned_snapshot_and_options() {
     assert_eq!(value["terminationFile"], job.termination_file);
     assert_eq!(
         value["options"],
-        json!({"totalRuns": 2, "seed": -42, "threads": 2, "chunkSize": 1, "maxInFlightChunks": null})
+        json!({"totalRuns": 2, "seed": -42, "threads": 2})
     );
     let decoded: WorkerSimulationJob = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(decoded, job);

@@ -1,4 +1,5 @@
 use std::{
+    fmt::Write as _,
     fs,
     io::{Cursor, Write},
     path::{Path, PathBuf},
@@ -6,12 +7,26 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use gachasimulate_cli::{
-    load_directory_snapshot, load_package_zip_snapshot, read_bounded_archive, read_dist_index,
-    sha256_hex,
-};
-use gachasimulate_gsr::{analyze_gsr_file, Analysis};
+use gachasimulate_cli::{load_directory_snapshot, load_package_zip_snapshot, read_bounded_archive};
+use gachasimulate_config::{read_repository_index, ConfigRepositoryIndex};
+use gachasimulate_engine::{analyze_gsr_file, Analysis};
+use sha2::{Digest, Sha256};
 use zip::{write::SimpleFileOptions, CompressionMethod, System, ZipWriter};
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn read_dist_index(dist_dir: &Path) -> Result<ConfigRepositoryIndex, String> {
+    let index_text = fs::read_to_string(dist_dir.join("index.json"))
+        .map_err(|error| format!("failed to read index.json: {error}"))?;
+    read_repository_index(&index_text).map_err(|error| format!("index validation failed: {error}"))
+}
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 

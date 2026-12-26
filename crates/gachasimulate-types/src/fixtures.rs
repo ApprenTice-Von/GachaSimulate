@@ -1,16 +1,16 @@
 //! Contract inputs shared by the workspace's crate tests.
 
 use crate::{
-    Action, ActionRange, Comparison, CompiledProgram, ConditionNode, ConfigItem,
-    ConfigPackageBytes, ConfigPackageFile, ConfigRepositoryIndex, ConfigSnapshot, GsrError,
-    GsrHeaderMeta, GsrWriteSummary, Pool, PoolEntry, ResultChunk, ResultChunkWriter, ResultRecord,
+    Action, ActionRange, Comparison, CompiledProgram, CompiledProgramParts, ConditionNode,
+    ConfigItem, ConfigPackageBytes, ConfigRepositoryIndex, ConfigSnapshot, GsrError, GsrHeaderMeta,
+    GsrWriteSummary, Pool, PoolEntry, ResultChunk, ResultChunkWriter, ResultRecord,
     TerminationSource, CONFIG_FILE, MANIFEST_FILE, MAX_CHUNK_RECORDS,
 };
 
 /// Uses the same rules as the example package. Every run ends on the first
 /// draw with score 3 and reason "done", irrespective of seed or run index.
 pub fn deterministic_program() -> CompiledProgram {
-    CompiledProgram {
+    CompiledProgram::try_from_parts(CompiledProgramParts {
         result_item: 0,
         items: vec![ConfigItem {
             id: "score".into(),
@@ -43,7 +43,8 @@ pub fn deterministic_program() -> CompiledProgram {
         initial: ActionRange::new(0, 1),
         every_draw: ActionRange::new(1, 1),
         termination_condition: 0,
-    }
+    })
+    .expect("deterministic fixture program must satisfy invariants")
 }
 
 pub const DETERMINISTIC_RECORD: ResultRecord = ResultRecord {
@@ -123,7 +124,6 @@ pub const EXAMPLE_INDEX_JSON: &str = include_str!("../fixtures/index.json");
 
 pub struct ConfigPackageFixture {
     pub snapshot: ConfigSnapshot,
-    pub files: Vec<ConfigPackageFile>,
     pub file_bytes: Vec<ConfigPackageBytes>,
     pub index: ConfigRepositoryIndex,
 }
@@ -153,10 +153,6 @@ pub fn config_package() -> ConfigPackageFixture {
     .collect();
     ConfigPackageFixture {
         snapshot,
-        files: file_bytes
-            .iter()
-            .map(ConfigPackageBytes::metadata)
-            .collect(),
         file_bytes,
         index: serde_json::from_str(EXAMPLE_INDEX_JSON).expect("valid example index"),
     }

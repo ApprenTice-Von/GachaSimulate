@@ -168,9 +168,14 @@ fn validates_effective_schema_keys() {
         "config.items[0]",
         "keys must be strings",
     );
-    let bool_key_items = read_config_items("items: [{true: Lucky}]").unwrap();
-    assert_eq!(bool_key_items[0].id, "true");
-    assert_eq!(bool_key_items[0].name, "Lucky");
+    rejected(
+        read_config_items("items: [{true: Lucky}]"),
+        "config.items[0]",
+        "keys must be strings",
+    );
+    let quoted_bool_key_items = read_config_items("items: [{'true': Lucky}]").unwrap();
+    assert_eq!(quoted_bool_key_items[0].id, "true");
+    assert_eq!(quoted_bool_key_items[0].name, "Lucky");
 }
 
 #[test]
@@ -209,7 +214,7 @@ fn rejects_non_string_yaml_tags_in_schema_strings() {
 
 #[test]
 fn validates_schema_items_manifest_and_result_item() {
-    for bad in ["1", "true", "2.5", "\"2\"", "null", "[]"] {
+    for bad in ["1", "true", "2.0", "2e0", "2.5", "\"2\"", "null", "[]"] {
         let config = CONFIG.replace("schema_version: 2", &format!("schema_version: {bad}"));
         rejected(
             compile(&config, TERMINATION),
@@ -217,7 +222,7 @@ fn validates_schema_items_manifest_and_result_item() {
             "must be 2",
         );
     }
-    for good in ["0x2", "0o2", "+02", "2.0", "2e0", "!!int '2'"] {
+    for good in ["0x2", "0o2", "+02", "!!int '2'"] {
         let config = CONFIG.replace("schema_version: 2", &format!("schema_version: {good}"));
         compile(&config, TERMINATION).unwrap();
     }
@@ -241,8 +246,8 @@ fn validates_schema_items_manifest_and_result_item() {
         rejected(read_config_items(&format!("items: {items}")), path, message);
     }
     let program = compile_yaml(CONFIG, TERMINATION, MANIFEST, "target").unwrap();
-    assert_eq!(program.result_item, 1);
-    assert_eq!(program.items[1].name, "target");
+    assert_eq!(program.result_item(), 1);
+    assert_eq!(program.items()[1].name, "target");
     rejected(
         compile_yaml(CONFIG, TERMINATION, MANIFEST, "missing"),
         "result_item",
@@ -352,7 +357,7 @@ fn normalizes_pool_thresholds_and_rejects_invalid_weights_and_shapes() {
         let program = compile(&pool(entries), TERMINATION).unwrap();
         assert_eq!(
             program
-                .pool_entries
+                .pool_entries()
                 .iter()
                 .map(|e| e.threshold)
                 .collect::<Vec<_>>(),
@@ -447,12 +452,12 @@ fn retains_maximum_for_resolved_items_and_checks_integer_boundaries() {
     );
     let retained = TERMINATION.replace("[]", "[{target: 9007199254740991}, {token: 3}]");
     let program = compile(&config, &retained).unwrap();
-    let resolve = program.item_resolves[1].unwrap();
+    let resolve = program.item_resolves()[1].unwrap();
     assert_eq!(resolve.retain, 9_007_199_254_740_991);
     assert_eq!(resolve.reduce_per_batch, 9_007_199_254_740_991);
-    assert!(program.item_resolves[2].is_none());
+    assert!(program.item_resolves()[2].is_none());
     assert_eq!(
-        compile(&config, TERMINATION).unwrap().item_resolves[1]
+        compile(&config, TERMINATION).unwrap().item_resolves()[1]
             .unwrap()
             .retain,
         4_294_967_296
@@ -622,7 +627,7 @@ fn shares_command_whitespace_parsing_and_checks_action_and_condition_references(
     )
     .unwrap();
     assert_eq!(
-        valid.initial.get(&valid.actions).unwrap(),
+        valid.initial().get(valid.actions()).unwrap(),
         [
             Action::SetItem { item: 1, amount: 0 },
             Action::AddItem { item: 0, amount: 1 },
@@ -675,25 +680,25 @@ fn keeps_children_contiguous_and_checks_every_termination_path() {
         let p = compile(CONFIG, &termination_with(root)).unwrap();
         let ConditionNode::Logic {
             children, actions, ..
-        } = p.condition_nodes[p.termination_condition as usize]
+        } = p.condition_nodes()[p.termination_condition() as usize]
         else {
             panic!("root is a logic node");
         };
         assert_eq!(
-            actions.get(&p.actions).unwrap(),
+            actions.get(p.actions()).unwrap(),
             [Action::Terminate { reason: 1 }]
         );
-        let direct = children.get(&p.condition_children).unwrap();
-        let ConditionNode::Logic { children, .. } = p.condition_nodes[direct[0] as usize] else {
+        let direct = children.get(p.condition_children()).unwrap();
+        let ConditionNode::Logic { children, .. } = p.condition_nodes()[direct[0] as usize] else {
             panic!("first child is a logic node");
         };
         assert!(matches!(
-            p.condition_nodes[direct[1] as usize],
+            p.condition_nodes()[direct[1] as usize],
             ConditionNode::Check { .. }
         ));
-        for &child in children.get(&p.condition_children).unwrap() {
+        for &child in children.get(p.condition_children()).unwrap() {
             assert!(matches!(
-                p.condition_nodes[child as usize],
+                p.condition_nodes()[child as usize],
                 ConditionNode::Check { .. }
             ));
         }
@@ -759,7 +764,7 @@ fn bounds_condition_depth_in_block_and_flow_yaml() {
     for flow in [false, true] {
         let term = deep_termination(MAX_CONDITION_DEPTH, flow);
         let program = compile(CONFIG, &term).unwrap();
-        assert_eq!(program.condition_nodes.len(), MAX_CONDITION_DEPTH);
+        assert_eq!(program.condition_nodes().len(), MAX_CONDITION_DEPTH);
         let term = deep_termination(MAX_CONDITION_DEPTH + 1, flow);
         let error = compile(CONFIG, &term).unwrap_err().to_string();
         assert!(error.contains("condition depth exceeds 256"), "{error}");
@@ -825,7 +830,7 @@ fn proves_repeat_exits_and_rule_modes() {
 ";
     let program = compile(&format!("{CONFIG}{modes}"), TERMINATION).unwrap();
     assert_eq!(
-        program.rules.iter().map(|r| r.mode).collect::<Vec<_>>(),
+        program.rules().iter().map(|r| r.mode).collect::<Vec<_>>(),
         [RuleMode::Once, RuleMode::PerDraw, RuleMode::Repeat]
     );
     for (rule, path, message) in [
@@ -946,10 +951,10 @@ rules:
     }
     assert!(config.len() < YAML_TEXT_LIMIT);
     let program = compile(&config, TERMINATION).unwrap();
-    assert_eq!(program.rules.len(), guard_count);
-    let actions = program.pool_entries[0]
+    assert_eq!(program.rules().len(), guard_count);
+    let actions = program.pool_entries()[0]
         .actions
-        .get(&program.actions)
+        .get(program.actions())
         .unwrap();
     assert_eq!(actions.len(), call_count + 1);
     assert!(actions[..call_count]
@@ -990,7 +995,7 @@ fn checks_long_acyclic_resolver_chains_iteratively() {
     assert_eq!(
         compile(&config, TERMINATION)
             .unwrap()
-            .item_resolves
+            .item_resolves()
             .iter()
             .flatten()
             .count(),
@@ -999,22 +1004,22 @@ fn checks_long_acyclic_resolver_chains_iteratively() {
 }
 
 #[test]
-fn normalizes_terminate_reasons_using_javascript_whitespace() {
+fn normalizes_terminate_reasons_using_standard_whitespace() {
     let config = format!(
         "{CONFIG}initial: {}\n",
         json!([
-            "terminate \u{feff}first\u{feff} \u{feff}second\u{feff}",
+            "terminate \u{85}first\u{85} \t second\u{85}",
             "terminate first second",
-            "terminate \u{85}first\u{85}second\u{85}",
+            "terminate \u{feff}first\u{feff}",
         ])
     );
     let program = compile(&config, TERMINATION).unwrap();
     assert_eq!(
-        program.reasons,
-        ["done", "first second", "\u{85}first\u{85}second\u{85}"]
+        program.reasons(),
+        ["done", "first second", "\u{feff}first\u{feff}"]
     );
     assert_eq!(
-        program.initial.get(&program.actions).unwrap(),
+        program.initial().get(program.actions()).unwrap(),
         [
             Action::Terminate { reason: 1 },
             Action::Terminate { reason: 1 },
@@ -1033,12 +1038,12 @@ fn sorts_normalized_reasons_and_remaps_all_terminate_actions() {
     let config = format!("{config}initial: {escaped}\n");
     let termination = TERMINATION.replace("terminate done", "terminate z");
     let program = compile(&config, &termination).unwrap();
-    assert_eq!(program.reasons, ["a", "first second", "z", "é", "甲"]);
+    assert_eq!(program.reasons(), ["a", "first second", "z", "é", "甲"]);
     let actual = program
-        .actions
+        .actions()
         .iter()
         .filter_map(|action| match *action {
-            Action::Terminate { reason } => Some(program.reasons[reason as usize].as_str()),
+            Action::Terminate { reason } => Some(program.reasons()[reason as usize].as_str()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1066,7 +1071,7 @@ fn batch_validates_the_combined_reason_limit_after_deduplication() {
     assert_eq!(error.failed_files, ["overflow.yaml"]);
     assert_eq!(error.diagnostics[0].path, "reasons");
     assert_eq!(
-        compile(&config, &reused).unwrap().reasons.len(),
+        compile(&config, &reused).unwrap().reasons().len(),
         MAX_REASONS
     );
     rejected(
@@ -1123,8 +1128,11 @@ fn batch_errors_follow_input_order_and_snapshot_selects_only_manifest_terminatio
         "not listed",
     );
     let selected = compile_snapshot(&snapshot, "termination.yaml", "target").unwrap();
-    assert_eq!(selected.items[selected.result_item as usize].id, "target");
-    assert_eq!(selected.reasons, ["done"]);
+    assert_eq!(
+        selected.items()[selected.result_item() as usize].id,
+        "target"
+    );
+    assert_eq!(selected.reasons(), ["done"]);
     snapshot.terminations.pop();
     rejected(
         compile_snapshot(&snapshot, "termination.yaml", "target"),
@@ -1140,59 +1148,87 @@ fn batch_errors_follow_input_order_and_snapshot_selects_only_manifest_terminatio
 }
 
 #[test]
-fn preserves_float_safe_integers_bool_identifier_keys_and_rejects_omap_lists() {
-    let config = "\
-schema_version: 2.0
+fn rejects_float_integers_unquoted_bool_keys_and_omap_lists() {
+    let valid_config = "\
+schema_version: 2
 items:
   - draw_count: 抽数
-  - true: Lucky
+  - 'true': Lucky
 pools:
-  - false:
+  - 'false':
       - probability: 1
         actions: true += 1
 item_resolve:
   - item: 'true'
-    retain: 1.0
+    retain: 1
     actions: true -= 1
 every_draw: draw_count += 1
 ";
-    let termination = "\
+    let valid_termination = "\
 retained_items:
-  - true: 2e0
+  - 'true': 2
 termination_rule:
   condition:
     check: true >= 1
     actions: terminate done
 ";
-    let program = compile(config, termination).unwrap();
-    assert_eq!(program.items[1].id, "true");
-    assert_eq!(program.items[1].name, "Lucky");
-    assert_eq!(program.pools[0].id, "false");
-    assert_eq!(program.item_resolves[1].unwrap().retain, 2);
+    let program = compile(valid_config, valid_termination).unwrap();
+    assert_eq!(program.items()[1].id, "true");
+    assert_eq!(program.items()[1].name, "Lucky");
+    assert_eq!(program.pools()[0].id, "false");
+    assert_eq!(program.item_resolves()[1].unwrap().retain, 2);
 
-    // Duplicate effective key between unquoted bool and quoted string is rejected.
-    let dup_key = config.replace("- true: Lucky", "- {true: Lucky, \"true\": Dup}");
+    // Integral floats are rejected where integers are required.
     rejected(
-        compile(&dup_key, termination),
-        "config.items[1]",
-        "duplicate",
+        compile(
+            &valid_config.replace("schema_version: 2", "schema_version: 2.0"),
+            valid_termination,
+        ),
+        "config.schema_version",
+        "must be 2",
     );
-
-    // Fractional float in retain is still rejected.
-    let bad_retain = config.replace("retain: 1.0", "retain: 1.5");
     rejected(
-        compile(&bad_retain, termination),
+        compile(
+            &valid_config.replace("retain: 1", "retain: 1.0"),
+            valid_termination,
+        ),
         "config.item_resolve[0].retain",
         "safe integer",
     );
+    rejected(
+        compile(
+            valid_config,
+            &valid_termination.replace("- 'true': 2", "- 'true': 2e0"),
+        ),
+        "termination.retained_items[0].true",
+        "safe integer",
+    );
+
+    // Unquoted YAML booleans are not accepted as mapping keys.
+    rejected(
+        compile(
+            &valid_config.replace("- 'true': Lucky", "- true: Lucky"),
+            valid_termination,
+        ),
+        "config.items[1]",
+        "mapping keys must be strings",
+    );
+    rejected(
+        compile(
+            &valid_config.replace("- 'false':", "- false:"),
+            valid_termination,
+        ),
+        "config.pools[0]",
+        "mapping keys must be strings",
+    );
 
     // !!omap is rejected where schema requires a list.
-    let omap_items = config.replace(
-        "items:\n  - draw_count: 抽数\n  - true: Lucky",
+    let omap_items = valid_config.replace(
+        "items:\n  - draw_count: 抽数\n  - 'true': Lucky",
         "items: !!omap [{draw_count: 抽数}]",
     );
     rejected(
-        compile(&omap_items, termination),
+        compile(&omap_items, valid_termination),
         "config.items",
         "must be a list",
     );
@@ -1220,5 +1256,5 @@ fn alternating_repeat_guards_reuse_reachability_without_scanning_unrelated_chain
     }
     let termination = "retained_items: []\ntermination_rule:\n  condition:\n    check: a >= 1\n    actions: terminate done\n";
     let program = compile_yaml(&config, termination, MANIFEST, "a").unwrap();
-    assert_eq!(program.rules.len(), 200);
+    assert_eq!(program.rules().len(), 200);
 }

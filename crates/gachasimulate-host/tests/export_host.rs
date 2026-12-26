@@ -78,7 +78,7 @@ impl TestHost {
         let gsr = root.path().join("sample.gsr");
         fs::write(
             &gsr,
-            include_bytes!("../../gachasimulate-gsr/fixtures/known-results.gsr"),
+            include_bytes!("../../gachasimulate-engine/fixtures/known-results.gsr"),
         )
         .unwrap();
         let candidate = desktop

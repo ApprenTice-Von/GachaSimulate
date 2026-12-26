@@ -179,7 +179,10 @@ fn refresh_uses_ttl_and_reports_errors_without_losing_the_last_remote_index() {
     http.serve(INDEX, serde_json::to_vec(&invalid).unwrap());
     assert_eq!(store.refresh_config_repository(None).unwrap(), offline);
     let malformed = store.refresh_config_repository(Some(true)).unwrap();
-    assert!(malformed.source_error.unwrap().contains("unsafe path"));
+    assert!(malformed
+        .source_error
+        .unwrap()
+        .contains("safe relative URL"));
     assert_eq!(malformed.official, cached.official);
 
     http.serve(INDEX, br#"{"format_version":1,"configs":[]}"#.to_vec());

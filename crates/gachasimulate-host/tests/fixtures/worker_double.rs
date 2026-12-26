@@ -56,7 +56,7 @@ fn main() -> ExitCode {
     if complete {
         fs::write(
             &temp,
-            include_bytes!("../../../gachasimulate-gsr/fixtures/known-results.gsr"),
+            include_bytes!("../../../gachasimulate-engine/fixtures/known-results.gsr"),
         )
         .unwrap();
     } else {

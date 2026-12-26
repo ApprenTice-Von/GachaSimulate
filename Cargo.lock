@@ -1225,8 +1225,7 @@ name = "gachasimulate-cli"
 version = "0.1.0"
 dependencies = [
  "gachasimulate-config",
- "gachasimulate-gsr",
- "gachasimulate-runtime",
+ "gachasimulate-engine",
  "serde_json",
  "sha2 0.11.2",
  "zip",
@@ -1238,8 +1237,8 @@ version = "0.1.0"
 dependencies = [
  "gachasimulate-types",
  "granit-parser",
- "num-bigint",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -1268,7 +1267,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gachasimulate-gsr"
+name = "gachasimulate-engine"
 version = "0.1.0"
 dependencies = [
  "gachasimulate-types",
@@ -1281,8 +1280,7 @@ dependencies = [
  "gachasimulate-config",
  "gachasimulate-config-store",
  "gachasimulate-desktop-contract",
- "gachasimulate-gsr",
- "gachasimulate-runtime",
+ "gachasimulate-engine",
  "gachasimulate-types",
  "getrandom 0.4.3",
  "serde",
@@ -1290,13 +1288,6 @@ dependencies = [
  "sha2 0.11.2",
  "tempfile",
  "zip",
-]
-
-[[package]]
-name = "gachasimulate-runtime"
-version = "0.1.0"
-dependencies = [
- "gachasimulate-types",
 ]
 
 [[package]]
@@ -2437,29 +2428,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "num-bigint"
-version = "0.4.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9"
-dependencies = [
- "num-integer",
- "num-traits",
-]
-
-[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
-
-[[package]]
-name = "num-integer"
-version = "0.1.47"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
-dependencies = [
- "num-traits",
-]
 
 [[package]]
 name = "num-traits"

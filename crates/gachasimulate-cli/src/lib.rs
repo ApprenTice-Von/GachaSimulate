@@ -1,33 +1,17 @@
 use std::{
-    fmt::Write as _,
     fs::{self, File},
-    io::{Cursor, Read},
+    io::Read,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub use gachasimulate_config::MAX_PACKAGE_ARCHIVE_BYTES;
 use gachasimulate_config::{
-    read_config_manifest, read_repository_index, validate_config_package, ConfigManifest,
-    ConfigPackageBytes, ConfigRepositoryIndex, ConfigSnapshot, TerminationSource, CONFIG_FILE,
-    CONFIG_PACKAGE_FILE_LIMIT, CONFIG_PACKAGE_FILE_SIZE_LIMIT, MANIFEST_FILE,
+    read_config_manifest, ConfigManifest, ConfigSnapshot, TerminationSource, CONFIG_FILE,
+    CONFIG_PACKAGE_FILE_SIZE_LIMIT, MANIFEST_FILE,
 };
-use sha2::{Digest, Sha256};
-use zip::ZipArchive;
-
-pub const MAX_PACKAGE_ARCHIVE_BYTES: usize = 8 * 1024 * 1024;
-const UNIX_FILE_TYPE_MASK: u32 = 0o170000;
-const UNIX_REGULAR_FILE: u32 = 0o100000;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
-}
 
 /// Reads a compressed package archive with a strict 8 MiB ceiling before
 /// buffering into memory.
@@ -49,89 +33,13 @@ pub fn read_bounded_archive(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Loads a config package ZIP archive into a single in-memory snapshot and
-/// validates it with `gachasimulate_config::validate_config_package`.
+/// validates it with `gachasimulate_config::load_package_zip_snapshot`.
 pub fn load_package_zip_snapshot(
     directory_id: &str,
     zip_bytes: &[u8],
 ) -> Result<(ConfigManifest, ConfigSnapshot), String> {
-    if zip_bytes.len() > MAX_PACKAGE_ARCHIVE_BYTES {
-        return Err(format!(
-            "zip archive exceeds limit of {MAX_PACKAGE_ARCHIVE_BYTES} bytes"
-        ));
-    }
-    let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
-        .map_err(|error| format!("invalid zip archive: {error}"))?;
-    if archive.has_duplicate_names() {
-        return Err("zip archive contains duplicate entry names".to_string());
-    }
-    if archive.len() > CONFIG_PACKAGE_FILE_LIMIT {
-        return Err(format!(
-            "zip archive contains {} entries, exceeding limit {}",
-            archive.len(),
-            CONFIG_PACKAGE_FILE_LIMIT
-        ));
-    }
-    let mut package_bytes = Vec::with_capacity(archive.len());
-    for index in 0..archive.len() {
-        let entry = archive
-            .by_index(index)
-            .map_err(|error| format!("failed to read zip entry {index}: {error}"))?;
-        let name = entry
-            .name()
-            .map_err(|error| format!("invalid zip entry name at {index}: {error}"))?
-            .into_owned();
-        if entry.is_dir() || entry.is_symlink() || !entry.is_file() {
-            return Err(format!("zip entry {name} is not a regular file"));
-        }
-        if let Some(mode) = entry.unix_mode() {
-            let file_type = mode & UNIX_FILE_TYPE_MASK;
-            if file_type != 0 && file_type != UNIX_REGULAR_FILE {
-                return Err(format!(
-                    "zip entry {name} has non-regular file mode {mode:#o}"
-                ));
-            }
-        }
-        let mut bytes = Vec::new();
-        entry
-            .take(CONFIG_PACKAGE_FILE_SIZE_LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| format!("failed to read zip entry {name}: {error}"))?;
-        if bytes.len() as u64 > CONFIG_PACKAGE_FILE_SIZE_LIMIT {
-            return Err(format!("zip entry {name} exceeds 1 MiB"));
-        }
-        package_bytes.push(ConfigPackageBytes { path: name, bytes });
-    }
-
-    let manifest = validate_config_package(directory_id, &package_bytes)
-        .map_err(|error| format!("package contract rejected {directory_id}: {error}"))?;
-
-    let find_text = |target: &str| -> Result<String, String> {
-        let file = package_bytes
-            .iter()
-            .find(|entry| entry.path == target)
-            .ok_or_else(|| format!("missing {target} in validated package"))?;
-        String::from_utf8(file.bytes.clone())
-            .map_err(|error| format!("{target} is not valid UTF-8: {error}"))
-    };
-
-    let manifest_yaml = find_text(MANIFEST_FILE)?;
-    let config_yaml = find_text(CONFIG_FILE)?;
-    let mut terminations = Vec::with_capacity(manifest.terminations.len());
-    for termination in &manifest.terminations {
-        terminations.push(TerminationSource {
-            file: termination.file.clone(),
-            content: find_text(&termination.file)?,
-        });
-    }
-
-    Ok((
-        manifest,
-        ConfigSnapshot {
-            manifest_yaml,
-            config_yaml,
-            terminations,
-        },
-    ))
+    gachasimulate_config::load_package_zip_snapshot(directory_id, zip_bytes)
+        .map_err(|error| error.to_string())
 }
 
 /// Loads `manifest.yaml`, `config.yaml`, and only the termination filenames
@@ -243,10 +151,4 @@ pub fn paths_refer_to_same_file(a: &Path, b: &Path) -> Result<bool, String> {
     let canon_b = fs::canonicalize(b)
         .map_err(|error| format!("failed to resolve {}: {error}", b.display()))?;
     Ok(canon_a == canon_b)
-}
-
-pub fn read_dist_index(dist_dir: &Path) -> Result<ConfigRepositoryIndex, String> {
-    let index_text = fs::read_to_string(dist_dir.join("index.json"))
-        .map_err(|error| format!("failed to read index.json: {error}"))?;
-    read_repository_index(&index_text).map_err(|error| format!("index validation failed: {error}"))
 }

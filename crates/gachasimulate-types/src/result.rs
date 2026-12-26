@@ -8,7 +8,12 @@ pub const MAX_RUNS: u64 = 1_000_000_007;
 pub const MAX_CHUNK_RECORDS: usize = 1_048_576;
 pub const MAX_REASONS: usize = 65_536;
 pub const MAX_STRING_BYTES: usize = 1024 * 1024;
+pub const GSR_MAGIC: [u8; 4] = *b"GSR\0";
+pub const GSR_VERSION: u32 = 3;
 pub const GSR_HEADER_BYTES: u32 = 48;
+pub const GSR_CHUNK_HEADER_BYTES: u64 = 16;
+pub const GSR_RECORD_BYTES: u64 = 12;
+pub const GSR_TRAILER_BYTES: u64 = 24;
 /// Maximum encoded GSR v3 header size, including the fixed header, result item
 /// ID and display name, and all reason strings with their u32 length prefixes.
 pub const MAX_GSR_METADATA_BYTES: u64 = 64 * 1024 * 1024;
@@ -46,7 +51,7 @@ impl GsrHeaderMeta {
         program: &CompiledProgram,
         options: &SimulationOptions,
     ) -> Result<Self, ProgramInvariantError> {
-        let item = program.items.get(program.result_item as usize).ok_or(
+        let item = program.items().get(program.result_item() as usize).ok_or(
             ProgramInvariantError::InvalidField {
                 field: "result_item",
                 message: "item index is out of bounds",
@@ -57,7 +62,7 @@ impl GsrHeaderMeta {
             seed: options.seed,
             result_item_id: item.id.clone(),
             result_item_name: item.name.clone(),
-            reasons: program.reasons.clone(),
+            reasons: program.reasons().to_vec(),
         })
     }
 }

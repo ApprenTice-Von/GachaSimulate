@@ -24,8 +24,6 @@ pub struct WorkerSimulationOptions {
     pub total_runs: u64,
     pub seed: i64,
     pub threads: usize,
-    pub chunk_size: Option<u64>,
-    pub max_in_flight_chunks: Option<usize>,
 }
 
 impl From<SimulationOptions> for WorkerSimulationOptions {
@@ -34,8 +32,6 @@ impl From<SimulationOptions> for WorkerSimulationOptions {
             total_runs: options.total_runs,
             seed: options.seed,
             threads: options.threads,
-            chunk_size: options.chunk_size,
-            max_in_flight_chunks: options.max_in_flight_chunks,
         }
     }
 }
@@ -46,8 +42,6 @@ impl From<WorkerSimulationOptions> for SimulationOptions {
             total_runs: options.total_runs,
             seed: options.seed,
             threads: options.threads,
-            chunk_size: options.chunk_size,
-            max_in_flight_chunks: options.max_in_flight_chunks,
         }
     }
 }

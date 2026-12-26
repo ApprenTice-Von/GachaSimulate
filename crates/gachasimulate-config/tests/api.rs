@@ -22,23 +22,23 @@ fn compiler_entry_points_accept_the_shared_fixture() {
     .unwrap();
     assert_eq!(program, direct);
     let expected = deterministic_program();
-    assert_eq!(program.items, expected.items);
-    assert_eq!(program.reasons, expected.reasons);
+    assert_eq!(program.items(), expected.items());
+    assert_eq!(program.reasons(), expected.reasons());
     assert_eq!(
-        program.initial.get(&program.actions),
-        expected.initial.get(&expected.actions)
+        program.initial().get(program.actions()),
+        expected.initial().get(expected.actions())
     );
     assert_eq!(
-        program.every_draw.get(&program.actions),
-        expected.every_draw.get(&expected.actions)
+        program.every_draw().get(program.actions()),
+        expected.every_draw().get(expected.actions())
     );
     assert_eq!(
         validate_config_files(&snapshot.config_yaml, &snapshot.terminations).unwrap(),
-        program.items
+        program.items()
     );
     assert_eq!(
         read_config_items(&snapshot.config_yaml).unwrap(),
-        program.items
+        program.items()
     );
     let manifest = read_config_manifest(&snapshot.manifest_yaml).unwrap();
     assert_eq!(manifest.terminations[0].file, termination.file);
@@ -147,18 +147,21 @@ fn compiles_all_repository_fixtures_and_benchmarks() {
         }],
     };
     let program = compile_snapshot(&snapshot, "termination.yaml", "draw_count").unwrap();
-    assert_eq!(program.items[program.result_item as usize].id, "draw_count");
+    assert_eq!(
+        program.items()[program.result_item() as usize].id,
+        "draw_count"
+    );
     assert_eq!(
         program
-            .items
+            .items()
             .iter()
             .map(|item| item.id.as_str())
             .collect::<Vec<_>>(),
         ["draw_count", "target", "token"]
     );
-    assert_eq!(program.pools.len(), 1);
-    assert_eq!(program.pools[0].id, "main");
-    assert_eq!(program.reasons, ["exchange_fallback", "target_acquired"]);
+    assert_eq!(program.pools().len(), 1);
+    assert_eq!(program.pools()[0].id, "main");
+    assert_eq!(program.reasons(), ["exchange_fallback", "target_acquired"]);
 }
 
 #[test]

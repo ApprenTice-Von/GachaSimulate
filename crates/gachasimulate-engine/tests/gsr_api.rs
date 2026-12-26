@@ -5,7 +5,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use gachasimulate_gsr::{
+use gachasimulate_engine::{
     analyze_gsr_file, analyze_gsr_reader, Analysis, AnalysisResultItem, AnalysisStatistic,
     AnalysisTotals, GsrError, GsrFileWriter, GsrHeaderMeta, GsrReader, GsrWriteSummary,
     ResultChunk, ResultChunkWriter, ResultRecord, TerminationReasonShare, GSR_HEADER_BYTES,
@@ -13,9 +13,9 @@ use gachasimulate_gsr::{
 };
 use gachasimulate_types::fixtures::{known_results, large_total_results, ResultFixture};
 
-#[path = "api/analysis.rs"]
+#[path = "gsr_api/analysis.rs"]
 mod analysis;
-#[path = "api/malformed.rs"]
+#[path = "gsr_api/malformed.rs"]
 mod malformed;
 
 const KNOWN: &[u8] = include_bytes!("../fixtures/known-results.gsr");

@@ -1,6 +1,6 @@
 use std::io;
 
-use serde::{de, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{is_identifier, MAX_ANALYSIS_JSON_BYTES};
@@ -57,44 +57,7 @@ pub struct AnalysisStatistic {
 #[serde(deny_unknown_fields)]
 pub struct TerminationReasonShare {
     pub reason: String,
-    #[serde(deserialize_with = "deserialize_json_u8")]
     pub proportion: u8,
-}
-
-fn deserialize_json_u8<'de, D>(deserializer: D) -> Result<u8, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct Visitor;
-
-    impl de::Visitor<'_> for Visitor {
-        type Value = u8;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("a non-negative integral JSON number fitting in u8")
-        }
-
-        fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-            u8::try_from(value).map_err(|_| E::custom("integer out of u8 range"))
-        }
-
-        fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-            u8::try_from(value).map_err(|_| E::custom("integer out of u8 range"))
-        }
-
-        fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-            if value.is_finite()
-                && value.fract() == 0.0
-                && (0.0..=f64::from(u8::MAX)).contains(&value)
-            {
-                Ok(value as u8)
-            } else {
-                Err(E::custom("expected an integral JSON number fitting in u8"))
-            }
-        }
-    }
-
-    deserializer.deserialize_any(Visitor)
 }
 
 #[derive(Debug, Error)]

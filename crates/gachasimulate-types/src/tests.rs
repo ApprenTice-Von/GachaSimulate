@@ -8,13 +8,14 @@ use crate::{
 #[test]
 fn deterministic_program_has_valid_invariants() {
     fixtures::deterministic_program()
+        .into_parts()
         .validate_invariants()
         .unwrap();
 }
 
 #[test]
 fn rejects_invalid_program_indices_and_ranges() {
-    let original = fixtures::deterministic_program();
+    let original = fixtures::deterministic_program().into_parts();
     let mut program = original.clone();
     program.result_item = 1;
     assert!(matches!(
@@ -61,7 +62,7 @@ fn rejects_invalid_program_indices_and_ranges() {
 #[test]
 fn rejects_unsorted_duplicate_and_empty_reasons() {
     for reasons in [vec!["z", "a"], vec!["done", "done"], vec![""]] {
-        let mut program = fixtures::deterministic_program();
+        let mut program = fixtures::deterministic_program().into_parts();
         program.reasons = reasons.into_iter().map(String::from).collect();
         assert!(matches!(
             program.validate_invariants(),
@@ -75,7 +76,7 @@ fn rejects_unsorted_duplicate_and_empty_reasons() {
 
 #[test]
 fn rejects_bad_and_non_increasing_thresholds() {
-    let original = fixtures::deterministic_program();
+    let original = fixtures::deterministic_program().into_parts();
     for threshold in [f64::NAN, f64::INFINITY, 0.0, 1.1, 0.9] {
         let mut program = original.clone();
         program.pool_entries[0].threshold = threshold;
@@ -100,7 +101,7 @@ fn rejects_bad_and_non_increasing_thresholds() {
 
 #[test]
 fn rejects_cyclic_or_excessively_deep_conditions() {
-    let mut program = fixtures::deterministic_program();
+    let mut program = fixtures::deterministic_program().into_parts();
     for index in 0..MAX_CONDITION_DEPTH {
         program.condition_children.push(index as u32);
         program.condition_nodes.push(ConditionNode::Logic {
@@ -128,7 +129,7 @@ fn rejects_cyclic_or_excessively_deep_conditions() {
 
 #[test]
 fn resolver_matches_its_single_reduction() {
-    let mut program = fixtures::deterministic_program();
+    let mut program = fixtures::deterministic_program().into_parts();
     program
         .actions
         .push(Action::ReduceItem { item: 0, amount: 2 });
@@ -287,20 +288,29 @@ fn config_fixture_keeps_snapshot_and_package_bytes_in_sync() {
     assert!(package.snapshot.termination("Termination.yaml").is_none());
     assert_eq!(
         package
-            .files
+            .file_bytes
             .iter()
             .map(|file| file.path.as_str())
             .collect::<Vec<_>>(),
         [MANIFEST_FILE, CONFIG_FILE, "termination.yaml"]
     );
-    assert_eq!(package.files.len(), package.file_bytes.len());
-    for (file, bytes) in package.files.iter().zip(&package.file_bytes) {
-        assert_eq!(bytes.metadata(), *file);
-        assert_eq!(
-            package.snapshot.file(&file.path).unwrap().as_bytes(),
-            bytes.bytes
-        );
-    }
+    assert_eq!(
+        package.file_bytes[0].bytes,
+        package.snapshot.manifest_yaml.as_bytes()
+    );
+    assert_eq!(
+        package.file_bytes[1].bytes,
+        package.snapshot.config_yaml.as_bytes()
+    );
+    assert_eq!(
+        package.file_bytes[2].bytes,
+        package
+            .snapshot
+            .termination("termination.yaml")
+            .unwrap()
+            .content
+            .as_bytes()
+    );
 }
 
 #[test]
@@ -403,24 +413,19 @@ fn mock_writer_rejects_oversized_chunk() {
 }
 
 #[test]
-fn integral_json_float_spellings_are_accepted_where_schema_allows() {
-    let mut index_value: Value = serde_json::from_str(fixtures::EXAMPLE_INDEX_JSON).unwrap();
-    index_value["format_version"] = json!(1.0);
-    let parsed_index: ConfigRepositoryIndex = serde_json::from_value(index_value.clone()).unwrap();
-    assert_eq!(parsed_index.format_version, 1);
+fn rejects_float_spellings_for_integer_json_fields() {
+    for spelling in [json!(1.0), json!(1.5)] {
+        let mut index_value: Value = serde_json::from_str(fixtures::EXAMPLE_INDEX_JSON).unwrap();
+        index_value["format_version"] = spelling;
+        assert!(serde_json::from_value::<ConfigRepositoryIndex>(index_value).is_err());
+    }
 
-    index_value["format_version"] = json!(1.5);
-    assert!(serde_json::from_value::<ConfigRepositoryIndex>(index_value).is_err());
-
-    let mut analysis_value: Value =
-        serde_json::from_str(fixtures::known_results().analysis_json).unwrap();
-    analysis_value["termination_reason"][0]["proportion"] = json!(34.0);
-    let parsed_analysis: Analysis = serde_json::from_value(analysis_value.clone()).unwrap();
-    parsed_analysis.validate().unwrap();
-    assert_eq!(parsed_analysis.termination_reason[0].proportion, 34);
-
-    analysis_value["termination_reason"][0]["proportion"] = json!(34.5);
-    assert!(serde_json::from_value::<Analysis>(analysis_value).is_err());
+    for spelling in [json!(34.0), json!(34.5)] {
+        let mut analysis_value: Value =
+            serde_json::from_str(fixtures::known_results().analysis_json).unwrap();
+        analysis_value["termination_reason"][0]["proportion"] = spelling;
+        assert!(serde_json::from_value::<Analysis>(analysis_value).is_err());
+    }
 }
 
 #[test]
@@ -430,8 +435,6 @@ fn header_meta_derives_from_program_and_matches_writer() {
         total_runs: 10,
         seed: 42,
         threads: 2,
-        chunk_size: None,
-        max_in_flight_chunks: None,
     };
     let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
     assert_eq!(meta.total_runs, 10);
@@ -447,7 +450,7 @@ fn header_meta_derives_from_program_and_matches_writer() {
 
 #[test]
 fn program_rejects_reasons_exceeding_gsr_header_metadata_budget() {
-    let mut program = fixtures::deterministic_program();
+    let mut program = fixtures::deterministic_program().into_parts();
     // 64 distinct 1 MiB reasons plus fixed header, item ID/name, and u32
     // length prefixes exceed MAX_GSR_METADATA_BYTES (64 MiB).
     program.reasons = (0..64)

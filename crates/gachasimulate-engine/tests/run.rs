@@ -1,13 +1,13 @@
-use gachasimulate_runtime::{run_single_deterministic, MAX_FRAME_DEPTH, MAX_RUN_STEPS};
+use gachasimulate_engine::{run_single_deterministic, MAX_FRAME_DEPTH, MAX_RUN_STEPS};
 use gachasimulate_types::{
     fixtures::{deterministic_program, DETERMINISTIC_RECORD},
     Action::{self, AddItem, Change, Draw, ReduceItem, SetItem, Terminate},
-    ActionRange, Comparison, CompiledProgram, ConditionNode, ConfigItem, ItemResolve, LogicOp,
-    Pool, PoolEntry, ResultRecord, Rule, RuleMode, SimulationError,
+    ActionRange, Comparison, CompiledProgram, CompiledProgramParts, ConditionNode, ConfigItem,
+    ItemResolve, LogicOp, Pool, PoolEntry, ResultRecord, Rule, RuleMode, SimulationError,
 };
 
-fn empty_program() -> CompiledProgram {
-    let mut program = deterministic_program();
+fn empty_program() -> CompiledProgramParts {
+    let mut program = deterministic_program().into_parts();
     program.actions.clear();
     program.initial = ActionRange::EMPTY;
     program.every_draw = ActionRange::EMPTY;
@@ -17,14 +17,14 @@ fn empty_program() -> CompiledProgram {
     program
 }
 
-fn actions(program: &mut CompiledProgram, actions: &[Action]) -> ActionRange {
+fn actions(program: &mut CompiledProgramParts, actions: &[Action]) -> ActionRange {
     let begin = program.actions.len() as u32;
     program.actions.extend_from_slice(actions);
     ActionRange::new(begin, actions.len() as u32)
 }
 
 fn check(
-    program: &mut CompiledProgram,
+    program: &mut CompiledProgramParts,
     item: u32,
     op: Comparison,
     value: i64,
@@ -41,7 +41,12 @@ fn check(
     id
 }
 
-fn logic(program: &mut CompiledProgram, op: LogicOp, children: &[u32], on_match: &[Action]) -> u32 {
+fn logic(
+    program: &mut CompiledProgramParts,
+    op: LogicOp,
+    children: &[u32],
+    on_match: &[Action],
+) -> u32 {
     let id = program.condition_nodes.len() as u32;
     let begin = program.condition_children.len() as u32;
     program.condition_children.extend_from_slice(children);
@@ -54,7 +59,7 @@ fn logic(program: &mut CompiledProgram, op: LogicOp, children: &[u32], on_match:
     id
 }
 
-fn item(program: &mut CompiledProgram, id: &str) -> u32 {
+fn item(program: &mut CompiledProgramParts, id: &str) -> u32 {
     let index = program.items.len() as u32;
     program.items.push(ConfigItem {
         id: id.into(),
@@ -64,7 +69,7 @@ fn item(program: &mut CompiledProgram, id: &str) -> u32 {
     index
 }
 
-fn pool(program: &mut CompiledProgram, id: &str, on_draw: &[Action]) -> u32 {
+fn pool(program: &mut CompiledProgramParts, id: &str, on_draw: &[Action]) -> u32 {
     let index = program.pools.len() as u32;
     program.pools.push(Pool {
         id: id.into(),
@@ -78,9 +83,14 @@ fn pool(program: &mut CompiledProgram, id: &str, on_draw: &[Action]) -> u32 {
     index
 }
 
-fn assert_result(program: &CompiledProgram, value: u64, reason_index: u32) {
+fn build(parts: &CompiledProgramParts) -> CompiledProgram {
+    CompiledProgram::try_from_parts(parts.clone()).unwrap()
+}
+
+fn assert_result(program: &CompiledProgramParts, value: u64, reason_index: u32) {
+    let compiled = build(program);
     assert_eq!(
-        run_single_deterministic(program, -5, 17).unwrap(),
+        run_single_deterministic(&compiled, -5, 17).unwrap(),
         ResultRecord {
             value,
             reason_index
@@ -318,7 +328,7 @@ fn logic_short_circuits_without_visiting_later_nodes() {
 
     program.termination_condition = expensive;
     assert!(matches!(
-        run_single_deterministic(&program, -5, 17),
+        run_single_deterministic(&build(&program), -5, 17),
         Err(SimulationError::StepLimitExceeded { run_index: 17 })
     ));
 }
@@ -441,7 +451,7 @@ fn terminate_truncates_nested_draws_resolver_batches_and_collected_actions() {
 
 #[test]
 fn early_termination_skips_later_stages() {
-    let mut program = deterministic_program();
+    let mut program = deterministic_program().into_parts();
     let term = ActionRange::new(3, 1);
     program.every_draw = term;
     assert_result(&program, 1, 0);
@@ -525,7 +535,7 @@ fn action_budget_accepts_exactly_the_limit() {
         amount: batches + 1,
     };
     assert!(matches!(
-        run_single_deterministic(&program, 0, 18),
+        run_single_deterministic(&build(&program), 0, 18),
         Err(SimulationError::StepLimitExceeded { run_index: 18 })
     ));
 }
@@ -550,7 +560,7 @@ fn frame_depth_accepts_exactly_the_limit() {
     let range = program.pool_entries[last as usize].actions;
     program.actions[range.begin as usize] = Draw { pool: extra };
     assert!(matches!(
-        run_single_deterministic(&program, 0, 23),
+        run_single_deterministic(&build(&program), 0, 23),
         Err(SimulationError::FrameDepthLimitExceeded { run_index: 23 })
     ));
 }
@@ -578,7 +588,7 @@ fn checked_inventory_and_result_conversion() {
     ] {
         program.initial = actions(&mut program, &overflow_actions);
         assert!(matches!(
-            run_single_deterministic(&program, 0, 29),
+            run_single_deterministic(&build(&program), 0, 29),
             Err(SimulationError::InventoryOverflow {
                 run_index: 29,
                 item: 0
@@ -590,7 +600,7 @@ fn checked_inventory_and_result_conversion() {
         &[ReduceItem { item: 0, amount: 2 }, Terminate { reason: 0 }],
     );
     assert!(matches!(
-        run_single_deterministic(&program, 0, 31),
+        run_single_deterministic(&build(&program), 0, 31),
         Err(SimulationError::NegativeResultItem {
             run_index: 31,
             value: -2
@@ -599,11 +609,8 @@ fn checked_inventory_and_result_conversion() {
 }
 
 #[test]
-fn validates_program_before_running() {
-    let mut program = deterministic_program();
-    program.pool_entries[0].threshold = 0.75;
-    assert!(matches!(
-        run_single_deterministic(&program, 0, 0),
-        Err(SimulationError::InvalidProgram(_))
-    ));
+fn validates_program_at_construction() {
+    let mut parts = deterministic_program().into_parts();
+    parts.pool_entries[0].threshold = 0.75;
+    assert!(CompiledProgram::try_from_parts(parts).is_err());
 }

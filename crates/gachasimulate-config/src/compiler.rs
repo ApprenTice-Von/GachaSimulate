@@ -2,14 +2,13 @@ use std::collections::{HashMap, HashSet};
 
 use crate::program_builder::{range, Arena, Ids};
 use crate::source::{
-    config_items, diagnostic, is_identifier, list, only_fields, read_config_manifest, safe_integer,
-    single_field,
+    config_items, diagnostic, list, only_fields, read_config_manifest, safe_integer, single_field,
 };
 use crate::yaml::{self, mapping, Value};
 use crate::{
-    Action, ActionRange, BatchValidationError, Comparison, CompileDiagnostic, CompileError,
-    CompiledProgram, ConditionNode, ConfigItem, ConfigSnapshot, ItemResolve, Pool, PoolEntry, Rule,
-    RuleMode, TerminationSource, CONFIG_FILE,
+    is_identifier, Action, ActionRange, BatchValidationError, Comparison, CompileDiagnostic,
+    CompileError, CompiledProgram, CompiledProgramParts, ConditionNode, ConfigItem, ConfigSnapshot,
+    ItemResolve, Pool, PoolEntry, Rule, RuleMode, TerminationSource, CONFIG_FILE,
 };
 
 pub fn compile_yaml(
@@ -411,7 +410,7 @@ impl PreparedConfig {
             }
         }
         let reasons = self.arena.sort_reasons();
-        let program = CompiledProgram {
+        let parts = CompiledProgramParts {
             result_item,
             items: self.items,
             reasons,
@@ -426,7 +425,7 @@ impl PreparedConfig {
             every_draw: self.every_draw,
             termination_condition,
         };
-        program.validate_invariants().map_err(|error| match error {
+        CompiledProgram::try_from_parts(parts).map_err(|error| match error {
             crate::ProgramInvariantError::InvalidField { field, message } => {
                 diagnostic(field, message)
             }
@@ -435,8 +434,7 @@ impl PreparedConfig {
                 index,
                 message,
             } => diagnostic(&format!("{table}[{index}]"), message),
-        })?;
-        Ok(program)
+        })
     }
 }
 

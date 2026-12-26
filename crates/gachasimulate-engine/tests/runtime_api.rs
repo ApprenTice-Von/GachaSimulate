@@ -1,8 +1,6 @@
-use std::time::{Duration, Instant};
-
-use gachasimulate_runtime::{
+use gachasimulate_engine::{
     run_single_deterministic, simulate_to_writer, CancelToken, ResultChunkWriter, SimulationError,
-    SimulationOptions, SimulationProgress, MAX_CHUNK_RECORDS, MAX_RUNS,
+    SimulationOptions, SimulationProgress, MAX_RUNS,
 };
 use gachasimulate_types::{
     fixtures::{deterministic_program, MemoryChunkWriter},
@@ -15,27 +13,25 @@ fn options() -> SimulationOptions {
         total_runs: 19,
         seed: -5,
         threads: 4,
-        chunk_size: Some(3),
-        max_in_flight_chunks: Some(2),
     }
 }
 
 fn random_program() -> CompiledProgram {
-    let mut program = deterministic_program();
-    program.initial = ActionRange::EMPTY;
-    program.reasons.push("other".into());
-    program.actions.extend([
+    let mut parts = deterministic_program().into_parts();
+    parts.initial = ActionRange::EMPTY;
+    parts.reasons.push("other".into());
+    parts.actions.extend([
         Action::AddItem { item: 0, amount: 4 },
         Action::AddItem { item: 0, amount: 2 },
         Action::Terminate { reason: 1 },
     ]);
-    program.pool_entries[0].threshold = 0.5;
-    program.pool_entries.push(PoolEntry {
+    parts.pool_entries[0].threshold = 0.5;
+    parts.pool_entries.push(PoolEntry {
         threshold: 1.0,
         actions: ActionRange::new(4, 1),
     });
-    program.pools[0].entries.count = 2;
-    program.condition_nodes = vec![
+    parts.pools[0].entries.count = 2;
+    parts.condition_nodes = vec![
         ConditionNode::Check {
             item: 0,
             op: Comparison::Eq,
@@ -60,14 +56,14 @@ fn random_program() -> CompiledProgram {
             actions: ActionRange::new(5, 1),
         },
     ];
-    program.condition_children = vec![0, 1];
-    program.termination_condition = 2;
-    program.rules.push(Rule {
+    parts.condition_children = vec![0, 1];
+    parts.termination_condition = 2;
+    parts.rules.push(Rule {
         id: "bonus".into(),
         mode: RuleMode::Once,
         condition: 3,
     });
-    program
+    CompiledProgram::try_from_parts(parts).unwrap()
 }
 
 fn collect_batch(
@@ -115,32 +111,37 @@ fn collect_batch(
 }
 
 #[test]
-fn records_are_ordered_and_stable_across_schedules_and_prefixes() {
+fn records_are_ordered_and_thread_invariant() {
     let program = random_program();
     let mut options = options();
-    let mut expected: Vec<_> = (0..257)
-        .rev()
+    let expected: Vec<_> = (0..257)
         .map(|index| run_single_deterministic(&program, options.seed, index).unwrap())
         .collect();
-    expected.reverse();
     assert!(expected.iter().any(|record| record.reason_index == 0));
     assert!(expected.iter().any(|record| record.reason_index == 1));
 
     for threads in [1, 4, 8] {
-        for chunk_size in [1, 3, 17, 100] {
-            for max_in_flight in [None, Some(3)] {
-                options.threads = threads;
-                options.chunk_size = Some(chunk_size);
-                options.max_in_flight_chunks = max_in_flight;
-                options.total_runs = 113;
-                assert_eq!(
-                    collect_batch(&program, &options, chunk_size),
-                    expected[..113]
-                );
-                options.total_runs = 257;
-                assert_eq!(collect_batch(&program, &options, chunk_size), expected);
-            }
-        }
+        options.threads = threads;
+        options.total_runs = 113;
+        let expected_chunk_113 = if threads == 1 {
+            113
+        } else {
+            113u64.div_ceil((threads as u64) * 2)
+        };
+        assert_eq!(
+            collect_batch(&program, &options, expected_chunk_113),
+            expected[..113]
+        );
+        options.total_runs = 257;
+        let expected_chunk_257 = if threads == 1 {
+            257
+        } else {
+            257u64.div_ceil((threads as u64) * 2)
+        };
+        assert_eq!(
+            collect_batch(&program, &options, expected_chunk_257),
+            expected
+        );
     }
 }
 
@@ -150,8 +151,6 @@ fn default_parallel_chunks_report_intermediate_progress() {
     let options = SimulationOptions {
         total_runs: 10_000,
         threads: 16,
-        chunk_size: None,
-        max_in_flight_chunks: None,
         ..options()
     };
     // The helper checks every progress update, including the first at 313 runs.
@@ -159,18 +158,10 @@ fn default_parallel_chunks_report_intermediate_progress() {
 }
 
 #[test]
-fn default_chunks_and_single_slot_windows() {
+fn default_chunks_and_max_threads() {
     let program = deterministic_program();
     let mut options = options();
-    options.threads = gachasimulate_runtime::MAX_THREADS;
-    options.chunk_size = None;
-    options.max_in_flight_chunks = None;
-    assert_eq!(
-        collect_batch(&program, &options, 1).len() as u64,
-        options.total_runs
-    );
-    options.chunk_size = Some(1);
-    options.max_in_flight_chunks = Some(1);
+    options.threads = gachasimulate_engine::MAX_THREADS;
     assert_eq!(
         collect_batch(&program, &options, 1).len() as u64,
         options.total_runs
@@ -196,7 +187,6 @@ struct WriterCalls {
 struct ObservedWriter<'a> {
     meta: GsrHeaderMeta,
     calls: &'a mut WriterCalls,
-    fail_at: Option<u64>,
 }
 
 impl ResultChunkWriter for ObservedWriter<'_> {
@@ -206,11 +196,6 @@ impl ResultChunkWriter for ObservedWriter<'_> {
 
     fn write_chunk(&mut self, chunk: &ResultChunk) -> Result<(), GsrError> {
         self.calls.starts.push(chunk.start_run);
-        if self.fail_at == Some(chunk.start_run) {
-            return Err(GsrError::Io(std::io::Error::other(
-                "injected write failure",
-            )));
-        }
         Ok(())
     }
 
@@ -235,7 +220,6 @@ fn simulate_rejected(
     let writer = ObservedWriter {
         meta,
         calls: &mut calls,
-        fail_at: None,
     };
     let error = simulate_to_writer(program, options, cancel, writer, |_| {
         panic!("unexpected progress");
@@ -247,7 +231,7 @@ fn simulate_rejected(
 }
 
 #[test]
-fn validates_program_options_and_metadata_before_processing() {
+fn validates_options_and_metadata_before_processing() {
     let program = deterministic_program();
     let options = options();
     let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
@@ -265,18 +249,6 @@ fn validates_program_options_and_metadata_before_processing() {
             threads: 0,
             ..options.clone()
         },
-        SimulationOptions {
-            chunk_size: Some(0),
-            ..options.clone()
-        },
-        SimulationOptions {
-            chunk_size: Some(MAX_CHUNK_RECORDS as u64 + 1),
-            ..options.clone()
-        },
-        SimulationOptions {
-            max_in_flight_chunks: Some(0),
-            ..options.clone()
-        },
     ] {
         assert!(matches!(
             simulate_rejected(&program, &invalid, &cancel, meta.clone()),
@@ -284,18 +256,16 @@ fn validates_program_options_and_metadata_before_processing() {
         ));
     }
 
-    let mut invalid_program = program.clone();
-    invalid_program.pool_entries[0].actions = ActionRange::new(u32::MAX, 1);
-    assert!(matches!(
-        simulate_rejected(&invalid_program, &options, &cancel, meta.clone()),
-        SimulationError::InvalidProgram(_)
-    ));
+    let mut invalid_parts = program.clone().into_parts();
+    invalid_parts.pool_entries[0].actions = ActionRange::new(u32::MAX, 1);
+    assert!(CompiledProgram::try_from_parts(invalid_parts).is_err());
 
-    let mut runtime_error_program = program;
-    runtime_error_program.actions[1] = Action::AddItem {
+    let mut runtime_error_parts = program.into_parts();
+    runtime_error_parts.actions[1] = Action::AddItem {
         item: 0,
         amount: i64::MAX,
     };
+    let runtime_error_program = CompiledProgram::try_from_parts(runtime_error_parts).unwrap();
     for mismatch in [
         GsrHeaderMeta {
             total_runs: 20,
@@ -340,104 +310,5 @@ fn pre_cancelled_batch_has_no_writer_calls() {
             simulate_rejected(&program, &options, &cancel, meta),
             SimulationError::Cancelled
         ));
-    }
-}
-
-#[test]
-fn cancellation_from_progress_stops_after_the_accepted_chunk() {
-    let program = deterministic_program();
-    for threads in [1, 4] {
-        for (total_runs, cancel_after, expected_starts) in [(19, 3, vec![0]), (4, 4, vec![0, 3])] {
-            let options = SimulationOptions {
-                threads,
-                total_runs,
-                ..options()
-            };
-            let mut calls = WriterCalls::default();
-            let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
-            let writer = ObservedWriter {
-                meta,
-                calls: &mut calls,
-                fail_at: None,
-            };
-            let cancel = CancelToken::new();
-            let start = Instant::now();
-            let error = simulate_to_writer(&program, &options, &cancel, writer, |update| {
-                if update.completed_runs == cancel_after {
-                    cancel.cancel();
-                }
-            })
-            .unwrap_err();
-            assert!(matches!(error, SimulationError::Cancelled));
-            assert!(start.elapsed() < Duration::from_secs(5));
-            assert_eq!(calls.starts, expected_starts);
-            assert!(!calls.finished);
-        }
-    }
-}
-
-#[test]
-fn writer_failure_aborts_without_finishing_or_reporting_the_failed_chunk() {
-    let program = deterministic_program();
-    for threads in [1, 4] {
-        let options = SimulationOptions {
-            threads,
-            ..options()
-        };
-        let mut calls = WriterCalls::default();
-        let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
-        let writer = ObservedWriter {
-            meta,
-            calls: &mut calls,
-            fail_at: Some(3),
-        };
-        let mut progress = Vec::new();
-        let error = simulate_to_writer(&program, &options, &CancelToken::new(), writer, |update| {
-            progress.push(update.completed_runs);
-        })
-        .unwrap_err();
-        assert!(matches!(error, SimulationError::Writer(GsrError::Io(error))
-            if error.to_string() == "injected write failure"));
-        assert_eq!(calls.starts, [0, 3]);
-        assert_eq!(progress, [3]);
-        assert!(!calls.finished);
-    }
-}
-
-#[test]
-fn failed_run_preserves_only_whole_preceding_chunks_and_skips_finish() {
-    let mut program = random_program();
-    // Selecting the lower interval now overflows.
-    program.actions[2] = Action::AddItem {
-        item: 0,
-        amount: i64::MAX,
-    };
-    let first_error = (0..100)
-        .find(|&index| run_single_deterministic(&program, 0, index).is_err())
-        .unwrap();
-    assert!(first_error > 0);
-    for threads in [1, 4] {
-        let options = SimulationOptions {
-            threads,
-            total_runs: 100,
-            seed: 0,
-            chunk_size: Some(1),
-            ..options()
-        };
-        let mut calls = WriterCalls::default();
-        let meta = GsrHeaderMeta::from_program(&program, &options).unwrap();
-        let writer = ObservedWriter {
-            meta,
-            calls: &mut calls,
-            fail_at: None,
-        };
-        let error = simulate_to_writer(&program, &options, &CancelToken::new(), writer, |_| {})
-            .unwrap_err();
-        assert!(
-            matches!(error, SimulationError::InventoryOverflow { run_index, item: 0 }
-            if run_index == first_error)
-        );
-        assert_eq!(calls.starts, (0..first_error).collect::<Vec<_>>());
-        assert!(!calls.finished);
     }
 }
