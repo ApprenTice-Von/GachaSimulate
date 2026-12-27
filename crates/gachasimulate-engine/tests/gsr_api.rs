@@ -332,3 +332,61 @@ fn writer_refuses_to_finish_an_incomplete_stream() {
         Err(GsrError::MissingChunk { expected_start: 2 })
     ));
 }
+
+#[test]
+fn result_binding_only_selects_final_inventory_and_metadata() {
+    use gachasimulate_config::compile_snapshot;
+    use gachasimulate_engine::{
+        run_single_deterministic, simulate_to_writer, CancelToken, SimulationError,
+        SimulationOptions,
+    };
+
+    let mut snapshot = gachasimulate_types::fixtures::config_package().snapshot;
+    snapshot.config_yaml = "
+schema_version: 2
+items:
+  - draw_count: 抽数
+  - score: 积分
+  - debt
+pools:
+  - main:
+      - probability: 1
+        actions: score += 3
+initial: debt -= 1
+every_draw:
+  - draw_count += 1
+"
+    .into();
+    let bind = |id| compile_snapshot(&snapshot, &snapshot.terminations[0].file, id);
+    assert!(bind("missing").is_err());
+    assert!(matches!(
+        run_single_deterministic(&bind("debt").unwrap(), 0, 0),
+        Err(SimulationError::NegativeResultItem {
+            run_index: 0,
+            value: -1
+        })
+    ));
+    let options = SimulationOptions {
+        total_runs: 1,
+        seed: 0,
+        threads: 1,
+    };
+    for (id, name, value) in [("draw_count", "抽数", 1), ("score", "积分", 3)] {
+        let p = bind(id).unwrap();
+        let file = TempFile::new();
+        let meta = GsrHeaderMeta::from_program(&p, &options).unwrap();
+        let writer = GsrFileWriter::create(file.path(), &meta).unwrap();
+        simulate_to_writer(&p, &options, &CancelToken::new(), writer, |_| {}).unwrap();
+        let mut reader = GsrReader::open(file.path()).unwrap();
+        assert_eq!(reader.metadata().result_item_id, id);
+        assert_eq!(reader.metadata().result_item_name, name);
+        assert_eq!(
+            reader.next_chunk().unwrap().unwrap(),
+            chunk(0, &[(value, 0)])
+        );
+        let analysis = analyze_gsr_file(file.path()).unwrap();
+        assert_eq!(analysis.result_item.id, id);
+        assert_eq!(analysis.result_item.name, name);
+        assert_eq!(analysis.totals.result, value.to_string());
+    }
+}

@@ -1,6 +1,6 @@
 # 模拟执行优化与抽卡 DSL 迁移计划
 
-**状态为已定稿，待实施。** 主仓库分支 `feat/dsl-execution-plans` 从 `main@ee2c8ca` 建立。[配置仓库](https://github.com/ApprenTice-Von/GachaSimulate-Configs) 的 `main@2f6a6f3` 已包含 Rust 打包器，源码与评估基线 `e2f0faa` 一致。两个仓库按下列阶段分别提交。
+**阶段一已完成，下一步为阶段二。** 主仓库分支 `feat/dsl-execution-plans` 从 `main@ee2c8ca` 建立。[配置仓库](https://github.com/ApprenTice-Von/GachaSimulate-Configs) 的 `main@2f6a6f3` 已包含 Rust 打包器，源码与评估基线 `e2f0faa` 一致。两个仓库按下列阶段分别提交。
 
 ## 已确定的边界
 
@@ -12,10 +12,17 @@
 
 ## 阶段一　建立对照与执行计划
 
-- [ ] 固定两仓库迁移前的提交，按下节采集一次基线。由 manifest 枚举场景，当前有 16 个包、34 个终止场景。配置有增减时按实际清单执行，数量不写死在测试中。
-- [ ] 在 [engine](../../crates/gachasimulate-engine/src/lib.rs) 内从只读程序构建不可变 `ExecutionPlan`。计划在终止文件、保留量和结果物品绑定后生成，批量任务只生成一次并在线程间共享。单次 API 与 [调度器](../../crates/gachasimulate-engine/src/scheduler.rs) 走同一入口。库存、游标、帧和临时缓冲留在每线程的 `Scratch`，每次 run 重置。
-- [ ] 保留[通用解释执行](../../crates/gachasimulate-engine/src/run.rs)作为兜底和独立基准，直接解释原程序。规则组、终止判断分别选计划，共用阶段顺序、动作执行和预算逻辑。只有能够覆盖整轮语义的单池形态使用专用循环。强制选择执行路径、检查命中原因、观测内部状态仅供引擎测试和本地测速使用，不扩展 CLI、worker 或桌面 IPC。
-- [ ] 提取按需的写入和调用分析，覆盖初始、每抽、所有池条目、规则、终止动作及嵌套分解。区分增加、扣减、赋值、换池、抽取及提前终止。避免为全部物品和语句建立稠密矩阵。手工创建的 [CompiledProgram](../../crates/gachasimulate-types/src/program.rs) 仅保证结构合法，计划构建时自行检查所依赖的前提。遇到未知效果、环或分析超出界限时保守回退。
+- [x] 固定两仓库迁移前的提交，按下节采集一次基线。由 manifest 枚举场景，当前有 16 个包、34 个终止场景。配置有增减时按实际清单执行，数量不写死在测试中。
+- [x] 在 [engine](../../crates/gachasimulate-engine/src/lib.rs) 内从只读程序构建不可变 `ExecutionPlan`。计划在终止文件、保留量和结果物品绑定后生成，批量任务只生成一次并在线程间共享。单次 API 与 [调度器](../../crates/gachasimulate-engine/src/scheduler.rs) 走同一入口。库存、游标、帧和临时缓冲留在每线程的 `Scratch`，每次 run 重置。
+- [x] 保留[通用解释执行](../../crates/gachasimulate-engine/src/run.rs)作为兜底和独立基准，直接解释原程序。规则组、终止判断分别选计划，共用阶段顺序、动作执行和预算逻辑。只有能够覆盖整轮语义的单池形态使用专用循环。强制选择执行路径、检查命中原因、观测内部状态仅供引擎测试和本地测速使用，不扩展 CLI、worker 或桌面 IPC。
+- [x] 提取按需的写入和调用分析，覆盖初始、每抽、所有池条目、规则、终止动作及嵌套分解。区分增加、扣减、赋值、换池、抽取及提前终止。避免为全部物品和语句建立稠密矩阵。手工创建的 [CompiledProgram](../../crates/gachasimulate-types/src/program.rs) 仅保证结构合法，计划构建时自行检查所依赖的前提。遇到未知效果、环或分析超出界限时保守回退。
+
+### 阶段一验收记录
+
+- 主仓库基线为 `5c124f243b654760450884ac75096db641629f91`，配置仓库基线为 `2f6a6f3a62edce7de49b1478c206aa251332e16f`。采集时本地配置检出 `e2f0faa64c8ff39a212f8083fde67f2358c3d415`，已用 Git 核对两份文件树一致。
+- 从 manifest 枚举 16 个包、34 个场景。原解释器与新通用路径的结构和 68 条轨迹一致，覆盖 53 种场景与原因组合。新通用与默认路径逐项核对期末状态、结果和逻辑步数，全部一致。阶段一只按连续模式分组规则、预绑定单检查终止根，四类优化留到阶段二。
+- 一次性采集文件放在本机主仓库 Git 目录下的 `dsl-baseline/`，不随提交分发。`old.txt` 的 SHA-256 为 `62d724d814bda70117db92a88a4b2b2de0776fafa69aa8984117f6c3e7f6985c`。联调时将 `verify.rs` 临时挂为 `run.rs` 的测试子模块，指定 `OUT_TRACE` 为新文件绝对路径，执行 `cargo test -p gachasimulate-engine --lib capture_baseline` 后与 `old.txt` 对照。收尾时清除临时模块与本地文件。
+- 物品绑定已覆盖首项、非首项、不存在的 ID 和负库存，已核对 GSR 与 Analysis。阶段三实现 `stages` 时补充生成项绑定用例。
 
 ### 确定性对照
 
