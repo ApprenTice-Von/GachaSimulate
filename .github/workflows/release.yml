@@ -18,24 +18,7 @@ jobs:
 
       - name: Verify tag version
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $tauriConfigVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $cargoToml = Get-Content src-tauri/Cargo.toml -Raw
-          if ($cargoToml -notmatch '(?ms)^\[package\]\s*(?:(?!^\[).)*?^version\s*=\s*"([^"]+)"') {
-            throw "Cannot find [package] version in src-tauri/Cargo.toml."
-          }
-          $cargoVersion = $Matches[1]
-          foreach ($entry in @(
-            @{ Name = 'package.json'; Version = $packageVersion },
-            @{ Name = 'src-tauri/tauri.conf.json'; Version = $tauriConfigVersion },
-            @{ Name = 'src-tauri/Cargo.toml'; Version = $cargoVersion }
-          )) {
-            if ($env:GITHUB_REF_NAME -ne "v$($entry.Version)") {
-              throw "tag $env:GITHUB_REF_NAME must match $($entry.Name) version v$($entry.Version)"
-            }
-          }
+        run: node scripts/sync_version.mjs --check "$env:GITHUB_REF_NAME"
 
       - name: Require successful CI for release commit
         id: ci
