@@ -418,27 +418,27 @@ fn official_packages_validate_compile_simulate_and_analyze_end_to_end() {
     // C++ baseline and analytical expectations for representative official configs.
     let expected_mean_bounds: &[(&str, &str, u64, u64)] = &[
         (
-            "sanguosha_mengzhihuilang_8_last24",
+            "sanguosha-mengzhihuilang-8-last24",
             "termination.yaml",
             55,
             85,
         ),
         (
-            "sanguosha_mengzhihuilang_4_last24",
+            "sanguosha-mengzhihuilang-4-last24",
             "termination.yaml",
             75,
             115,
         ),
         (
-            "wangzhe_sanrio_sunshangxiang",
-            "termination_skin.yaml",
+            "wangzhe-sanrio-sunshangxiang",
+            "termination-skin.yaml",
             65,
             95,
         ),
-        ("wangzhe_wenxinjian_lixin", "termination_skin.yaml", 35, 55),
+        ("wangzhe-wenxinjian-lixin", "termination-skin.yaml", 35, 55),
         (
-            "wangzhe_zhenpinchuanshuo_nezha2",
-            "termination_skin.yaml",
+            "wangzhe-zhenpinchuanshuo-nezha2",
+            "termination-skin.yaml",
             30,
             50,
         ),

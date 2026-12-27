@@ -278,6 +278,45 @@ fn a_second_store_cannot_open_or_recover_the_root_until_the_first_is_dropped() {
 }
 
 #[test]
+fn invalid_versions_are_preserved_on_scan_and_only_the_official_copy_is_reinstalled() {
+    let tmp = TempDir::new();
+    let root = tmp.configs();
+    let local = tmp.0.join("local");
+    let http = Arc::new(FakeDownloader::default());
+    http.serve_package(zip(&files("foo", 1)));
+    let store = ConfigStore::with_options(root.clone(), options(http)).unwrap();
+    store.refresh_config_repository(None).unwrap();
+    store.install_config("foo").unwrap();
+    write_package(&local, "foo", 2);
+    store.set_local_config_directory(&local).unwrap();
+    assert_eq!(store.list_configs().unwrap().len(), 2);
+
+    let installed = root.join("installed/foo/config.yaml");
+    let user = local.join("foo/config.yaml");
+    let invalidate = |path: &Path| {
+        let yaml = fs::read_to_string(path)
+            .unwrap()
+            .replace("schema_version: 3", "schema_version: 99");
+        fs::write(path, &yaml).unwrap();
+        yaml
+    };
+    let broken = invalidate(&installed);
+    let original = invalidate(&user);
+    assert!(store.list_configs().unwrap().is_empty());
+    let state = store.refresh_config_repository(Some(true)).unwrap();
+    assert_eq!(state.official[0].status, RepositoryConfigStatus::Available);
+    assert_eq!(fs::read_to_string(&installed).unwrap(), broken);
+    assert_eq!(fs::read_to_string(&user).unwrap(), original);
+
+    store.install_config("foo").unwrap();
+    let configs = store.list_configs().unwrap();
+    assert_eq!(configs.len(), 1);
+    assert_eq!(configs[0].source, ConfigSource::Installed);
+    assert_eq!(configs[0].id, "foo");
+    assert_eq!(fs::read_to_string(user).unwrap(), original);
+}
+
+#[test]
 fn sources_with_the_same_id_coexist_and_return_independent_owned_snapshots() {
     let tmp = TempDir::new();
     let root = tmp.configs();
