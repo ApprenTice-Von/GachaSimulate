@@ -343,18 +343,17 @@ fn result_binding_only_selects_final_inventory_and_metadata() {
 
     let mut snapshot = gachasimulate_types::fixtures::config_package().snapshot;
     snapshot.config_yaml = "
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - score: 积分
   - debt
-pools:
-  - main:
-      - probability: 1
-        actions: score += 3
+stages:
+  - {pool: main, item: {fragment: 碎片}, chance: 1}
 initial: debt -= 1
 every_draw:
   - draw_count += 1
+  - score += 3
 "
     .into();
     let bind = |id| compile_snapshot(&snapshot, &snapshot.terminations[0].file, id);
@@ -371,7 +370,11 @@ every_draw:
         seed: 0,
         threads: 1,
     };
-    for (id, name, value) in [("draw_count", "抽数", 1), ("score", "积分", 3)] {
+    for (id, name, value) in [
+        ("draw_count", "抽数", 1),
+        ("score", "积分", 3),
+        ("fragment", "碎片", 1),
+    ] {
         let p = bind(id).unwrap();
         let file = TempFile::new();
         let meta = GsrHeaderMeta::from_program(&p, &options).unwrap();

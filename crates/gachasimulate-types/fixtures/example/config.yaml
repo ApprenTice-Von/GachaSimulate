@@ -1,10 +1,11 @@
-schema_version: 2
+schema_version: 3
 items:
   - score: 积分
 pools:
-  - main:
+  - id: main
+    entries:
       - probability: 1
-        actions: score += 1
+        do: score += 1
 initial: score = 1
 every_draw:
   - score += 1

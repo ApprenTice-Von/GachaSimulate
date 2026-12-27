@@ -137,34 +137,31 @@ const MINIMAL_MANIFEST: &str =
 #[test]
 fn compiles_multi_path_termination_case() {
     let config_yaml = "\
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - target
   - token
 pools:
-  - main:
+  - id: main
+    entries:
       - probability: 0.1
-        actions: target += 1
+        do: target += 1
       - probability: 0.9
-        actions: token += 1
+        do: token += 1
 initial:
   - change main
 every_draw:
   - draw_count += 1
 ";
     let termination_yaml = "\
-retained_items:
-  - target: 1
-  - token: 5
-termination_rule:
-  condition:
-    op: OR
-    children:
-      - check: target >= 1
-        actions: terminate target_acquired
-      - check: token >= 5
-        actions: terminate exchange_fallback
+keep: {target: 1, token: 5}
+finish:
+  first:
+    - when: target >= 1
+      stop: target_acquired
+    - when: token >= 5
+      stop: exchange_fallback
 ";
     let snapshot = ConfigSnapshot {
         manifest_yaml: MINIMAL_MANIFEST.into(),
@@ -200,53 +197,49 @@ fn compiles_migrated_yaml_semantics_cases() {
     // Nested AND/OR condition tree in a `per_draw` rule paired with a `repeat` rule.
     let condition_tree_program = compile_yaml(
         "\
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - token
   - bonus
   - target
 pools:
-  - main:
+  - id: main
+    entries:
       - probability: 1.0
-        actions: token += 2
+        do: token += 2
 rules:
-  - grant_bonus:
-      mode: per_draw
-      condition:
-        op: AND
-        children:
-          - check: token >= 1
-          - op: OR
-            children:
-              - check: draw_count >= 1
-              - check: target >= 1
-        actions:
-          - token -= 1
-          - bonus += 1
-  - convert_bonus:
-      mode: repeat
-      condition:
-        check: bonus >= 3
-        actions:
-          - bonus -= 3
-          - target += 1
+  - id: grant_bonus
+    mode: per_draw
+    tree:
+      all:
+        - check: token >= 1
+        - any:
+            - check: draw_count >= 1
+            - check: target >= 1
+      do:
+        - token -= 1
+        - bonus += 1
+  - id: convert_bonus
+    mode: repeat
+    tree:
+      check: bonus >= 3
+      do:
+        - bonus -= 3
+        - target += 1
 initial:
   - change main
 every_draw:
   - draw_count += 1
 ",
         "\
-retained_items:
-  - target: 2
-termination_rule:
-  condition:
-    op: OR
-    children:
-      - check: target >= 2
-        actions: terminate target_quota
-      - check: draw_count >= 10
-        actions: terminate draw_cap
+keep: {target: 2}
+finish:
+  first:
+    - when: target >= 2
+      stop: target_quota
+    - when: draw_count >= 10
+      stop: draw_cap
 ",
         MINIMAL_MANIFEST,
         "draw_count",
@@ -268,28 +261,30 @@ termination_rule:
         ["draw_cap", "target_quota"]
     );
 
-    // Mixed probability & weight pools with `item_resolve` doing a nested draw.
+    // Mixed probability & weight pools with `resolve` doing a nested draw.
     let nested_draw_program = compile_yaml(
         "\
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - gift
   - target
   - shard
 pools:
-  - main:
+  - id: main
+    entries:
       - probability: 1.0
-        actions: gift += 1
-  - gift_pool:
+        do: gift += 1
+  - id: gift_pool
+    entries:
       - weight: 1
-        actions: target += 1
+        do: target += 1
       - weight: 4
-        actions: shard += 1
-item_resolve:
+        do: shard += 1
+resolve:
   - item: gift
-    retain: 0
-    actions:
+    keep: 0
+    steps:
       - gift -= 1
       - draw gift_pool
 initial:
@@ -298,16 +293,13 @@ every_draw:
   - draw_count += 1
 ",
         "\
-retained_items:
-  - target: 1
-termination_rule:
-  condition:
-    op: OR
-    children:
-      - check: target >= 1
-        actions: terminate target_acquired
-      - check: draw_count >= 20
-        actions: terminate draw_cap
+keep: {target: 1}
+finish:
+  first:
+    - when: target >= 1
+      stop: target_acquired
+    - when: draw_count >= 20
+      stop: draw_cap
 ",
         MINIMAL_MANIFEST,
         "draw_count",
@@ -317,54 +309,53 @@ termination_rule:
     assert_eq!(nested_draw_program.item_resolves()[1].unwrap().retain, 0);
     assert_eq!(nested_draw_program.pool_entries()[1].threshold, 0.2);
 
-    // Non-zero `retain` in `item_resolve` combined with a `repeat` rule drawing an auxiliary pool.
+    // Non-zero `keep` in `resolve` combined with a `repeat` rule drawing an auxiliary pool.
     let duplicate_resolve_program = compile_yaml(
         "\
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - shard: 碎片
   - token: 兑换代币
   - reward: 奖励
 pools:
-  - main:
+  - id: main
+    entries:
       - probability: 0.25
-        actions: shard += 1
+        do: shard += 1
       - probability: 0.75
-        actions: token += 1
-  - exchange:
+        do: token += 1
+  - id: exchange
+    entries:
       - probability: 1
-        actions: reward += 1
-item_resolve:
+        do: reward += 1
+resolve:
   - item: shard
-    retain: 1
-    actions:
+    keep: 1
+    steps:
       - shard -= 1
       - token += 1
 initial:
   - change main
 rules:
-  - redeem:
-      mode: repeat
-      condition:
-        check: token >= 4
-        actions:
-          - token -= 4
-          - draw exchange
+  - id: redeem
+    mode: repeat
+    tree:
+      check: token >= 4
+      do:
+        - token -= 4
+        - draw exchange
 every_draw:
   - draw_count += 1
 ",
         "\
-retained_items:
-  - reward: 1
-termination_rule:
-  condition:
-    op: OR
-    children:
-      - check: reward >= 2
-        actions: terminate collection_goal
-      - check: draw_count >= 100
-        actions: terminate draw_cap
+keep: {reward: 1}
+finish:
+  first:
+    - when: reward >= 2
+      stop: collection_goal
+    - when: draw_count >= 100
+      stop: draw_cap
 ",
         MINIMAL_MANIFEST,
         "draw_count",
@@ -378,7 +369,7 @@ termination_rule:
     // Multi-entry weighted pool, multi-action `every_draw`, and `once` staged pool switching.
     let staged_weighted_program = compile_yaml(
         "\
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - cost_count: 消耗
@@ -391,32 +382,34 @@ items:
   - common_c
   - common_d
 pools:
-  - early:
+  - id: early
+    entries:
       - weight: 1
-        actions: target += 1
+        do: target += 1
       - weight: 4
-        actions: shard += 5
+        do: shard += 5
       - weight: 10
-        actions: dust += 3
+        do: dust += 3
       - weight: 20
-        actions: common_a += 1
+        do: common_a += 1
       - weight: 20
-        actions: common_b += 1
+        do: common_b += 1
       - weight: 20
-        actions: common_c += 1
+        do: common_c += 1
       - weight: 25
-        actions: common_d += 1
-  - late:
+        do: common_d += 1
+  - id: late
+    entries:
       - weight: 1
-        actions: target += 1
+        do: target += 1
       - weight: 1
-        actions: phase_token += 1
+        do: phase_token += 1
 rules:
-  - switch_stage:
-      mode: once
-      condition:
-        check: draw_count >= 5
-        actions: change late
+  - id: switch_stage
+    mode: once
+    tree:
+      check: draw_count >= 5
+      do: change late
 initial:
   - change early
 every_draw:
@@ -424,16 +417,13 @@ every_draw:
   - cost_count += 1
 ",
         "\
-retained_items:
-  - target: 1
-termination_rule:
-  condition:
-    op: OR
-    children:
-      - check: target >= 1
-        actions: terminate target_acquired
-      - check: draw_count >= 40
-        actions: terminate draw_cap
+keep: {target: 1}
+finish:
+  first:
+    - when: target >= 1
+      stop: target_acquired
+    - when: draw_count >= 40
+      stop: draw_cap
 ",
         MINIMAL_MANIFEST,
         "draw_count",
@@ -444,7 +434,7 @@ termination_rule:
     assert_eq!(staged_weighted_program.rules()[0].mode, RuleMode::Once);
     assert_eq!(staged_weighted_program.every_draw().count, 2);
 
-    // Full multi-stage package with chained `item_resolve`, non-first reduce action,
+    // Full multi-stage package with chained `resolve`, non-first reduce action,
     // manifest metadata containing nulls, and nested OR(AND(...), check) multi-word reasons.
     let full_manifest = "\
 id: test
@@ -480,127 +470,122 @@ items:
 - general_fragment: 通用碎片
 - cost_count: Cost
 pools:
-- begin_pool:
+- id: begin_pool
+  entries:
   - probability: 0.01
-    actions: target_item_1 += 1
+    do: target_item_1 += 1
   - probability: 0.09
-    actions: random_precious_item += 1
+    do: random_precious_item += 1
   - probability: 0.6
-    actions: random_ordinary_item += 1
+    do: random_ordinary_item += 1
   - probability: 0.3
-    actions: general_fragment += 5
-- pool_1:
+    do: general_fragment += 5
+- id: pool_1
+  entries:
   - probability: 0.005
-    actions: target_item_2 += 1
+    do: target_item_2 += 1
   - probability: 0.095
-    actions: random_precious_item += 1
+    do: random_precious_item += 1
   - probability: 0.7
-    actions: random_ordinary_item += 1
+    do: random_ordinary_item += 1
   - probability: 0.2
-    actions: general_fragment += 5
-- pool_2:
+    do: general_fragment += 5
+- id: pool_2
+  entries:
   - probability: 0.001
-    actions: target_item_3 += 1
+    do: target_item_3 += 1
   - probability: 0.099
-    actions: random_precious_item += 1
+    do: random_precious_item += 1
   - probability: 0.8
-    actions: random_ordinary_item += 1
+    do: random_ordinary_item += 1
   - probability: 0.1
-    actions: general_fragment += 5
-- precious_item_pool:
+    do: general_fragment += 5
+- id: precious_item_pool
+  entries:
   - probability: 0.1
-    actions: precious_item_1 += 1
+    do: precious_item_1 += 1
   - probability: 0.3
-    actions: precious_item_2 += 1
+    do: precious_item_2 += 1
   - probability: 0.6
-    actions: precious_item_3 += 1
-- ordinary_item_pool:
+    do: precious_item_3 += 1
+- id: ordinary_item_pool
+  entries:
   - probability: 0.1
-    actions: ordinary_item_1 += 1
+    do: ordinary_item_1 += 1
   - probability: 0.3
-    actions: ordinary_item_2 += 1
+    do: ordinary_item_2 += 1
   - probability: 0.6
-    actions: ordinary_item_3 += 1
+    do: ordinary_item_3 += 1
 every_draw:
 - draw_count += 1
 - cost_count += 10
 - general_fragment += 1
 rules:
-- have_target_item_1:
-    mode: once
-    condition:
-      check: target_item_1 >= 1
-      actions:
-      - change pool_1
-- have_target_item_2:
-    mode: once
-    condition:
-      check: target_item_2 >= 1
-      actions:
-      - change pool_2
-item_resolve:
+- id: have_target_item_1
+  mode: once
+  when: target_item_1 >= 1
+  do: change pool_1
+- id: have_target_item_2
+  mode: once
+  when: target_item_2 >= 1
+  do: change pool_2
+resolve:
 - item: random_precious_item
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - random_precious_item -= 1
   - draw precious_item_pool
 - item: random_ordinary_item
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - random_ordinary_item -= 1
   - draw ordinary_item_pool
 - item: precious_item_1
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - general_fragment += 120
   - precious_item_1 -= 1
 - item: precious_item_2
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - general_fragment += 60
   - precious_item_2 -= 1
 - item: precious_item_3
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - general_fragment += 20
   - precious_item_3 -= 1
 - item: ordinary_item_1
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - general_fragment += 60
   - ordinary_item_1 -= 1
 - item: ordinary_item_2
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - general_fragment += 30
   - ordinary_item_2 -= 1
 - item: ordinary_item_3
-  retain: 0
-  actions:
+  keep: 0
+  steps:
   - general_fragment += 10
   - ordinary_item_3 -= 1
 initial:
 - change begin_pool
-schema_version: 2
+schema_version: 3
 ";
     let full_termination = "\
-retained_items:
-- target_item_1: 1
-- target_item_2: 1
-- target_item_3: 1
-- general_fragment: 10000
-termination_rule:
-  condition:
-    op: OR
-    children:
-    - op: AND
-      children:
-      - check: target_item_1 >= 1
-      - check: target_item_2 >= 1
-      - check: target_item_3 >= 1
-      actions: terminate all target items obtained
-    - check: general_fragment >= 10000
-      actions: terminate fragment exchange
+keep: {target_item_1: 1, target_item_2: 1, target_item_3: 1, general_fragment: 10000}
+finish:
+  first:
+    - when:
+        all:
+          - target_item_1 >= 1
+          - target_item_2 >= 1
+          - target_item_3 >= 1
+      stop: all target items obtained
+    - when: general_fragment >= 10000
+      stop: fragment exchange
 ";
     let package_files = [
         ConfigPackageBytes {

@@ -90,21 +90,19 @@ fn make_deterministic_config(dir: &Path, id: &str, score_a: u32, score_b: u32) {
     fs::write(
         dir.join("config.yaml"),
         format!(
-            "schema_version: 2\nitems:\n  - item_a: 物品A\n  - item_b: 物品B\npools:\n  - main:\n      - probability: 1\n        actions:\n          - item_a += {score_a}\n          - item_b += {score_b}\ninitial:\n  - item_a = 0\n  - item_b = 0\nevery_draw: []\n"
+            "schema_version: 3\nitems:\n  - item_a: 物品A\n  - item_b: 物品B\npools:\n  - id: main\n    entries:\n      - probability: 1\n        do:\n          - item_a += {score_a}\n          - item_b += {score_b}\ninitial:\n  - item_a = 0\n  - item_b = 0\nevery_draw: []\n"
         ),
     )
     .unwrap();
     fs::write(
         dir.join("term.yaml"),
-        format!(
-            "retained_items: []\ntermination_rule:\n  condition:\n    check: item_a >= {score_a}\n    actions: terminate done\n"
-        ),
+        format!("finish:\n  when: item_a >= {score_a}\n  stop: done\n"),
     )
     .unwrap();
     fs::write(
         dir.join("slow.yaml"),
         format!(
-            "retained_items: []\ntermination_rule:\n  condition:\n    check: item_a >= {}\n    actions: terminate done\n",
+            "finish:\n  when: item_a >= {}\n  stop: done\n",
             score_a * 200
         ),
     )
@@ -118,8 +116,8 @@ fn build_synthetic_official_dist(dist_root: &Path, id: &str) {
     let manifest = format!(
         "id: {id}\nname: Official {id}\ndescription: Synthetic official package\nterminations:\n  - file: term.yaml\n    name: 官方固定步数\n"
     );
-    let config = "schema_version: 2\nitems:\n  - item_a: 官方物品A\npools:\n  - main:\n      - probability: 1\n        actions: item_a += 111\ninitial: item_a = 0\nevery_draw: []\n";
-    let term = "retained_items: []\ntermination_rule:\n  condition:\n    check: item_a >= 111\n    actions: terminate done\n";
+    let config = "schema_version: 3\nitems:\n  - item_a: 官方物品A\npools:\n  - id: main\n    entries:\n      - probability: 1\n        do: item_a += 111\ninitial: item_a = 0\nevery_draw: []\n";
+    let term = "finish:\n  when: item_a >= 111\n  stop: done\n";
 
     let mut cursor = Cursor::new(Vec::new());
     {
