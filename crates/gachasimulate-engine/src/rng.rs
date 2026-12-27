@@ -6,6 +6,7 @@ use gachasimulate_types::PoolEntry;
 const SEED_DOMAIN: u64 = 0x6761_6368_6173_696d; // "gachasim"
 const RUN_DOMAIN: u64 = 0x9e37_79b9_7f4a_7c15;
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct RunRng([u64; 4]);
 
 impl RunRng {

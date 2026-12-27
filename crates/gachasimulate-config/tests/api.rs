@@ -103,6 +103,16 @@ fn check_sources(root: &Path, require_package: bool) -> (usize, usize) {
         "{}: expected at least one item",
         root.display()
     );
+    let result = items
+        .iter()
+        .find(|item| item.id == "draw_count")
+        .unwrap_or(&items[0]);
+    for term in &snapshot.terminations {
+        let program = compile_snapshot(&snapshot, &term.file, &result.id)
+            .unwrap_or_else(|err| panic!("{}: {err}", root.join(&term.file).display()));
+        assert_eq!(program.items(), items);
+        assert_eq!(&program.items()[program.result_item() as usize], result);
+    }
     if require_package {
         let files = sorted_children(root)
             .iter()

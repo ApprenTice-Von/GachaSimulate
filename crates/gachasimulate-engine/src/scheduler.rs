@@ -12,6 +12,7 @@ use std::{
 use gachasimulate_types::{GsrHeaderMeta, ResultChunk};
 
 use crate::{
+    plan::ExecutionPlan,
     run::{RunControl, Scratch},
     CancelToken, CompiledProgram, GsrWriteSummary, ResultChunkWriter, SimulationError,
     SimulationOptions, SimulationProgress, MAX_CHUNK_RECORDS, MAX_RUNS,
@@ -47,7 +48,7 @@ fn run_batch<W: ResultChunkWriter, F: FnMut(SimulationProgress) + Send>(
     mut writer: W,
     mut on_progress: F,
 ) -> Result<GsrWriteSummary, SimulationError> {
-    if *writer.metadata() != GsrHeaderMeta::from_program(batch.program, batch.options)? {
+    if *writer.metadata() != GsrHeaderMeta::from_program(batch.plan.program, batch.options)? {
         return Err(SimulationError::HeaderMismatch);
     }
     check_cancelled(batch.cancel)?;
@@ -89,7 +90,7 @@ fn invalid_options(message: impl Into<String>) -> SimulationError {
 }
 
 struct Batch<'a> {
-    program: &'a CompiledProgram,
+    plan: ExecutionPlan<'a>,
     options: &'a SimulationOptions,
     cancel: &'a CancelToken,
     chunk_size: u64,
@@ -149,7 +150,7 @@ impl<'a> Batch<'a> {
         let chunk_size = chunk_size.min(options.total_runs);
         let chunks = options.total_runs.div_ceil(chunk_size);
         Ok(Self {
-            program,
+            plan: ExecutionPlan::new(program),
             options,
             cancel,
             chunk_size,
@@ -168,7 +169,7 @@ impl<'a> Batch<'a> {
         let end = (start_run + self.chunk_size).min(self.options.total_runs);
         let mut records = Vec::with_capacity((end - start_run) as usize);
         for run_index in start_run..end {
-            records.push(scratch.run(self.program, self.options.seed, run_index, Some(control))?);
+            records.push(scratch.run(&self.plan, self.options.seed, run_index, Some(control))?);
         }
         Ok(ResultChunk { start_run, records })
     }
@@ -181,7 +182,7 @@ impl<'a> Batch<'a> {
             cancel: self.cancel,
             stop_at: None,
         };
-        let mut scratch = Scratch::new(self.program);
+        let mut scratch = Scratch::new(self.plan.program);
         for index in 0..self.chunks {
             write(&self.compute_chunk(index * self.chunk_size, &mut scratch, control)?)?;
         }
@@ -237,7 +238,7 @@ impl<'a> Batch<'a> {
             cancel: self.cancel,
             stop_at: Some(&window.stop_at),
         };
-        let mut scratch = Scratch::new(self.program);
+        let mut scratch = Scratch::new(self.plan.program);
         while let Some(index) = window.claim(self) {
             let start = index * self.chunk_size;
             let result = compute(start, &mut scratch, control);

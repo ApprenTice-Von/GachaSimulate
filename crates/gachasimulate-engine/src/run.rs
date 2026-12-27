@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gachasimulate_types::{Action, ActionRange, Comparison, ConditionNode, LogicOp, RuleMode};
 
 use crate::{
-    rng::RunRng, CancelToken, CompiledProgram, ResultRecord, SimulationError, MAX_FRAME_DEPTH,
-    MAX_RUN_STEPS,
+    plan::{ExecutionPlan, RulePlan, TerminationPlan},
+    rng::RunRng,
+    CancelToken, CompiledProgram, ResultRecord, SimulationError, MAX_FRAME_DEPTH, MAX_RUN_STEPS,
 };
 
 const CANCEL_CHECK_INTERVAL: u64 = 4096;
@@ -53,7 +54,7 @@ impl Scratch {
 
     pub(crate) fn run(
         &mut self,
-        program: &CompiledProgram,
+        plan: &ExecutionPlan<'_>,
         seed: i64,
         run_index: u64,
         control: Option<RunControl<'_>>,
@@ -61,6 +62,17 @@ impl Scratch {
         if let Some(control) = control {
             control.check(run_index)?;
         }
+        self.start(plan.program, seed, run_index, control)
+            .execute(plan)
+    }
+
+    fn start<'a>(
+        &'a mut self,
+        program: &'a CompiledProgram,
+        seed: i64,
+        run_index: u64,
+        control: Option<RunControl<'a>>,
+    ) -> Run<'a> {
         self.inventory.fill(0);
         self.once_fired.fill(false);
         self.frames.clear();
@@ -76,7 +88,6 @@ impl Scratch {
             reason: 0,
             steps: 0,
         }
-        .execute()
     }
 }
 
@@ -93,7 +104,7 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn execute(mut self) -> Result<ResultRecord, SimulationError> {
+    fn execute(&mut self, plan: &ExecutionPlan<'_>) -> Result<ResultRecord, SimulationError> {
         self.execute_actions(self.program.initial())?;
         while !self.stop {
             self.execute_actions(self.program.every_draw())?;
@@ -102,24 +113,20 @@ impl Run<'_> {
             }
             let actions = self.draw(self.pool);
             self.execute_actions(actions)?;
-            for (index, rule) in self.program.rules().iter().enumerate() {
-                if self.stop {
-                    break;
-                }
-                if rule.mode == RuleMode::Once && self.scratch.once_fired[index] {
-                    continue;
-                }
-                while self.matches(rule.condition)? {
-                    if rule.mode == RuleMode::Once {
-                        self.scratch.once_fired[index] = true;
-                    }
-                    self.execute_collected()?;
-                    if self.stop || rule.mode != RuleMode::Repeat {
-                        break;
-                    }
-                }
+            if self.stop {
+                break;
             }
-            if !self.stop && self.matches(self.program.termination_condition())? {
+            self.execute_rules(&plan.rules)?;
+            if self.stop {
+                break;
+            }
+            let root = match plan.termination {
+                TerminationPlan::Interpret => {
+                    self.program.condition_nodes()[self.program.termination_condition() as usize]
+                }
+                TerminationPlan::Check(node) => node,
+            };
+            if self.matches(root)? {
                 self.execute_collected()?;
             }
         }
@@ -132,6 +139,55 @@ impl Run<'_> {
             })?,
             reason_index: self.reason,
         })
+    }
+
+    fn execute_rules(&mut self, rules: &RulePlan) -> Result<(), SimulationError> {
+        match rules {
+            RulePlan::Interpret => {
+                for (index, rule) in self.program.rules().iter().enumerate() {
+                    self.execute_rule(index, rule.mode, rule.condition)?;
+                    if self.stop {
+                        break;
+                    }
+                }
+            }
+            RulePlan::Groups(groups) => {
+                for group in groups {
+                    for index in group.indices.clone() {
+                        self.execute_rule(
+                            index,
+                            group.mode,
+                            self.program.rules()[index].condition,
+                        )?;
+                        if self.stop {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn execute_rule(
+        &mut self,
+        index: usize,
+        mode: RuleMode,
+        condition: u32,
+    ) -> Result<(), SimulationError> {
+        if mode == RuleMode::Once && self.scratch.once_fired[index] {
+            return Ok(());
+        }
+        while self.matches(self.program.condition_nodes()[condition as usize])? {
+            if mode == RuleMode::Once {
+                self.scratch.once_fired[index] = true;
+            }
+            self.execute_collected()?;
+            if self.stop || mode != RuleMode::Repeat {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn step(&mut self) -> Result<(), SimulationError> {
@@ -157,17 +213,17 @@ impl Run<'_> {
         entries[self.rng.entry_index(entries)].actions
     }
 
-    fn matches(&mut self, condition: u32) -> Result<bool, SimulationError> {
+    fn matches(&mut self, condition: ConditionNode) -> Result<bool, SimulationError> {
         self.scratch.collected_actions.clear();
-        self.collect_condition_actions(condition)
+        self.collect_node(condition)
     }
 
     // Program validation bounds condition recursion depth. Each failed child
     // rolls back its own ranges before returning to its parent.
-    fn collect_condition_actions(&mut self, condition: u32) -> Result<bool, SimulationError> {
+    fn collect_node(&mut self, node: ConditionNode) -> Result<bool, SimulationError> {
         self.step()?;
         let start = self.scratch.collected_actions.len();
-        let matched = match self.program.condition_nodes()[condition as usize] {
+        let matched = match node {
             ConditionNode::Check {
                 item,
                 op,
@@ -203,7 +259,9 @@ impl Run<'_> {
                 let short_circuit = op == LogicOp::Or;
                 let mut matched = !short_circuit;
                 for &child in children {
-                    if self.collect_condition_actions(child)? == short_circuit {
+                    if self.collect_node(self.program.condition_nodes()[child as usize])?
+                        == short_circuit
+                    {
                         matched = short_circuit;
                         break;
                     }
@@ -310,6 +368,9 @@ impl Run<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod differential;
 
 #[cfg(test)]
 mod tests {

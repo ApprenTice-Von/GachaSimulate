@@ -1270,6 +1270,7 @@ dependencies = [
 name = "gachasimulate-engine"
 version = "0.1.0"
 dependencies = [
+ "gachasimulate-config",
  "gachasimulate-types",
 ]
 

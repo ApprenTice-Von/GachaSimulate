@@ -17,6 +17,7 @@
 
 mod analyze;
 mod format;
+mod plan;
 mod rng;
 mod run;
 mod scheduler;
@@ -44,5 +45,6 @@ pub fn run_single_deterministic(
     seed: i64,
     run_index: u64,
 ) -> Result<ResultRecord, SimulationError> {
-    run::Scratch::new(program).run(program, seed, run_index, None)
+    let plan = plan::ExecutionPlan::new(program);
+    run::Scratch::new(program).run(&plan, seed, run_index, None)
 }
