@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gachasimulate_types::{Action, ActionRange, Comparison, ConditionNode, LogicOp, RuleMode};
 
 use crate::{
-    plan::{ExecutionPlan, RulePlan, TerminationPlan},
+    plan::{
+        ExecutionPlan, Jump, RuleGroup, RulePlan, SinglePool, TerminationPlan, Test, Threshold,
+        FAIL, PASS,
+    },
     rng::RunRng,
     CancelToken, CompiledProgram, ResultRecord, SimulationError, MAX_FRAME_DEPTH, MAX_RUN_STEPS,
 };
@@ -37,7 +40,11 @@ struct Frame {
 
 pub(crate) struct Scratch {
     inventory: Vec<i64>,
-    once_fired: Vec<bool>,
+    // For an individual once rule this is 0 or 1. Ordered groups use
+    // their first slot to store the length of the fired prefix.
+    fired: Vec<usize>,
+    #[cfg(test)]
+    comparisons: u64,
     frames: Vec<Frame>,
     collected_actions: Vec<ActionRange>,
 }
@@ -46,7 +53,9 @@ impl Scratch {
     pub(crate) fn new(program: &CompiledProgram) -> Self {
         Self {
             inventory: vec![0; program.items().len()],
-            once_fired: vec![false; program.rules().len()],
+            fired: vec![0; program.rules().len()],
+            #[cfg(test)]
+            comparisons: 0,
             frames: Vec::new(),
             collected_actions: Vec::new(),
         }
@@ -74,7 +83,11 @@ impl Scratch {
         control: Option<RunControl<'a>>,
     ) -> Run<'a> {
         self.inventory.fill(0);
-        self.once_fired.fill(false);
+        self.fired.fill(0);
+        #[cfg(test)]
+        {
+            self.comparisons = 0;
+        }
         self.frames.clear();
         self.collected_actions.clear();
         Run {
@@ -106,6 +119,10 @@ struct Run<'a> {
 impl Run<'_> {
     fn execute(&mut self, plan: &ExecutionPlan<'_>) -> Result<ResultRecord, SimulationError> {
         self.execute_actions(self.program.initial())?;
+        let mut prefix = 0;
+        if let Some(single) = &plan.single {
+            self.accumulate(single)?;
+        }
         while !self.stop {
             self.execute_actions(self.program.every_draw())?;
             if self.stop {
@@ -120,14 +137,37 @@ impl Run<'_> {
             if self.stop {
                 break;
             }
-            let root = match plan.termination {
-                TerminationPlan::Interpret => {
-                    self.program.condition_nodes()[self.program.termination_condition() as usize]
+            match &plan.termination {
+                TerminationPlan::Prefix(leaves, actions) => {
+                    let mut cost = 0;
+                    while let Some(l) = leaves.get(prefix) {
+                        self.charge(l.cost - cost)?;
+                        cost = l.cost;
+                        if !self.test(l.test) {
+                            break;
+                        }
+                        prefix += 1;
+                    }
+                    if prefix == leaves.len() {
+                        self.execute_actions(*actions)?;
+                    }
                 }
-                TerminationPlan::Check(node) => node,
-            };
-            if self.matches(root)? {
-                self.execute_collected()?;
+                TerminationPlan::Branch(code) => {
+                    if let Some(actions) = self.branch(code)? {
+                        self.execute_actions(actions)?;
+                    }
+                }
+                other => {
+                    let node = if let TerminationPlan::Check(n) = other {
+                        *n
+                    } else {
+                        self.program.condition_nodes()
+                            [self.program.termination_condition() as usize]
+                    };
+                    if self.matches(node)? {
+                        self.execute_collected()?;
+                    }
+                }
             }
         }
 
@@ -153,17 +193,133 @@ impl Run<'_> {
             }
             RulePlan::Groups(groups) => {
                 for group in groups {
-                    for index in group.indices.clone() {
-                        self.execute_rule(
-                            index,
-                            group.mode,
-                            self.program.rules()[index].condition,
-                        )?;
-                        if self.stop {
-                            return Ok(());
+                    match group {
+                        RuleGroup::Original(i) => {
+                            let r = &self.program.rules()[*i];
+                            self.execute_rule(*i, r.mode, r.condition)?;
+                        }
+                        RuleGroup::Ordered(i, rows) => self.ordered(*i, rows)?,
+                        RuleGroup::Stages(rows) => self.ordered(0, rows)?,
+                        RuleGroup::Branch(i, code) => {
+                            let mode = self.program.rules()[*i].mode;
+                            if mode == RuleMode::Once && self.scratch.fired[*i] != 0 {
+                                continue;
+                            }
+                            while let Some(actions) = self.branch(code)? {
+                                if mode == RuleMode::Once {
+                                    self.scratch.fired[*i] = 1;
+                                }
+                                self.execute_actions(actions)?;
+                                if self.stop || mode != RuleMode::Repeat {
+                                    break;
+                                }
+                            }
                         }
                     }
+                    if self.stop {
+                        return Ok(());
+                    }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn ordered(&mut self, start: usize, rows: &[Threshold]) -> Result<(), SimulationError> {
+        let mut i = self.scratch.fired[start];
+        while let Some(r) = rows.get(i) {
+            self.step()?;
+            if !self.test(Test {
+                item: r.item,
+                op: Comparison::Ge,
+                value: r.value,
+            }) {
+                // Later thresholds also fail (or later stages still have zero).
+                return self.charge((rows.len() - i - 1) as u64);
+            }
+            i += 1;
+            self.scratch.fired[start] = i;
+            self.execute_actions(r.actions)?;
+            // Rewards may reset the counter or advance across several thresholds.
+            if self.stop {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn accumulate(&mut self, plan: &SinglePool) -> Result<(), SimulationError> {
+        let entries = self.program.pools()[0]
+            .entries
+            .get(self.program.pool_entries())
+            .unwrap();
+        loop {
+            // Charge before each observable change, including RNG consumption
+            // between the counter and award actions.
+            self.step()?;
+            self.scratch.inventory[plan.counter as usize] += 1;
+            let award = &plan.awards[self.rng.entry_index(entries)];
+            self.step()?;
+            let value = &mut self.scratch.inventory[award.item as usize];
+            *value += award.amount;
+            let value = *value;
+            #[cfg(test)]
+            {
+                self.scratch.comparisons += u64::from(award.target.is_some());
+            }
+            if let Some(t) = award.target.filter(|t| value >= t.value) {
+                self.charge(t.cost)?;
+                self.step()?;
+                self.reason = t.reason;
+                self.stop = true;
+                return Ok(());
+            }
+            self.charge(plan.miss)?;
+        }
+    }
+
+    fn branch(&mut self, code: &[Jump]) -> Result<Option<ActionRange>, SimulationError> {
+        let mut pc = code.len() - 1;
+        let mut actions = ActionRange::EMPTY;
+        loop {
+            let j = &code[pc];
+            self.charge(j.cost)?;
+            if let Some(a) = j.select {
+                actions = a;
+            }
+            pc = j.next[self.test(j.test) as usize];
+            match pc {
+                PASS => return Ok(Some(actions)),
+                FAIL => return Ok(None),
+                _ => (),
+            }
+        }
+    }
+
+    fn test(&mut self, t: Test) -> bool {
+        #[cfg(test)]
+        {
+            self.scratch.comparisons += 1;
+        }
+        let v = self.scratch.inventory[t.item as usize];
+        match t.op {
+            Comparison::Eq => v == t.value,
+            Comparison::Ne => v != t.value,
+            Comparison::Lt => v < t.value,
+            Comparison::Le => v <= t.value,
+            Comparison::Gt => v > t.value,
+            Comparison::Ge => v >= t.value,
+        }
+    }
+
+    fn charge(&mut self, n: u64) -> Result<(), SimulationError> {
+        if n < CANCEL_CHECK_INTERVAL - self.steps % CANCEL_CHECK_INTERVAL
+            && self.steps + n <= MAX_RUN_STEPS
+        {
+            self.steps += n;
+        } else {
+            for _ in 0..n {
+                self.step()?;
             }
         }
         Ok(())
@@ -175,12 +331,12 @@ impl Run<'_> {
         mode: RuleMode,
         condition: u32,
     ) -> Result<(), SimulationError> {
-        if mode == RuleMode::Once && self.scratch.once_fired[index] {
+        if mode == RuleMode::Once && self.scratch.fired[index] != 0 {
             return Ok(());
         }
         while self.matches(self.program.condition_nodes()[condition as usize])? {
             if mode == RuleMode::Once {
-                self.scratch.once_fired[index] = true;
+                self.scratch.fired[index] = 1;
             }
             self.execute_collected()?;
             if self.stop || mode != RuleMode::Repeat {
@@ -230,6 +386,10 @@ impl Run<'_> {
                 value,
                 actions,
             } => {
+                #[cfg(test)]
+                {
+                    self.scratch.comparisons += 1;
+                }
                 let inventory = self.scratch.inventory[item as usize];
                 let matched = match op {
                     Comparison::Eq => inventory == value,
@@ -402,3 +562,10 @@ mod tests {
         assert!(matches!(run.step(), Err(SimulationError::Cancelled)));
     }
 }
+
+#[cfg(test)]
+mod benchmark;
+
+#[cfg(test)]
+#[path = "../tests/support/program.rs"]
+mod program;

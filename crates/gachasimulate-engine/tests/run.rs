@@ -1,91 +1,14 @@
 use gachasimulate_engine::{run_single_deterministic, MAX_FRAME_DEPTH, MAX_RUN_STEPS};
 use gachasimulate_types::{
     fixtures::{deterministic_program, DETERMINISTIC_RECORD},
-    Action::{self, AddItem, Change, Draw, ReduceItem, SetItem, Terminate},
-    ActionRange, Comparison, CompiledProgram, CompiledProgramParts, ConditionNode, ConfigItem,
-    ItemResolve, LogicOp, Pool, PoolEntry, ResultRecord, Rule, RuleMode, SimulationError,
+    Action::{AddItem, Change, Draw, ReduceItem, SetItem, Terminate},
+    ActionRange, Comparison, CompiledProgram, CompiledProgramParts, ItemResolve, LogicOp,
+    ResultRecord, Rule, RuleMode, SimulationError,
 };
 
-fn empty_program() -> CompiledProgramParts {
-    let mut program = deterministic_program().into_parts();
-    program.actions.clear();
-    program.initial = ActionRange::EMPTY;
-    program.every_draw = ActionRange::EMPTY;
-    program.pool_entries[0].actions = ActionRange::EMPTY;
-    program.condition_nodes.clear();
-    program.termination_condition = check(&mut program, 0, Comparison::Lt, 0, &[]);
-    program
-}
-
-fn actions(program: &mut CompiledProgramParts, actions: &[Action]) -> ActionRange {
-    let begin = program.actions.len() as u32;
-    program.actions.extend_from_slice(actions);
-    ActionRange::new(begin, actions.len() as u32)
-}
-
-fn check(
-    program: &mut CompiledProgramParts,
-    item: u32,
-    op: Comparison,
-    value: i64,
-    on_match: &[Action],
-) -> u32 {
-    let id = program.condition_nodes.len() as u32;
-    let actions = actions(program, on_match);
-    program.condition_nodes.push(ConditionNode::Check {
-        item,
-        op,
-        value,
-        actions,
-    });
-    id
-}
-
-fn logic(
-    program: &mut CompiledProgramParts,
-    op: LogicOp,
-    children: &[u32],
-    on_match: &[Action],
-) -> u32 {
-    let id = program.condition_nodes.len() as u32;
-    let begin = program.condition_children.len() as u32;
-    program.condition_children.extend_from_slice(children);
-    let actions = actions(program, on_match);
-    program.condition_nodes.push(ConditionNode::Logic {
-        op,
-        children: ActionRange::new(begin, children.len() as u32),
-        actions,
-    });
-    id
-}
-
-fn item(program: &mut CompiledProgramParts, id: &str) -> u32 {
-    let index = program.items.len() as u32;
-    program.items.push(ConfigItem {
-        id: id.into(),
-        name: id.into(),
-    });
-    program.item_resolves.push(None);
-    index
-}
-
-fn pool(program: &mut CompiledProgramParts, id: &str, on_draw: &[Action]) -> u32 {
-    let index = program.pools.len() as u32;
-    program.pools.push(Pool {
-        id: id.into(),
-        entries: ActionRange::new(program.pool_entries.len() as u32, 1),
-    });
-    let actions = actions(program, on_draw);
-    program.pool_entries.push(PoolEntry {
-        threshold: 1.0,
-        actions,
-    });
-    index
-}
-
-fn build(parts: &CompiledProgramParts) -> CompiledProgram {
-    CompiledProgram::try_from_parts(parts.clone()).unwrap()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::*;
 
 fn assert_result(program: &CompiledProgramParts, value: u64, reason_index: u32) {
     let compiled = build(program);

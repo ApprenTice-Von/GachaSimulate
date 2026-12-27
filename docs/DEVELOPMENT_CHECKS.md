@@ -39,6 +39,8 @@ cargo test -p gachasimulate-config --no-default-features
 # 可选：校验官方源码的包文件集合、主配置和各终止文件
 $env:GACHASIMULATE_OFFICIAL_CONFIGS = (Resolve-Path ../GachaSimulate-Configs/configs).Path
 cargo test -p gachasimulate-config -- --ignored
+# 可选：本地单线程 release 差分与测速，另计四线程模拟、写入和分析总耗时
+cargo test --release -p gachasimulate-engine --lib benchmark_plans -- --ignored --nocapture
 Remove-Item Env:GACHASIMULATE_OFFICIAL_CONFIGS -ErrorAction SilentlyContinue
 
 # 可选：从官方 dist（index.json 与 ZIP）验证安装、编译、模拟和分析
@@ -49,6 +51,8 @@ Remove-Item Env:GACHASIMULATE_CONFIGS_DIST -ErrorAction SilentlyContinue
 ```
 
 跨仓库检查假定两个仓库位于同一父目录。`desktop_host_e2e` 是普通测试，设置 `GACHASIMULATE_CONFIGS_DIST` 后使用指定的打包产物，未设置时使用测试生成的离线包。
+
+`benchmark_plans` 按 manifest 遍历场景，复用每线程库存与缓冲。各路径行依次输出通用耗时（ms）、所测路径耗时（ms）和加速比。每组预热后交替测七批，分别求耗时中位数和两者之比，三组结果逐列取中位数。另输出平均计划构建耗时（μs）、四线程端到端耗时（ms）、单批逻辑步数和两条路径的实际条件比较次数。测速需要本地配置源码，耗时不作为 CI 门槛。
 
 ### 前端、契约与仓库质量
 
