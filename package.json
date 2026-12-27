@@ -1,10 +1,12 @@
 {
   "name": "gachasimulate",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "packageManager": "pnpm@11.3.0",
   "description": "GachaSimulate desktop simulator and visualization workbench",
   "private": true,
   "scripts": {
+    "version:sync": "node scripts/sync_version.mjs",
+    "version:check": "node scripts/sync_version.mjs --check",
     "dev": "pnpm run tauri:dev",
     "dev:tauri:renderer": "vite --config vite.tauri.config.ts",
     "test:tauri:renderer:dev": "node --test scripts/tauri_renderer_dev.test.mjs",
@@ -13,7 +15,7 @@
     "tauri:stage-worker": "pwsh -NoProfile -File scripts/stage_tauri_worker.ps1",
     "tauri:dev": "pnpm run tauri:stage-worker && tauri dev",
     "prepare:tauri-licenses": "node scripts/application_licenses.mjs",
-    "package:tauri:win": "pnpm run prepare:tauri-licenses && pnpm run tauri:stage-worker && tauri build --bundles nsis --config src-tauri/tauri.package.conf.json",
+    "package:tauri:win": "pnpm run version:check && pnpm run prepare:tauri-licenses && pnpm run tauri:stage-worker && tauri build --bundles nsis --config src-tauri/tauri.package.conf.json",
     "test:package:tauri:win": "node scripts/verify_tauri_windows_package.mjs",
     "test:installed:ui": "pwsh -NoProfile -File scripts/test_tauri_installed_ui.ps1",
     "test:markdown:links": "node --test scripts/markdown_links.test.mjs",
