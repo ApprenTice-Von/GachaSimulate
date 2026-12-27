@@ -1,7 +1,5 @@
 # GachaSimulate
 
-简体中文 | [English](<README.en.md>)
-
 可配置的 Monte Carlo 抽卡模拟与结果可视化桌面工具，用于分析抽卡规则下的物品数量分布、分位数与终止原因。
 
 ## 亮点
@@ -15,11 +13,11 @@
 
 ### 下载安装
 
-从 [GitHub Releases](<https://github.com/Apprentice-Geo/GachaSimulate/releases>) 下载 Windows x64 安装包（`GachaSimulate_<version>_x64-setup.exe`），安装后启动应用。
+从 [GitHub Releases](<https://github.com/ApprenTice-Von/GachaSimulate/releases>) 下载 Windows x64 安装包（`GachaSimulate_<version>_x64-setup.exe`），安装后启动应用。
 
 ### 运行第一次模拟
 
-1. 打开「配置仓库」，选择配置并安装。默认来源为 [GachaSimulate-Configs](<https://github.com/Apprentice-Geo/GachaSimulate-Configs>)。已有本地配置时，也可以点击「选择本地目录」。
+1. 打开「配置仓库」，选择配置并安装。默认来源为 [GachaSimulate-Configs](<https://github.com/ApprenTice-Von/GachaSimulate-Configs>)。已有本地配置时，也可以点击「选择本地目录」。
 2. 进入「运行模拟」，选好配置、终止条件和统计物品，设置模拟次数后点击「启动模拟」。
 3. 状态变为「已完成」后，点击「查看本次结果」进入结果可视化。需要找到保存的 GSR 文件时，点击「打开结果目录」。
 
