@@ -1,6 +1,6 @@
 {
   "name": "gachasimulate",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "packageManager": "pnpm@11.3.0",
   "description": "GachaSimulate desktop simulator and visualization workbench",
   "private": true,
