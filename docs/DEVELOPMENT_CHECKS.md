@@ -36,16 +36,19 @@ cargo test --workspace --exclude gachasimulate-tauri
 # 检查跨平台配置 crate（不启用可选 zip 特性，对应 Ubuntu/Linux CI 编译边界）
 cargo test -p gachasimulate-config --no-default-features
 
-# 可选：对配置仓库展开后的原始源码目录校验全部配置包与编译（api.rs）
-$env:GACHASIMULATE_OFFICIAL_CONFIGS = "d:\codes\GachaSimulate-Configs"
+# 可选：校验官方源码的包文件集合、主配置和各终止文件
+$env:GACHASIMULATE_OFFICIAL_CONFIGS = (Resolve-Path ../GachaSimulate-Configs/configs).Path
 cargo test -p gachasimulate-config -- --ignored
 Remove-Item Env:GACHASIMULATE_OFFICIAL_CONFIGS -ErrorAction SilentlyContinue
 
-# 可选：对配置仓库打包产物 dist（含 index.json 与 ZIP）验证安装、编译和模拟
-$env:GACHASIMULATE_CONFIGS_DIST = "d:\codes\GachaSimulate-Configs\dist"
+# 可选：从官方 dist（index.json 与 ZIP）验证安装、编译、模拟和分析
+$env:GACHASIMULATE_CONFIGS_DIST = (Resolve-Path ../GachaSimulate-Configs/dist).Path
 cargo test -p gachasimulate-config-store -p gachasimulate-cli -- --ignored
+cargo test -p gachasimulate-host --test desktop_host_e2e
 Remove-Item Env:GACHASIMULATE_CONFIGS_DIST -ErrorAction SilentlyContinue
 ```
+
+跨仓库检查假定两个仓库位于同一父目录。`desktop_host_e2e` 是普通测试，设置 `GACHASIMULATE_CONFIGS_DIST` 后使用指定的打包产物，未设置时使用测试生成的离线包。
 
 ### 前端、契约与仓库质量
 

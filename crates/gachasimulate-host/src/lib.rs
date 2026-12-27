@@ -124,13 +124,13 @@ impl DesktopHost {
 
     pub fn open_app_link(&self, link: AppLink) -> Result<(), DesktopError> {
         let url = match link {
-            AppLink::Project => "https://github.com/Apprentice-Geo/GachaSimulate#readme",
-            AppLink::Issues => "https://github.com/Apprentice-Geo/GachaSimulate/issues",
+            AppLink::Project => "https://github.com/ApprenTice-Von/GachaSimulate#readme",
+            AppLink::Issues => "https://github.com/ApprenTice-Von/GachaSimulate/issues",
             AppLink::License => {
-                "https://github.com/Apprentice-Geo/GachaSimulate/blob/HEAD/LICENSE.txt"
+                "https://github.com/ApprenTice-Von/GachaSimulate/blob/HEAD/LICENSE.txt"
             }
             AppLink::Notices => {
-                "https://github.com/Apprentice-Geo/GachaSimulate/blob/HEAD/THIRD_PARTY_NOTICES.md"
+                "https://github.com/ApprenTice-Von/GachaSimulate/blob/HEAD/THIRD_PARTY_NOTICES.md"
             }
         };
         self.open(HostOpenTarget::Url(url))
