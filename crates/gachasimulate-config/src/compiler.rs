@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::program_builder::{range, Arena, Ids};
 use crate::source::{
-    config_items, diagnostic, list, only_fields, read_config_manifest, safe_integer, single_field,
+    config_items, diagnostic, list, only_fields, read_config_manifest, safe_integer,
 };
 use crate::yaml::{self, mapping, Value};
 use crate::{
@@ -17,10 +17,13 @@ pub fn compile_yaml(
     manifest_yaml: &str,
     result_item: &str,
 ) -> Result<CompiledProgram, CompileError> {
-    let config = yaml::parse(config_yaml, "config")?;
-    let termination = yaml::parse(termination_yaml, "termination")?;
     read_config_manifest(manifest_yaml)?;
-    Ok(prepare(config.root())?.compile(termination.root(), result_item)?)
+    Ok(prepare(config_yaml)?.compile(termination_yaml, result_item)?)
+}
+
+fn in_file(mut error: CompileDiagnostic, file: &str) -> CompileDiagnostic {
+    error.message = format!("{file}: {}", error.message);
+    error
 }
 
 /// Compiles the selected termination file from a single snapshot.
@@ -29,7 +32,8 @@ pub fn compile_snapshot(
     termination_file: &str,
     result_item: &str,
 ) -> Result<CompiledProgram, CompileError> {
-    let manifest = read_config_manifest(&snapshot.manifest_yaml)?;
+    let manifest = read_config_manifest(&snapshot.manifest_yaml)
+        .map_err(|CompileError::Diagnostic(e)| in_file(e, crate::MANIFEST_FILE))?;
     if !manifest
         .terminations
         .iter()
@@ -47,9 +51,16 @@ pub fn compile_snapshot(
             format!("missing from config snapshot: {termination_file}"),
         )
     })?;
-    let config = yaml::parse(&snapshot.config_yaml, "config")?;
-    let termination = yaml::parse(&termination.content, "termination")?;
-    Ok(prepare(config.root())?.compile(termination.root(), result_item)?)
+    let config = prepare(&snapshot.config_yaml).map_err(|e| in_file(e, CONFIG_FILE))?;
+    Ok(config
+        .compile(&termination.content, result_item)
+        .map_err(|e| {
+            if e.path == "result_item" {
+                e
+            } else {
+                in_file(e, termination_file)
+            }
+        })?)
 }
 
 /// Validates the config once and each termination against independent compiler
@@ -59,22 +70,18 @@ pub fn validate_config_files(
     config_yaml: &str,
     terminations: &[TerminationSource],
 ) -> Result<Vec<ConfigItem>, BatchValidationError> {
-    let config = yaml::parse(config_yaml, "config")
-        .and_then(|document| prepare(document.root()))
-        .map_err(|error| BatchValidationError {
-            failed_files: vec![CONFIG_FILE.into()],
-            diagnostics: vec![error],
-        })?;
+    let config = prepare(config_yaml).map_err(|error| BatchValidationError {
+        failed_files: vec![CONFIG_FILE.into()],
+        diagnostics: vec![error],
+    })?;
     let mut failures = BatchValidationError {
         failed_files: Vec::new(),
         diagnostics: Vec::new(),
     };
     for term in terminations {
-        let result = yaml::parse(&term.content, "termination").and_then(|document| {
-            let mut arena = Arena::default();
-            apply_termination(&mut arena, &config.ids, document.root())?;
-            config.arena.check_reason_limit(Some(&arena))
-        });
+        let mut arena = Arena::default();
+        let result = apply_termination(&mut arena, &config.ids, &term.content)
+            .and_then(|_| config.arena.check_reason_limit(Some(&arena)));
         if let Err(error) = result {
             failures.failed_files.push(term.file.clone());
             failures.diagnostics.push(error);
@@ -99,7 +106,12 @@ struct PreparedConfig {
     every_draw: ActionRange,
 }
 
-fn prepare(raw: Value<'_>) -> Result<PreparedConfig, CompileDiagnostic> {
+fn prepare(text: &str) -> Result<PreparedConfig, CompileDiagnostic> {
+    let doc = yaml::parse(text, "config")?;
+    prepare_document(doc.root()).map_err(|e| doc.locate(e))
+}
+
+fn prepare_document(raw: Value<'_>) -> Result<PreparedConfig, CompileDiagnostic> {
     let config = mapping(raw, "config")?;
     only_fields(
         config,
@@ -111,13 +123,11 @@ fn prepare(raw: Value<'_>) -> Result<PreparedConfig, CompileDiagnostic> {
             "initial",
             "every_draw",
             "rules",
-            "item_resolve",
+            "resolve",
+            "stages",
         ],
     )?;
-    if config.get("schema_version").integer() != Some(2) {
-        return Err(diagnostic("config.schema_version", "must be 2"));
-    }
-    let items = config_items(config.get("items"))?;
+    let items = config_items(config, true)?;
     let mut ids = Ids {
         items: items
             .iter()
@@ -127,17 +137,31 @@ fn prepare(raw: Value<'_>) -> Result<PreparedConfig, CompileDiagnostic> {
         pools: Default::default(),
     };
     let mut arena = Arena::default();
-    let (pools, pool_entries) = compile_pools(config.get("pools"), &mut ids, &mut arena)?;
-    let item_resolves = compile_resolves(config.get("item_resolve"), &ids, &mut arena)?;
+    let mut rules = Vec::new();
+    let stages = config.get("stages");
+    let (pools, pool_entries) = if stages.is_present() {
+        if config.get("pools").is_present() || config.get("rules").is_present() {
+            return Err(diagnostic(
+                "config.stages",
+                "cannot combine stages with pools or rules",
+            ));
+        }
+        compile_stages(stages, &mut ids, &mut arena, &mut rules)?
+    } else {
+        compile_pools(config.get("pools"), &mut ids, &mut arena)?
+    };
+    let item_resolves = compile_resolves(config.get("resolve"), &ids, &mut arena)?;
     let mut graph = CallGraph::new(&pools, &pool_entries, &item_resolves, &arena, &items)?;
-    let rules = compile_rules(
-        config.get("rules"),
-        &ids,
-        &mut arena,
-        &items,
-        &item_resolves,
-        &mut graph,
-    )?;
+    if !stages.is_present() {
+        rules = compile_rules(
+            config.get("rules"),
+            &ids,
+            &mut arena,
+            &items,
+            &item_resolves,
+            &mut graph,
+        )?;
+    }
     let initial = arena.add_actions(&ids, config.get("initial"), "config.initial")?;
     let every_draw = arena.add_actions(&ids, config.get("every_draw"), "config.every_draw")?;
     arena.check_reason_limit(None)?;
@@ -166,17 +190,16 @@ fn compile_pools(
     let mut declarations = Vec::with_capacity(raw.len());
     for (index, node) in raw.enumerate() {
         let path = format!("config.pools[{index}]");
-        let (id, entries) = single_field(node, &path)?;
-        if !is_identifier(id) || ids.pools.insert(id.into(), index as u32).is_some() {
-            return Err(diagnostic(&path, "invalid or duplicate pool id"));
-        }
-        declarations.push((id, entries));
+        let pool = mapping(node, &path)?;
+        only_fields(pool, &path, &["id", "entries"])?;
+        let id = declare_pool(pool.get("id"), ids, &format!("{path}.id"))?;
+        declarations.push((id, pool.get("entries")));
     }
 
     let mut pool_entries = Vec::new();
     let mut pools = Vec::with_capacity(declarations.len());
     for (index, (id, raw)) in declarations.into_iter().enumerate() {
-        let path = format!("config.pools[{index}].{id}");
+        let path = format!("config.pools[{index}].entries");
         let entries = list(raw, &path)?;
         if entries.len() == 0 {
             return Err(diagnostic(&path, "must be non-empty"));
@@ -187,7 +210,7 @@ fn compile_pools(
         for (entry_index, raw) in entries.enumerate() {
             let entry_path = format!("{path}[{entry_index}]");
             let entry = mapping(raw, &entry_path)?;
-            only_fields(entry, &entry_path, &["probability", "weight", "actions"])?;
+            only_fields(entry, &entry_path, &["probability", "weight", "do"])?;
             let is_weight = entry.get("weight").is_present();
             if entry.get("probability").is_present() == is_weight {
                 return Err(diagnostic(
@@ -214,8 +237,7 @@ fn compile_pools(
             if is_weight && !total.is_finite() {
                 return Err(diagnostic(&path, "weight sum must be finite"));
             }
-            let actions =
-                arena.add_actions(ids, entry.get("actions"), &format!("{entry_path}.actions"))?;
+            let actions = arena.add_actions(ids, entry.get("do"), &format!("{entry_path}.do"))?;
             pool_entries.push(PoolEntry {
                 threshold: total,
                 actions,
@@ -247,56 +269,201 @@ fn compile_pools(
     Ok((pools, pool_entries))
 }
 
+fn declare_pool<'a>(
+    value: Value<'a>,
+    ids: &mut Ids,
+    path: &str,
+) -> Result<&'a str, CompileDiagnostic> {
+    let id = value
+        .string()
+        .ok_or_else(|| diagnostic(path, "expected pool id"))?;
+    if !is_identifier(id)
+        || ids
+            .pools
+            .insert(id.into(), ids.pools.len() as u32)
+            .is_some()
+    {
+        return Err(diagnostic(
+            path,
+            format!("invalid or duplicate pool id: {id}"),
+        ));
+    }
+    Ok(id)
+}
+
+fn declare_rule(id: &str, seen: &mut HashSet<String>, path: &str) -> Result<(), CompileDiagnostic> {
+    if !is_identifier(id) {
+        return Err(diagnostic(path, format!("invalid rule id: {id}")));
+    }
+    if !seen.insert(id.into()) {
+        return Err(diagnostic(path, format!("duplicate rule id: {id}")));
+    }
+    Ok(())
+}
+
+fn once(
+    arena: &mut Arena,
+    id: String,
+    item: u32,
+    value: i64,
+    actions: ActionRange,
+    path: &str,
+) -> Result<Rule, CompileDiagnostic> {
+    let condition = arena.add_node(
+        ConditionNode::Check {
+            item,
+            op: Comparison::Ge,
+            value,
+            actions,
+        },
+        path,
+    )?;
+    Ok(Rule {
+        id,
+        mode: RuleMode::Once,
+        condition,
+    })
+}
+
+fn compile_stages(
+    raw: Value<'_>,
+    ids: &mut Ids,
+    arena: &mut Arena,
+    rules: &mut Vec<Rule>,
+) -> Result<(Vec<Pool>, Vec<PoolEntry>), CompileDiagnostic> {
+    let rows = list(raw, "config.stages")?;
+    let count = rows.len();
+    let mut pools = Vec::with_capacity(count);
+    let mut entries = Vec::with_capacity(count * 2);
+    let mut seen = HashSet::new();
+    // Item declarations append one item per row in source order.
+    let start = ids.items.len() - count;
+    for (index, row) in rows.enumerate() {
+        let path = format!("config.stages[{index}]");
+        let row = mapping(row, &path)?;
+        let last = index + 1 == count;
+        only_fields(
+            row,
+            &path,
+            if last {
+                &["pool", "item", "chance"]
+            } else {
+                &["pool", "item", "chance", "rule"]
+            },
+        )?;
+        let id = declare_pool(row.get("pool"), ids, &format!("{path}.pool"))?;
+        let chance = row
+            .get("chance")
+            .number()
+            .filter(|&v| v > 0.0 && v <= 1.0)
+            .ok_or_else(|| diagnostic(&format!("{path}.chance"), "expected chance in (0, 1]"))?;
+        let item = (start + index) as u32;
+        let begin = entries.len();
+        let hit = arena.actions.len();
+        arena.actions.push(Action::AddItem { item, amount: 1 });
+        entries.push(PoolEntry {
+            threshold: chance,
+            actions: range(hit, hit + 1),
+        });
+        if chance < 1.0 {
+            entries.push(PoolEntry {
+                threshold: 1.0,
+                actions: ActionRange::EMPTY,
+            });
+        }
+        pools.push(Pool {
+            id: id.into(),
+            entries: range(begin, entries.len()),
+        });
+        if !last {
+            let field = format!("{path}.rule");
+            let rule = row
+                .get("rule")
+                .string()
+                .ok_or_else(|| diagnostic(&field, "expected rule id"))?;
+            declare_rule(rule, &mut seen, &field)?;
+            arena.actions.push(Action::Change {
+                pool: (index + 1) as u32,
+            });
+            rules.push(once(
+                arena,
+                rule.into(),
+                item,
+                1,
+                range(hit + 1, hit + 2),
+                &field,
+            )?);
+        }
+    }
+    Ok((pools, entries))
+}
+
 fn compile_resolves(
     raw: Value<'_>,
     ids: &Ids,
     arena: &mut Arena,
 ) -> Result<Vec<Option<ItemResolve>>, CompileDiagnostic> {
     let mut resolves = vec![None; ids.items.len()];
-    if raw.is_null() {
+    if !raw.is_present() {
         return Ok(resolves);
     }
-    for (index, raw) in list(raw, "config.item_resolve")?.enumerate() {
-        let path = format!("config.item_resolve[{index}]");
-        let value = mapping(raw, &path)?;
-        only_fields(value, &path, &["item", "retain", "actions"])?;
-        let &item = value
-            .get("item")
-            .string()
-            .and_then(|id| ids.items.get(id))
-            .filter(|&&item| resolves[item as usize].is_none())
+    for (index, raw) in list(raw, "config.resolve")?.enumerate() {
+        let path = format!("config.resolve[{index}]");
+        let row = mapping(raw, &path)?;
+        let steps = row.get("steps").is_present();
+        only_fields(
+            row,
+            &path,
+            if steps {
+                &["item", "keep", "steps"]
+            } else {
+                &["item", "keep", "batch", "do"]
+            },
+        )?;
+        let id = row.get("item").string().unwrap_or_default();
+        let &item = ids
+            .items
+            .get(id)
+            .filter(|&&i| resolves[i as usize].is_none())
             .ok_or_else(|| {
                 diagnostic(
                     &format!("{path}.item"),
-                    "unknown or duplicate resolved item",
+                    format!("unknown or duplicate resolved item: {id}"),
                 )
             })?;
-        let actions_path = format!("{path}.actions");
-        let actions = arena.add_actions(ids, value.get("actions"), &actions_path)?;
-        let mut reductions = actions
-            .get(&arena.actions)
-            .expect("action range")
-            .iter()
-            .filter_map(|&action| match action {
-                Action::ReduceItem { item, amount } => Some((item, amount)),
-                _ => None,
-            });
-        let reduction = reductions
-            .next()
-            .filter(|&(target, _)| target == item && reductions.next().is_none());
-        let Some((_, reduce_per_batch)) = reduction else {
-            return Err(diagnostic(&actions_path,
-                "must contain exactly one reduce action for the resolved item and no other item reductions"));
+        let retain = safe_integer(row.get("keep").integer(), &format!("{path}.keep"), false)?;
+        let begin = arena.actions.len();
+        let key = if steps {
+            "steps"
+        } else {
+            let amount = safe_integer(row.get("batch").integer(), &format!("{path}.batch"), true)?;
+            arena.actions.push(Action::ReduceItem { item, amount });
+            "do"
         };
-        let retain = safe_integer(
-            value.get("retain").integer(),
-            &format!("{path}.retain"),
-            false,
-        )?;
+        let field = format!("{path}.{key}");
+        let extra = arena.add_actions(ids, row.get(key), &field)?;
+        if !steps && extra.count == 0 {
+            return Err(diagnostic(&field, "expected at least one action"));
+        }
+        let mut reductions = arena.actions[begin..].iter().filter_map(|&a| match a {
+            Action::ReduceItem { item, amount } => Some((item, amount)),
+            _ => None,
+        });
+        let Some((_, amount)) = reductions
+            .next()
+            .filter(|&(target, _)| target == item && reductions.next().is_none())
+        else {
+            return Err(diagnostic(
+                &field,
+                format!(
+                    "must contain exactly one reduce action for {id} and no other item reductions"
+                ),
+            ));
+        };
         resolves[item as usize] = Some(ItemResolve {
             retain,
-            reduce_per_batch: reduce_per_batch as u64,
-            actions,
+            reduce_per_batch: amount as u64,
+            actions: range(begin, arena.actions.len()),
         });
     }
     Ok(resolves)
@@ -310,40 +477,90 @@ fn compile_rules(
     resolves: &[Option<ItemResolve>],
     graph: &mut CallGraph,
 ) -> Result<Vec<Rule>, CompileDiagnostic> {
-    if raw.is_null() {
-        return Ok(Vec::new());
-    }
-    let mut rule_ids = HashSet::new();
     let mut rules = Vec::new();
+    if !raw.is_present() {
+        return Ok(rules);
+    }
+    let mut seen = HashSet::new();
+    // Only implicit milestone names can multiply a source string across rows.
+    let mut remaining = crate::YAML_TEXT_LIMIT;
     for (index, raw) in list(raw, "config.rules")?.enumerate() {
         let path = format!("config.rules[{index}]");
-        let (id, raw) = single_field(raw, &path)?;
-        if !is_identifier(id) {
-            return Err(diagnostic(&path, "invalid rule id"));
-        }
-        if !rule_ids.insert(id) {
-            return Err(diagnostic(&path, format!("duplicate rule id: {id}")));
-        }
-        let path = format!("{path}.{id}");
         let rule = mapping(raw, &path)?;
-        only_fields(rule, &path, &["mode", "condition"])?;
-        let mode = match rule.get("mode") {
-            mode if mode.is_null() => RuleMode::Once,
-            mode => match mode.string() {
-                Some("once") => RuleMode::Once,
-                Some("per_draw") => RuleMode::PerDraw,
-                Some("repeat") => RuleMode::Repeat,
-                _ => return Err(diagnostic(&format!("{path}.mode"), "unsupported mode")),
-            },
+        if rule.get("milestones").is_present() {
+            only_fields(rule, &path, &["milestones", "awards"])?;
+            let name = rule.get("milestones").string().unwrap_or_default();
+            let &item = ids.items.get(name).ok_or_else(|| {
+                diagnostic(
+                    &format!("{path}.milestones"),
+                    format!("unknown item id: {name}"),
+                )
+            })?;
+            let awards = list(rule.get("awards"), &format!("{path}.awards"))?;
+            if awards.len() == 0 {
+                return Err(diagnostic(&format!("{path}.awards"), "must be non-empty"));
+            }
+            let mut previous = None;
+            for (i, row) in awards.enumerate() {
+                let path = format!("{path}.awards[{i}]");
+                let row = mapping(row, &path)?;
+                only_fields(row, &path, &["at", "do", "id"])?;
+                let at = safe_integer(row.get("at").integer(), &format!("{path}.at"), false)?;
+                if previous.is_some_and(|v| v >= at) {
+                    return Err(diagnostic(
+                        &format!("{path}.at"),
+                        "thresholds must strictly increase",
+                    ));
+                }
+                previous = Some(at);
+                let field = format!("{path}.id");
+                let id = if row.get("id").is_present() {
+                    row.get("id")
+                        .string()
+                        .ok_or_else(|| diagnostic(&field, "expected rule id"))?
+                        .to_owned()
+                } else {
+                    let suffix = format!("_{at}");
+                    remaining = remaining
+                        .checked_sub(name.len() + suffix.len())
+                        .ok_or_else(|| diagnostic(&path, "generated rule ids exceed 1 MiB"))?;
+                    format!("{name}{suffix}")
+                };
+                declare_rule(&id, &mut seen, &field)?;
+                let field = format!("{path}.do");
+                let actions = arena.add_actions(ids, row.get("do"), &field)?;
+                if actions.count == 0 {
+                    return Err(diagnostic(&field, "expected at least one action"));
+                }
+                rules.push(once(arena, id, item, at, actions, &path)?);
+            }
+            continue;
+        }
+        let id = rule.get("id").string().unwrap_or_default();
+        declare_rule(id, &mut seen, &format!("{path}.id"))?;
+        let mode = match rule.get("mode").string() {
+            Some("once") => RuleMode::Once,
+            Some("per_draw") => RuleMode::PerDraw,
+            Some("repeat") => RuleMode::Repeat,
+            _ => return Err(diagnostic(&format!("{path}.mode"), "unsupported mode")),
         };
-        let path = format!("{path}.condition");
-        let summary = arena.add_condition(ids, rule.get("condition"), &path)?;
+        let summary = arena.add_condition(ids, rule, &path, false)?;
         if !summary.has_actions {
             return Err(diagnostic(&path, "must contain at least one action"));
         }
         if mode == RuleMode::Repeat {
-            let node = arena.condition_nodes[summary.id as usize];
-            graph.repeat_exits(node, arena, items, resolves, &path)?;
+            let path = if rule.get("tree").is_present() {
+                format!("{path}.tree")
+            } else {
+                path
+            };
+            graph.repeat_exits(
+                arena.condition_nodes[summary.id as usize],
+                arena,
+                items,
+                resolves,
+                &path,
+            )?;
         }
         rules.push(Rule {
             id: id.into(),
@@ -357,46 +574,51 @@ fn compile_rules(
 fn apply_termination(
     arena: &mut Arena,
     ids: &Ids,
+    text: &str,
+) -> Result<(u32, Vec<(u32, i64)>), CompileDiagnostic> {
+    let doc = yaml::parse(text, "termination")?;
+    compile_termination(arena, ids, doc.root()).map_err(|e| doc.locate(e))
+}
+
+fn compile_termination(
+    arena: &mut Arena,
+    ids: &Ids,
     raw: Value<'_>,
 ) -> Result<(u32, Vec<(u32, i64)>), CompileDiagnostic> {
     let term = mapping(raw, "termination")?;
-    only_fields(term, "termination", &["retained_items", "termination_rule"])?;
-    let mut retained_ids = HashSet::new();
-    let mut retained_items = Vec::new();
-    for (index, raw) in list(term.get("retained_items"), "termination.retained_items")?.enumerate()
-    {
-        let path = format!("termination.retained_items[{index}]");
-        let (id, count) = single_field(raw, &path)?;
-        let &item = ids
-            .items
-            .get(id)
-            .filter(|&&item| retained_ids.insert(item))
-            .ok_or_else(|| diagnostic(&path, "unknown or duplicate retained item"))?;
-        let count = safe_integer(count.integer(), &format!("{path}.{id}"), false)?;
-        retained_items.push((item, count));
+    only_fields(term, "termination", &["keep", "finish"])?;
+    let mut retained = Vec::new();
+    if term.get("keep").is_present() {
+        for (id, count) in mapping(term.get("keep"), "termination.keep")?.entries() {
+            let path = format!("termination.keep.{id}");
+            let &item = ids
+                .items
+                .get(id)
+                .ok_or_else(|| diagnostic(&path, format!("unknown retained item: {id}")))?;
+            retained.push((item, safe_integer(count.integer(), &path, false)?));
+        }
     }
-    let path = "termination.termination_rule";
-    let rule = mapping(term.get("termination_rule"), path)?;
-    only_fields(rule, path, &["condition"])?;
-    let path = "termination.termination_rule.condition";
-    let summary = arena.add_condition(ids, rule.get("condition"), path)?;
+    let path = "termination.finish";
+    let rule = mapping(term.get("finish"), path)?;
+    let summary = arena.add_condition(ids, rule, path, true)?;
     if !summary.every_path_terminates {
         return Err(diagnostic(
-            path,
+            "termination.finish.tree",
             "every termination path must contain a terminate action",
         ));
     }
-    Ok((summary.id, retained_items))
+    Ok((summary.id, retained))
 }
 
 impl PreparedConfig {
     fn compile(
         mut self,
-        termination: Value<'_>,
+        termination: &str,
         result_item: &str,
     ) -> Result<CompiledProgram, CompileDiagnostic> {
         let (termination_condition, retained_items) =
             apply_termination(&mut self.arena, &self.ids, termination)?;
+        self.arena.check_reason_limit(None)?;
         if !is_identifier(result_item) {
             return Err(diagnostic("result_item", "must be an item id"));
         }
@@ -541,7 +763,7 @@ impl CallGraph {
         {
             return Ok(());
         }
-        let path = format!("{path}.actions");
+        let path = format!("{path}.do");
         let pool_count = self.pool_count;
         for target in actions
             .iter()

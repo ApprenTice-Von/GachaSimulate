@@ -129,20 +129,21 @@ terminations:
     fs::write(
         cfg_dir.join("config.yaml"),
         "\
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - token: 代币
   - target: 目标
 pools:
-  - main:
+  - id: main
+    entries:
       - probability: 1
-        actions: token += 2
+        do: token += 2
 every_draw: draw_count += 1
-item_resolve:
+resolve:
   - item: token
-    retain: 1
-    actions:
+    keep: 1
+    steps:
       - token -= 2
       - target += 1
 ",
@@ -151,11 +152,9 @@ item_resolve:
     fs::write(
         cfg_dir.join("termination.yaml"),
         "\
-retained_items: []
-termination_rule:
-  condition:
-    check: target >= 2
-    actions: terminate got two targets
+finish:
+  when: target >= 2
+  stop: got two targets
 ",
     )
     .unwrap();
@@ -205,14 +204,15 @@ terminations:
     fs::write(
         cfg_dir.join("config.yaml"),
         "\
-schema_version: 2
+schema_version: 3
 items:
   - draw_count: 抽数
   - hit: 命中
 pools:
-  - main:
+  - id: main
+    entries:
       - probability: 0.25
-        actions: hit += 1
+        do: hit += 1
       - probability: 0.75
 every_draw: draw_count += 1
 ",
@@ -221,11 +221,9 @@ every_draw: draw_count += 1
     fs::write(
         cfg_dir.join("termination.yaml"),
         "\
-retained_items: []
-termination_rule:
-  condition:
-    check: hit >= 1
-    actions: terminate hit
+finish:
+  when: hit >= 1
+  stop: hit
 ",
     )
     .unwrap();
@@ -278,12 +276,12 @@ fn cli_preserves_existing_gsr_on_failure_blocks_input_aliasing_and_ignores_extra
     .unwrap();
     fs::write(
         cfg_dir.join("config.yaml"),
-        "schema_version: 2\nitems: [draw_count, target]\npools:\n  - main:\n      - probability: 1\n        actions: target += 1\nevery_draw: draw_count += 1\n",
+        "schema_version: 3\nitems: [draw_count, target]\npools:\n  - id: main\n    entries:\n      - probability: 1\n        do: target += 1\nevery_draw: draw_count += 1\n",
     )
     .unwrap();
     fs::write(
         cfg_dir.join("termination.yaml"),
-        "retained_items: []\ntermination_rule:\n  condition:\n    check: target >= 1\n    actions: terminate done\n",
+        "finish:\n  when: target >= 1\n  stop: done\n",
     )
     .unwrap();
 
@@ -358,11 +356,11 @@ fn zip_loader_rejects_duplicate_entries_and_symlinks() {
             .write_all(b"id: demo\nname: D\ndescription: ''\nterminations: [{file: termination.yaml, name: T}]\n")
             .unwrap();
         writer.start_file("config.yaml", opts).unwrap();
-        writer.write_all(b"schema_version: 2\n").unwrap();
+        writer.write_all(b"schema_version: 3\n").unwrap();
         writer.start_file("config.yamX", opts).unwrap();
-        writer.write_all(b"schema_version: 2\n").unwrap();
+        writer.write_all(b"schema_version: 3\n").unwrap();
         writer.start_file("termination.yaml", opts).unwrap();
-        writer.write_all(b"retained_items: []\n").unwrap();
+        writer.write_all(b"keep: {}\n").unwrap();
         writer.finish().unwrap();
     }
     let mut raw_zip = buf.into_inner();
@@ -393,7 +391,7 @@ fn zip_loader_rejects_duplicate_entries_and_symlinks() {
             .write_all(b"id: demo\nname: D\ndescription: ''\nterminations: [{file: termination.yaml, name: T}]\n")
             .unwrap();
         writer.start_file("config.yaml", file_opts).unwrap();
-        writer.write_all(b"schema_version: 2\n").unwrap();
+        writer.write_all(b"schema_version: 3\n").unwrap();
         writer
             .add_symlink("termination.yaml", "other.yaml", file_opts)
             .unwrap();

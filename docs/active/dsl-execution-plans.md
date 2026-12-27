@@ -1,6 +1,6 @@
 # 模拟执行优化与抽卡 DSL 迁移计划
 
-**阶段二已完成，下一步为阶段三。** 主仓库分支 `feat/dsl-execution-plans` 从 `main@ee2c8ca` 建立。[配置仓库](https://github.com/ApprenTice-Von/GachaSimulate-Configs) 的 `main@2f6a6f3` 已包含 Rust 打包器，源码与评估基线 `e2f0faa` 一致。两个仓库按下列阶段分别提交。
+**阶段三已完成，下一步为阶段四。** 主仓库分支 `feat/dsl-execution-plans` 从 `main@ee2c8ca` 建立。[配置仓库](https://github.com/ApprenTice-Von/GachaSimulate-Configs) 的 `main@2f6a6f3` 已包含 Rust 打包器，源码与评估基线 `e2f0faa` 一致。两个仓库按下列阶段分别提交。
 
 ## 已确定的边界
 
@@ -143,55 +143,17 @@
 
 ## 阶段三　一次性切换 YAML DSL
 
-- [ ] 更新 [YAML 契约](../YAML_CONFIG_SYNTAX.md)及 [Rust 编译器](../../crates/gachasimulate-config/src/compiler.rs)。正式配置源码统一迁移至 `schema_version: 3`，仅主文件声明。拒绝旧版本及混用的旧字段。沿用单文档、禁止 alias、严格标量、ID 和未知字段检查。新语法直接生成类型化程序，禁止在应用内拼接旧 YAML。
-- [ ] `read_config_items` 保留局部读取能力，复用物品声明逻辑，返回显式物品和 `stages` 追加项，显式版本必须合法。`validate_config_files`、`compile_yaml`、`compile_snapshot` 共享完整校验与展开。批量校验只准备一次主配置，即使终止列表为空也要校验。主配置失败只报该文件，各终止文件使用独立状态，失败文件与诊断按输入顺序一一对应。快照编译仅绑定 manifest 列出且快照含有的指定文件。
-- [ ] 保留每份 YAML 的 1 MiB 上限。展开前检查规模，生成时检查节点数、索引、字符串总量及 256 层条件深度。长调用链沿用迭代检查，手工构造的程序仍由 `CompiledProgram::try_from_parts` 保证结构合法。诊断保留字段路径与相关 ID，简写错误定位到原始行列，实际文件名由持有文件名的入口补充。
-- [ ] 同步迁移[共享示例](../../crates/gachasimulate-types/fixtures/example/config.yaml)、编译器正反例和动态生成的 YAML、CLI、配置存储、宿主端到端测试及[安装版工作台脚本](../../scripts/verify_tauri_installed_workbench.mjs)。保留多路径终止、深层调用、拒绝非法输入等行为覆盖。用有效的新配置只改一个字段测试错误版本或未知字段，避免负例因版本错误而提前通过。删除整套旧语法夹具和只验证旧格式的测试。
+- [x] 更新 [YAML 契约](../YAML_CONFIG_SYNTAX.md)及 [Rust 编译器](../../crates/gachasimulate-config/src/compiler.rs)。正式配置源码统一迁移至 `schema_version: 3`，仅主文件声明。拒绝旧版本及混用的旧字段。沿用单文档、禁止 alias、严格标量、ID 和未知字段检查。新语法直接生成类型化程序，禁止在应用内拼接旧 YAML。
+- [x] `read_config_items` 保留局部读取能力，复用物品声明逻辑，返回显式物品和 `stages` 追加项，显式版本必须合法。`validate_config_files`、`compile_yaml`、`compile_snapshot` 共享完整校验与展开。批量校验只准备一次主配置，即使终止列表为空也要校验。主配置失败只报该文件，各终止文件使用独立状态，失败文件与诊断按输入顺序一一对应。快照编译仅绑定 manifest 列出且快照含有的指定文件。
+- [x] 保留每份 YAML 的 1 MiB 上限。展开前检查规模，生成时检查节点数、索引、字符串总量及 256 层条件深度。长调用链沿用迭代检查，手工构造的程序仍由 `CompiledProgram::try_from_parts` 保证结构合法。诊断保留字段路径与相关 ID，简写错误定位到原始行列，实际文件名由持有文件名的入口补充。
+- [x] 同步迁移[共享示例](../../crates/gachasimulate-types/fixtures/example/config.yaml)、编译器正反例和动态生成的 YAML、CLI、配置存储、宿主端到端测试及[安装版工作台脚本](../../scripts/verify_tauri_installed_workbench.mjs)。保留多路径终止、深层调用、拒绝非法输入等行为覆盖。用有效的新配置只改一个字段测试错误版本或未知字段，避免负例因版本错误而提前通过。删除整套旧语法夹具和只验证旧格式的测试。
 
-### 定稿语法与展开规则
+### 阶段三验收记录
 
-下例展示新主配置与对应终止文件。条件优先级、奖励和分解顺序都可以从源码直接读取。
-
-```yaml
-schema_version: 3
-items:
-  - draw_count: 抽数
-  - skin: 皮肤
-  - point: 积分
-initial: change main
-every_draw: [draw_count += 1]
-pools:
-  - id: main
-    entries:
-      - {probability: 0.01, do: skin += 1}
-      - {probability: 0.99, do: point += 1}
-rules:
-  - milestones: draw_count
-    awards:
-      - {at: 5, do: point += 5}
-      - {at: 10, do: point += 10}
-resolve:
-  - {item: skin, keep: 0, batch: 1, do: point += 20}
-```
-
-```yaml
-keep: {skin: 1}
-finish:
-  first:
-    - {when: skin >= 1, stop: 抽中皮肤}
-    - {when: point >= 100, stop: 积分兑换}
-```
-
-| 结构 | 编译与执行约定 |
-|---|---|
-| 物品与动作 | 有序物品列表允许裸 ID 或带展示名的单键映射，裸 ID 作为展示名。计数器仍为普通可写物品。`initial`、`every_draw` 保留各自时点。保留比较、加减、赋值、draw、change、terminate 字符串及有序动作列表。数量和比较值沿用安全整数范围，增减量必须为正。 |
-| 池 | 首池为默认主池。每池非空，奖项统一用有限正数 `probability` 或 `weight`。概率和与 1 的误差至多 `1e-9`，权重和有限。按声明顺序累加，权重按总和归一化，末项阈值固定为 1，所有阈值严格递增。省略 `do` 为空奖。 |
-| 普通规则 | 声明 `id` 和显式 `mode`，条件从 `when + do`、非空有序 `first`、显式 `tree` 中三选一。每条规则至少含一个非空动作。模式为 once、per_draw、repeat。一次性状态属于整条规则。repeat 只允许单检查并沿用退出证明。继续拒绝同步调用环。 |
-| 条件与终止 | `when` 为比较字符串或非空 `all` / `any` 树，内部只有纯判断。`first` 按顺序展开为一个 OR 节点，动作挂在各分支条件根上，只选首个满足分支。`finish` 使用单个 `when + stop`、`first` 或显式 `tree`。`stop` 在可选 `do` 后追加终止动作，与 `terminate` 共用空白规范化、非空检查、去重、排序和索引重映射。各终止文件与主配置合并去重后分别检查原因上限。每条可命中的终止路径必须终止。 |
-| 带动作的复杂条件 | 保留显式 `tree` 形式，节点为 `check`、`all` 子列表或 `any` 子列表三选一，可带 `do`。与普通条件形式互斥。先判断并收集，再按父先子后执行，失败回滚，AND 聚合、OR 首中。禁止拆成多条会提前改写库存的规则。 |
-| `milestones` | 在所在规则位置按行展开为同一物品上的 once `>= at`。档位严格递增，拒绝重排，同档用动作列表。可指定行 ID，缺省按物品和阈值生成，所有生成 ID 同样检查冲突。 |
-| `stages` | 非空，与普通 `pools` 和 `rules` 互斥。每行声明 `pool / item / chance`，仅非末行声明换池规则 ID `rule`。物品沿用 `items` 的单项写法，按行追加并统一检查冲突。`chance` 在 `(0, 1]` 内，生成命中加一和剩余概率空奖，概率为 1 时省略空奖。非末行生成 once，在规则阶段按该物品 `>= 1` 切到下一池。终止条件单独声明。 |
-| `resolve` 与 `keep` | 每个物品最多一个分解器。`batch` 为正整数，每批先扣自身再执行 `do`，`do` 中禁止额外扣减。也可用与 `batch + do` 互斥的 `steps` 表达非首位扣除，其中恰好一次扣减自身且不得扣减其他物品，由该动作推导批量。加法和赋值后立即结算，扣减不触发。基础与终止文件的 `keep` 取最大值，数量为非负安全整数。终止文件可省略 `keep`，它只影响分解，不隐含目标条件。 |
+- 主仓库以 `7dff7f3` 为本阶段起点。[YAML 契约](../YAML_CONFIG_SYNTAX.md)定义简写、展开和执行顺序。`stages` 可独立声明全部物品，档位缺省 ID 形如 `draw_count_5`，自动生成的 ID 合计最多 1 MiB。
+- [编译器行为测试](../../crates/gachasimulate-config/tests/compiler.rs)核对简写与显式条件、分解和档位的展开，覆盖错误定位、深度、生成规模及独立终止文件校验。[物品绑定测试](../../crates/gachasimulate-engine/tests/gsr_api.rs)覆盖生成物品的期末库存、GSR 和 Analysis。
+- Windows x64 下 Rust 工作区测试通过 183 项，无默认特性测试通过 37 项。格式、Clippy、类型、前端构建、桌面与可视化测试及 Markdown 链接通过。宿主使用离线包，语法文档中的三组示例均由 CLI 实跑。工作区默认忽略的三项跨仓库测试和本地测速未执行。
+- 本阶段仅迁移主仓库的源码示例、测试和验收脚本。阶段四需先准备 v3 官方源码和候选 dist，再执行跨仓库专项、差分和发布前安装版验收。
 
 ## 阶段四　迁移 GachaSimulate-Configs 并联合验收
 

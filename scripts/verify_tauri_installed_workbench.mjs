@@ -434,18 +434,19 @@ async function writeOfflineLocalConfig(localRoot, id) {
   await fs.writeFile(
     path.join(dir, "config.yaml"),
     [
-      `schema_version: 2`,
+      `schema_version: 3`,
       `items:`,
       `  - draws: 抽卡次数`,
       `  - five_star: 五星目标`,
       `pools:`,
-      `  - main:`,
+      `  - id: main`,
+      `    entries:`,
       `      - probability: 0.2`,
-      `        actions:`,
+      `        do:`,
       `          - draws += 1`,
       `          - five_star += 1`,
       `      - probability: 0.8`,
-      `        actions:`,
+      `        do:`,
       `          - draws += 1`,
       `initial:`,
       `  - draws = 0`,
@@ -457,14 +458,7 @@ async function writeOfflineLocalConfig(localRoot, id) {
   );
   await fs.writeFile(
     path.join(dir, "termination.yaml"),
-    [
-      `retained_items: []`,
-      `termination_rule:`,
-      `  condition:`,
-      `    check: five_star >= 1`,
-      `    actions: terminate done`,
-      "",
-    ].join("\n"),
+    [`finish: {when: five_star >= 1, stop: done}`, ""].join("\n"),
     "utf8",
   );
 }

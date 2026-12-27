@@ -35,6 +35,7 @@ Tauri 宿主在应用本地数据目录 `<data_root>`（可通过 `GACHASIMULATE
 ## 边界与不变量
 
 - 桌面安装、本地选择与启动模拟均依据一次读取的完整内存快照校验，执行期间不再按文件名重读 YAML；同 ID 的 `installed` 与 `local` 来源可独立共存和运行。
+- [配置编译器](crates/gachasimulate-config/src/compiler.rs)将 [YAML 简写](docs/YAML_CONFIG_SYNTAX.md)直接展开为物品、池、规则、动作和条件节点。局部物品读取与完整编译共用声明顺序。批量校验只准备一次主配置，各终止文件独立校验保留量和合并后的原因集合。
 - 引擎在终止配置、保留量和结果物品绑定后从只读 `CompiledProgram` 构建 `ExecutionPlan`。单次与批量模拟共用执行入口，批量计划由各线程共享。规则组与终止判断分别选择执行路径，调用环或分析超限时直接解释原程序。每线程的 `Scratch` 在每次 run 前重置，执行计划与内部状态不进入 GSR 或 IPC。
 - [执行计划](crates/gachasimulate-engine/src/plan.rs)只按程序结构选择优化。只增库存的集齐检查、顺序换池和有序一次性奖励分别记录已确认的前缀。单池累加须证明每轮只有一个非计数物品增加，且不会溢出。条件树按原顺序短路，成功路径至多含一个动作段时可编译为跳转，判定完成后再执行动作。共享子树先核算展开规模，超限或需收集多个动作段时保留原树解释。
 - [执行循环](crates/gachasimulate-engine/src/run.rs)按原树实际访问的条件节点和动作计步，省去的比较仍计入预算。只有无副作用的连续检查可合并计费，遇到取消检查点或步数上限时逐步计费。
@@ -67,7 +68,7 @@ DisplayConfig (外部加载/保存边界执行 validate_display_config) --------
 
 | 契约 | 用途与边界 | 版本与兼容性 | 定义权威 | 生产方 | 消费方 | 文档 |
 | --- | --- | --- | --- | --- | --- | --- |
-| YAML Config | 用户配置输入 | schema v2 | `gachasimulate-config` validator | 配置作者 | Rust Compiler / Config Store | [`YAML_CONFIG_SYNTAX.md`](docs/YAML_CONFIG_SYNTAX.md) |
+| YAML Config | 用户配置输入 | schema v3 | `gachasimulate-config` validator | 配置作者 | Rust Compiler / Config Store | [`YAML_CONFIG_SYNTAX.md`](docs/YAML_CONFIG_SYNTAX.md) |
 | GSR | 持久化模拟结果 | 分块 v3；不读取旧格式 | `gachasimulate-engine` codec、`gachasimulate-types` 常量与固定 fixture | `gachasimulate-engine` / `worker` | `gachasimulate-engine` analyzer | [`GSR.md`](docs/GSR.md) |
 | Analysis | analyzer 的 JSON 输出 | 严格拒绝未知字段 | JSON Schema 定义结构，Rust/TS 校验器定义跨字段不变量 | `gachasimulate-engine` analyzer | Tauri 工作台与 Canvas 导出 | [`ANALYSIS.md`](docs/ANALYSIS.md) |
 | DisplayConfig | 独立可视化 sidecar | v2；不隐式兼容 v1 或旧字段 | JSON Schema | Tauri 结果编辑 | Tauri 工作台与 Canvas 导出 | [`DISPLAY_CONFIG.md`](docs/DISPLAY_CONFIG.md) |

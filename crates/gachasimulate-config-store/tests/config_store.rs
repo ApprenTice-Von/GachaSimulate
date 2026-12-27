@@ -515,7 +515,7 @@ fn failed_updates_keep_the_previous_snapshot_and_successful_updates_replace_it()
         .extend_from_slice(b"  - file: other.yaml\n    name: Broken\n");
     broken.push(ConfigPackageBytes {
         path: "other.yaml".into(),
-        bytes: b"schema_version: 2\nbroken: true\n".to_vec(),
+        bytes: b"finish: {when: score >= 3, stop: done}\nbroken: true\n".to_vec(),
     });
     http.serve_package(zip(&broken));
     assert_eq!(

@@ -9,11 +9,17 @@ const YAML_TAG_NAMESPACE: &str = "tag:yaml.org,2002:";
 const YAML_EXPANDED_TAG_LIMIT: usize = YAML_TEXT_LIMIT;
 // A condition can nest both a mapping and a sequence at each condition level.
 const YAML_NESTING_LIMIT: usize = 1024;
+// Bound the input tree before expansion, including implicit nulls. With aliases
+// forbidden, each source node contributes at most two entries to any table
+// (stage hit/miss or add/change). Two documents share the u32 index space.
+const MAX_SOURCE_NODES: usize = 2 * YAML_TEXT_LIMIT;
+const _: () = assert!(4 * MAX_SOURCE_NODES <= u32::MAX as usize);
 
 type NodeId = usize;
 
 pub(crate) struct Document {
     nodes: Vec<Kind>,
+    positions: Vec<(usize, usize)>,
     root: NodeId,
 }
 
@@ -49,6 +55,7 @@ enum CollectionKind {
 }
 
 struct Collection {
+    position: (usize, usize),
     kind: CollectionKind,
     children: Vec<NodeId>,
 }
@@ -74,6 +81,7 @@ pub(crate) fn parse_document(
     options.max_directive_bytes = YAML_TEXT_LIMIT;
     options.max_reserved_directive_params = YAML_TEXT_LIMIT;
 
+    let mut positions = Vec::new();
     let mut documents = 0;
     let mut remaining_tag_bytes = YAML_EXPANDED_TAG_LIMIT;
     let mut nodes: Vec<Kind> = Vec::new();
@@ -97,6 +105,7 @@ pub(crate) fn parse_document(
                         }))
             })
         };
+        let mut position = (span.start.line(), span.start.col() + 1);
         let kind = match event {
             Event::DocumentStart(_, version) => {
                 documents += 1;
@@ -155,6 +164,7 @@ pub(crate) fn parse_document(
                     }
                 };
                 stack.push(Collection {
+                    position,
                     kind,
                     children: Vec::new(),
                 });
@@ -162,6 +172,7 @@ pub(crate) fn parse_document(
             }
             Event::MappingEnd | Event::SequenceEnd => {
                 let collection = stack.pop().expect("parser emitted a collection start");
+                position = collection.position;
                 match collection.kind {
                     CollectionKind::Mapping => {
                         let (entries, remainder) = collection.children.as_chunks::<2>();
@@ -180,6 +191,10 @@ pub(crate) fn parse_document(
             }
             collection.children.push(nodes.len());
         }
+        if nodes.len() >= MAX_SOURCE_NODES {
+            return Err(error("too many YAML nodes".into()));
+        }
+        positions.push(position);
         nodes.push(kind);
     }
     let root = nodes
@@ -187,7 +202,11 @@ pub(crate) fn parse_document(
         .checked_sub(1)
         .filter(|&id| matches!(nodes[id], Kind::Mapping(_)))
         .ok_or_else(|| error("must be a mapping".into()))?;
-    Ok(Document { nodes, root })
+    Ok(Document {
+        nodes,
+        root,
+        positions,
+    })
 }
 
 fn check_tag_budget(
@@ -313,6 +332,35 @@ pub(crate) struct Mapping<'a> {
 }
 
 impl Document {
+    // Resolve a diagnostic only on failure. A missing field points to its owner.
+    pub(crate) fn locate(&self, mut error: CompileDiagnostic) -> CompileDiagnostic {
+        let mut node = self.root;
+        for field in error
+            .path
+            .split(['.', '[', ']'])
+            .skip(1)
+            .filter(|s| !s.is_empty())
+        {
+            let next = match &self.nodes[node] {
+                Kind::Mapping(entries) => entries
+                    .iter()
+                    .find_map(|&(k, v)| (self.nodes[k].string() == Some(field)).then_some(v)),
+                Kind::Sequence(values) => field
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| values.get(i).copied()),
+                _ => None,
+            };
+            let Some(next) = next else { break };
+            node = next;
+        }
+        let (line, column) = self.positions[node];
+        error
+            .message
+            .push_str(&format!(" at line {line} column {column}"));
+        error
+    }
+
     pub(crate) fn root(&self) -> Value<'_> {
         self.value(self.root)
     }
