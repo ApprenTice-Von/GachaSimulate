@@ -11,7 +11,11 @@ import {
   type ExactCDFPoint,
 } from "../data/curve_model";
 import type { Analysis } from "../types/analysis";
-import type { DisplayConfig } from "../types/display_config";
+import {
+  clone_display_config,
+  create_default_display_config,
+  type DisplayConfig,
+} from "../types/display_config";
 import {
   CDF_CHART_SIZE,
   compute_bigint_x_ticks,
@@ -298,18 +302,20 @@ test("Canvas scene handles single-point CDF, overlapping markers, long Chinese t
     termination_reason: [{ reason: "done", proportion: 100 }],
   };
   const long_display: DisplayConfig = {
-    display_version: 2,
+    ...create_default_display_config(
+      "这是一个很长的统计物品名称用于测试累计数值不被挤占",
+    ),
     title: "这是一个非常非常非常长的中文标题用于测试单行省略号截断行为".repeat(
       4,
     ),
     subtitle: "这是一个非常长的副标题用于测试省略号".repeat(5),
     target: "这是一个超级长的模拟目标说明文案用于验证右栏压缩".repeat(3),
-    result_item_name: "这是一个很长的统计物品名称用于测试累计数值不被挤占",
     result_item_unit: "个超级长单位",
-    note: "这是一段非常长的底部说明文字，应当在单行可用宽度内优雅截断并以省略号收尾。".repeat(
-      5,
-    ),
   };
+  long_display.charts.cdf.note =
+    "这是一段非常长的底部说明文字，应当在单行可用宽度内优雅截断并以省略号收尾。".repeat(
+      5,
+    );
 
   const model = build_curve_view_model(single_point_analysis, long_display);
   const { ctx, texts } = create_mock_canvas_context();
@@ -457,10 +463,9 @@ test("large exact X-axis ticks stay within plot and canvas bounds in preview and
 });
 
 test("hidden_fields suppresses only edited text while editable rects stay stable", () => {
-  const model = build_curve_view_model(
-    example_analysis as Analysis,
-    example_display as DisplayConfig,
-  );
+  const display = clone_display_config(example_display as DisplayConfig);
+  display.charts.cdf.note = "用于验证编辑态隐藏的底部说明";
+  const model = build_curve_view_model(example_analysis as Analysis, display);
   const { ctx, texts } = create_mock_canvas_context();
   const hidden = new Set<
     | "title"

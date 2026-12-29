@@ -563,7 +563,7 @@ fn result_candidates_keep_the_active_session_until_confirmed_and_preserve_large_
 }
 
 #[test]
-fn sidecar_save_is_atomic_retryable_and_uses_the_v2_defaults() {
+fn sidecar_save_is_atomic_retryable_and_uses_the_v3_defaults() {
     let root = tempdir().unwrap();
     let (host, _) = host(root.path());
     let path = root.path().join(format!("{}.gsr", "a".repeat(240)));
@@ -574,7 +574,13 @@ fn sidecar_save_is_atomic_retryable_and_uses_the_v2_defaults() {
         candidate.display,
         DisplayConfig::for_missing_sidecar(&candidate.analysis.result_item.name)
     );
-    assert!(candidate.display.note.starts_with("MEAN"));
+    assert!(candidate.display.charts.summary.note.starts_with("MEAN"));
+    assert!(candidate
+        .display
+        .charts
+        .hazard
+        .note
+        .starts_with("条件达成率"));
     confirm(&host, &candidate);
     let saved = host
         .results
@@ -586,7 +592,7 @@ fn sidecar_save_is_atomic_retryable_and_uses_the_v2_defaults() {
         DisplayConfig::from_sidecar_json(&original).unwrap(),
         saved.display
     );
-    assert_eq!(saved.display.display_version, 2);
+    assert_eq!(saved.display.display_version, 3);
 
     #[cfg(windows)]
     {
@@ -613,6 +619,18 @@ fn sidecar_save_is_atomic_retryable_and_uses_the_v2_defaults() {
         DesktopErrorCode::Sidecar
     );
     assert_eq!(fs::read(&sidecar).unwrap(), original);
+
+    let mut invalid_bin_width = save_request(&candidate, "invalid-bin-width");
+    invalid_bin_width.fields.charts.pmf.bin_width = Some(0);
+    assert_eq!(
+        host.results
+            .save_result_fields(invalid_bin_width)
+            .unwrap_err()
+            .code,
+        DesktopErrorCode::Sidecar
+    );
+    assert_eq!(fs::read(&sidecar).unwrap(), original);
+
     host.results
         .save_result_fields(save_request(&candidate, "retry"))
         .unwrap();
@@ -621,6 +639,15 @@ fn sidecar_save_is_atomic_retryable_and_uses_the_v2_defaults() {
         "retry"
     );
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+
+    // Reject legacy v2 sidecar on disk without overwriting it.
+    let v2_sidecar = br#"{"display_version":2,"title":"old","target":"","result_item_name":"score","note":"","subtitle":"","result_item_unit":""}"#;
+    fs::write(&sidecar, v2_sidecar).unwrap();
+    assert_eq!(
+        host.results.open_gsr_path(&path).unwrap_err().code,
+        DesktopErrorCode::Sidecar
+    );
+    assert_eq!(fs::read(&sidecar).unwrap(), v2_sidecar);
 
     fs::write(&sidecar, b"invalid sidecar").unwrap();
     assert_eq!(

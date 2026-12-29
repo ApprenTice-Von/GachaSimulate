@@ -1,6 +1,18 @@
 import { validate_display_config } from "../visualize/data/validate_display_config";
 import type { Analysis } from "../visualize/types/analysis";
-import type { DisplayConfig } from "../visualize/types/display_config";
+import {
+  DISPLAY_CONFIG_MAX_BIN_WIDTH,
+  DISPLAY_CONFIG_VERSION,
+  type CdfChartDisplayConfig,
+  type CdfMarkerMode,
+  type ChartDisplayConfigs,
+  type ChartType,
+  type ChartXRange,
+  type DisplayConfig,
+  type HazardChartDisplayConfig,
+  type PmfChartDisplayConfig,
+  type SummaryChartDisplayConfig,
+} from "../visualize/types/display_config";
 import type { AppLink } from "./app_info";
 import type {
   ConfigItem,
@@ -23,14 +35,23 @@ import type {
 } from "./tauri_export_contract";
 import { EXPORT_EVENT_NAME } from "./tauri_export_contract";
 
+export { DISPLAY_CONFIG_MAX_BIN_WIDTH, DISPLAY_CONFIG_VERSION };
 export type {
   Analysis,
   AppLink,
+  CdfChartDisplayConfig,
+  CdfMarkerMode,
+  ChartDisplayConfigs,
+  ChartType,
+  ChartXRange,
   ConfigItem,
   ConfigSource,
   DisplayConfig,
   DisplayFields,
+  HazardChartDisplayConfig,
   InstalledConfig,
+  PmfChartDisplayConfig,
+  SummaryChartDisplayConfig,
 };
 export type { InstalledTermination } from "./installed_config";
 

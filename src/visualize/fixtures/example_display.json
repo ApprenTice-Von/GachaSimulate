@@ -1,9 +1,30 @@
 {
-  "display_version": 2,
+  "display_version": 3,
   "title": "核心模拟结果",
+  "subtitle": "单抽 10 RMB；十连抽 90 RMB",
   "target": "未设置",
   "result_item_name": "抽数",
-  "note": "MEAN 受极端高抽数影响，P50 更接近“典型体验”，P95 更适合衡量高风险预算。MIN、MAX 受模拟次数影响，不代表理论极限抽数。",
-  "subtitle": "单抽 10 RMB；十连抽 90 RMB",
-  "result_item_unit": "抽"
+  "result_item_unit": "抽",
+  "charts": {
+    "summary": {
+      "note": "MEAN 受极端高抽数影响，P50 更接近“典型体验”，P95 更适合衡量高风险预算。MIN、MAX 受模拟次数影响，不代表理论极限抽数。"
+    },
+    "cdf": {
+      "note": "",
+      "x_range": "all",
+      "markers": "all"
+    },
+    "pmf": {
+      "note": "",
+      "bin_width": null,
+      "x_range": "all",
+      "show_reference_lines": true
+    },
+    "hazard": {
+      "note": "条件达成率表示此前未达成时在当次或当前区间达成的概率；低幸存样本尾部波动较大。",
+      "bin_width": null,
+      "show_confidence_band": true,
+      "show_low_sample_tail": false
+    }
+  }
 }

@@ -1,12 +1,33 @@
 {
   "sessionId": "session-42",
   "display": {
-    "display_version": 2,
+    "display_version": 3,
     "title": "积分分布",
+    "subtitle": "固定种子",
     "target": "累计积分",
     "result_item_name": "积分",
-    "note": "两次模拟",
-    "subtitle": "固定种子",
-    "result_item_unit": "分"
+    "result_item_unit": "分",
+    "charts": {
+      "summary": {
+        "note": "两次模拟"
+      },
+      "cdf": {
+        "note": "累计说明",
+        "x_range": "p995",
+        "markers": "key"
+      },
+      "pmf": {
+        "note": "分布说明",
+        "bin_width": 10,
+        "x_range": "p99",
+        "show_reference_lines": false
+      },
+      "hazard": {
+        "note": "条件说明",
+        "bin_width": 5,
+        "show_confidence_band": false,
+        "show_low_sample_tail": true
+      }
+    }
   }
 }

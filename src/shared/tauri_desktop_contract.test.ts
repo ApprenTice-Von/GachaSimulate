@@ -5,6 +5,8 @@ import test from "node:test";
 import { prepare_curve_data } from "../visualize/data/curve_model";
 import {
   DISPLAY_CONFIG_JSON_BYTE_LIMIT,
+  DISPLAY_CONFIG_MAX_BIN_WIDTH,
+  DISPLAY_CONFIG_VERSION,
   MAX_RUNS,
   SIMULATION_EVENT_NAME,
   validateDisplayConfig,
@@ -18,6 +20,7 @@ import {
   type SimulationTaskEvent,
   type SimulationTaskSnapshot,
 } from "./tauri_desktop_contract";
+import { clone_display_config } from "../visualize/types/display_config";
 
 const fixtures = resolve(
   __dirname,
@@ -89,7 +92,7 @@ test("start request validates user-input limits and safe filenames", () => {
   );
 });
 
-test("result candidate and display save fixtures preserve BigInt totals and enforce v2 / 16 MiB save rules", () => {
+test("result candidate and display save fixtures preserve BigInt totals and enforce v3 / 16 MiB save rules", () => {
   const candidate: DesktopResponse<"open_simulation_result"> =
     fixture<ResultCandidateSession>("result-candidate-large-total.json");
   assert.deepEqual(JSON.parse(JSON.stringify(candidate)), candidate);
@@ -109,29 +112,74 @@ test("result candidate and display save fixtures preserve BigInt totals and enfo
   assert.equal(request.sessionId, confirm.request.sessionId);
   assert.equal(saved.sessionId, request.sessionId);
   assert.deepEqual(validateDisplayConfig(saved.display), {
-    display_version: 2,
+    display_version: DISPLAY_CONFIG_VERSION,
     ...request.fields,
   });
 
-  const display = { ...candidate.display };
+  const display = clone_display_config(candidate.display);
   assert.throws(() =>
-    validateDisplayConfig({ ...display, display_version: 1 }),
+    validateDisplayConfig({
+      ...clone_display_config(display),
+      display_version: 1,
+    }),
   );
   assert.throws(() =>
-    validateDisplayConfig({ ...display, result_item_name: "" }),
+    validateDisplayConfig({
+      ...clone_display_config(display),
+      display_version: 2,
+    }),
   );
-  assert.throws(() => validateDisplayConfig({ ...display, analysis: {} }));
+  assert.throws(() =>
+    validateDisplayConfig({
+      display_version: 2,
+      title: display.title,
+      subtitle: display.subtitle,
+      target: display.target,
+      result_item_name: display.result_item_name,
+      result_item_unit: display.result_item_unit,
+      note: "",
+    }),
+  );
+  assert.throws(() =>
+    validateDisplayConfig({
+      ...clone_display_config(display),
+      result_item_name: "",
+    }),
+  );
+  assert.throws(() =>
+    validateDisplayConfig({ ...clone_display_config(display), analysis: {} }),
+  );
+  assert.throws(() => {
+    const invalid = clone_display_config(display);
+    invalid.charts.pmf.bin_width = 0;
+    validateDisplayConfig(invalid);
+  });
+  assert.throws(() => {
+    const invalid = clone_display_config(display);
+    invalid.charts.hazard.bin_width = DISPLAY_CONFIG_MAX_BIN_WIDTH + 1;
+    validateDisplayConfig(invalid);
+  });
+  assert.throws(() => {
+    const invalid = clone_display_config(display);
+    (invalid.charts.cdf as unknown as Record<string, unknown>).x_range = "p95";
+    validateDisplayConfig(invalid);
+  });
+  assert.throws(() => {
+    const invalid = clone_display_config(display);
+    (invalid.charts.cdf as unknown as Record<string, unknown>).markers = "bad";
+    validateDisplayConfig(invalid);
+  });
 
-  display.note = "";
+  display.charts.summary.note = "";
   const available =
     DISPLAY_CONFIG_JSON_BYTE_LIMIT - Buffer.byteLength(JSON.stringify(display));
-  display.note =
+  display.charts.summary.note =
     "字".repeat(Math.floor(available / 3)) + " ".repeat(available % 3);
   assert.equal(
     Buffer.byteLength(JSON.stringify(display)),
     DISPLAY_CONFIG_JSON_BYTE_LIMIT,
   );
   validateDisplayConfig(display);
-  display.note += "字";
+  display.charts.summary.note += "字";
   assert.throws(() => validateDisplayConfig(display), /16 MiB/);
 });

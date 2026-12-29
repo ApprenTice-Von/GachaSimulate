@@ -1,24 +1,94 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "GachaSimulate DisplayConfig v2",
+  "title": "GachaSimulate DisplayConfig v3",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "display_version",
     "title",
+    "subtitle",
     "target",
     "result_item_name",
-    "note",
-    "subtitle",
-    "result_item_unit"
+    "result_item_unit",
+    "charts"
   ],
   "properties": {
-    "display_version": { "const": 2 },
+    "display_version": { "const": 3 },
     "title": { "type": "string" },
+    "subtitle": { "type": "string" },
     "target": { "type": "string" },
     "result_item_name": { "type": "string", "minLength": 1 },
-    "note": { "type": "string" },
-    "subtitle": { "type": "string" },
-    "result_item_unit": { "type": "string" }
+    "result_item_unit": { "type": "string" },
+    "charts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "cdf", "pmf", "hazard"],
+      "properties": {
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["note"],
+          "properties": {
+            "note": { "type": "string" }
+          }
+        },
+        "cdf": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["note", "x_range", "markers"],
+          "properties": {
+            "note": { "type": "string" },
+            "x_range": { "$ref": "#/$defs/chart_x_range" },
+            "markers": {
+              "type": "string",
+              "enum": ["all", "key", "none"]
+            }
+          }
+        },
+        "pmf": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["note", "bin_width", "x_range", "show_reference_lines"],
+          "properties": {
+            "note": { "type": "string" },
+            "bin_width": { "$ref": "#/$defs/bin_width" },
+            "x_range": { "$ref": "#/$defs/chart_x_range" },
+            "show_reference_lines": { "type": "boolean" }
+          }
+        },
+        "hazard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "note",
+            "bin_width",
+            "show_confidence_band",
+            "show_low_sample_tail"
+          ],
+          "properties": {
+            "note": { "type": "string" },
+            "bin_width": { "$ref": "#/$defs/bin_width" },
+            "show_confidence_band": { "type": "boolean" },
+            "show_low_sample_tail": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "chart_x_range": {
+      "type": "string",
+      "enum": ["all", "p995", "p99"]
+    },
+    "bin_width": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      ]
+    }
   }
 }
