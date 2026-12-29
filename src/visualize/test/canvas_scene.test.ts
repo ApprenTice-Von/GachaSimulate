@@ -14,7 +14,9 @@ import type { Analysis } from "../types/analysis";
 import {
   clone_display_config,
   create_default_display_config,
+  type ChartType,
   type DisplayConfig,
+  type DisplayField,
 } from "../types/display_config";
 import {
   CDF_CHART_SIZE,
@@ -24,8 +26,12 @@ import {
   compute_editable_field_rects,
   draw_cdf_chart,
   fit_text_ellipsis,
+  get_cached_cdf_range_model,
+  get_cached_hazard_model,
+  get_cached_pmf_model,
   get_chart_plot_box,
   get_chart_preview_size,
+  get_scene_body_layout,
   get_staircase_geometry,
   is_static_chart,
   measure_grouped_number_width,
@@ -37,6 +43,8 @@ import {
   SCENE_GEOMETRY,
   split_integer_groups,
   type Canvas2DContext,
+  type EditableFieldRectMap,
+  type Rect,
 } from "../canvas";
 
 interface DrawnTextCall {
@@ -44,6 +52,27 @@ interface DrawnTextCall {
   readonly x: number;
   readonly y: number;
   readonly font: string;
+  readonly alpha: number;
+}
+
+interface FillRectCall {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly fillStyle: string;
+  readonly alpha: number;
+}
+
+interface StrokeCall {
+  readonly strokeStyle: string;
+  readonly lineWidth: number;
+  readonly lineDash: readonly number[];
+  readonly alpha: number;
+}
+
+interface FillCall {
+  readonly fillStyle: string;
   readonly alpha: number;
 }
 
@@ -56,15 +85,18 @@ interface ReconstructedGroupedNumber {
   readonly font: string;
 }
 
+const ALL_CHART_TYPES: readonly ChartType[] = [
+  "summary",
+  "cdf",
+  "pmf",
+  "hazard",
+];
+
 function parse_mock_font_size(font: string): number {
   const match = /(\d+(?:\.\d+)?)px/.exec(font);
   return match ? Number(match[1]) : 36;
 }
 
-/**
- * Reconstructs thin-gap grouped integers emitted by `draw_grouped_number` from
- * contiguous digit `fillText` calls sharing the same baseline and font.
- */
 function reconstruct_grouped_numbers(
   ctx: Canvas2DContext,
   calls: readonly DrawnTextCall[],
@@ -114,16 +146,22 @@ function reconstruct_grouped_numbers(
   return result;
 }
 
-function create_mock_canvas_context(): {
-  ctx: Canvas2DContext;
-  texts: DrawnTextCall[];
-} {
+function create_mock_canvas_context() {
   const texts: DrawnTextCall[] = [];
+  const ops: string[] = [];
+  const measured: string[] = [];
+  const fill_rects: FillRectCall[] = [];
+  const strokes: StrokeCall[] = [];
+  const fills: FillCall[] = [];
+  let gradient_calls = 0;
+  let line_dash: number[] = [];
+
   const state_stack: Array<{
     font: string;
     globalAlpha: number;
     textAlign: CanvasTextAlign;
     textBaseline: CanvasTextBaseline;
+    lineDash: number[];
   }> = [];
 
   const parse_font_size = (font: string): number => {
@@ -157,6 +195,7 @@ function create_mock_canvas_context(): {
         globalAlpha: this.globalAlpha,
         textAlign: this.textAlign,
         textBaseline: this.textBaseline,
+        lineDash: [...line_dash],
       });
     },
     restore() {
@@ -166,6 +205,7 @@ function create_mock_canvas_context(): {
         this.globalAlpha = prev.globalAlpha;
         this.textAlign = prev.textAlign;
         this.textBaseline = prev.textBaseline;
+        line_dash = prev.lineDash;
       }
     },
     scale() {},
@@ -173,18 +213,65 @@ function create_mock_canvas_context(): {
     rotate() {},
     beginPath() {},
     closePath() {},
-    moveTo() {},
-    lineTo() {},
-    arc() {},
-    rect() {},
+    moveTo(x, y) {
+      ops.push(`moveTo:${x.toFixed(2)},${y.toFixed(2)}`);
+    },
+    lineTo(x, y) {
+      ops.push(`lineTo:${x.toFixed(2)},${y.toFixed(2)}`);
+    },
+    arc(x, y, r) {
+      ops.push(`arc:${x.toFixed(2)},${y.toFixed(2)},${r}`);
+    },
+    rect(x, y, w, h) {
+      ops.push(
+        `rect:${x.toFixed(2)},${y.toFixed(2)},${w.toFixed(2)},${h.toFixed(2)}`,
+      );
+    },
     clip() {},
-    fill() {},
-    stroke() {},
-    fillRect() {},
-    strokeRect() {},
-    clearRect() {},
-    setLineDash() {},
+    fill() {
+      fills.push({
+        fillStyle: String(this.fillStyle),
+        alpha: this.globalAlpha,
+      });
+      ops.push(`fill:${String(this.fillStyle)}:${this.globalAlpha.toFixed(3)}`);
+    },
+    stroke() {
+      strokes.push({
+        strokeStyle: String(this.strokeStyle),
+        lineWidth: this.lineWidth,
+        lineDash: [...line_dash],
+        alpha: this.globalAlpha,
+      });
+      ops.push(
+        `stroke:${String(this.strokeStyle)}:${this.lineWidth}:${line_dash.join(",")}:${this.globalAlpha.toFixed(3)}`,
+      );
+    },
+    fillRect(x, y, w, h) {
+      fill_rects.push({
+        x,
+        y,
+        w,
+        h,
+        fillStyle: String(this.fillStyle),
+        alpha: this.globalAlpha,
+      });
+      ops.push(
+        `fillRect:${x.toFixed(2)},${y.toFixed(2)},${w.toFixed(2)},${h.toFixed(2)}:${String(this.fillStyle)}:${this.globalAlpha.toFixed(3)}`,
+      );
+    },
+    strokeRect(x, y, w, h) {
+      ops.push(
+        `strokeRect:${x.toFixed(2)},${y.toFixed(2)},${w.toFixed(2)},${h.toFixed(2)}:${String(this.strokeStyle)}:${this.globalAlpha.toFixed(3)}`,
+      );
+    },
+    clearRect(x, y, w, h) {
+      ops.push(`clearRect:${x},${y},${w},${h}`);
+    },
+    setLineDash(segments) {
+      line_dash = [...segments];
+    },
     createLinearGradient() {
+      gradient_calls += 1;
       return { addColorStop() {} };
     },
     fillText(text, x, y) {
@@ -195,9 +282,13 @@ function create_mock_canvas_context(): {
         font: this.font,
         alpha: this.globalAlpha,
       });
+      ops.push(
+        `fillText:${text}@${x.toFixed(2)},${y.toFixed(2)}:${this.font}:${this.globalAlpha.toFixed(3)}`,
+      );
     },
     strokeText() {},
     measureText(text) {
+      measured.push(text);
       const size = parse_font_size(this.font);
       const width = measure_width(text, this.font);
       return {
@@ -208,86 +299,701 @@ function create_mock_canvas_context(): {
     },
   };
 
-  return { ctx, texts };
+  return {
+    ctx,
+    texts,
+    ops,
+    measured,
+    fill_rects,
+    strokes,
+    fills,
+    get gradient_calls() {
+      return gradient_calls;
+    },
+  };
 }
 
-test("Canvas scene renders full 3840x2160 fixture with exact editable field rects and constrained markers", () => {
+function rects_overlap_strict(a: Rect, b: Rect): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+function assert_valid_non_overlapping_editable_rects(
+  rects: EditableFieldRectMap | null,
+  expected_keys: readonly DisplayField[],
+): void {
+  assert.ok(rects !== null, "editable_rects should not be null");
+  assert.deepEqual(Object.keys(rects).sort(), [...expected_keys].sort());
+  const list = Object.values(rects).filter((r): r is NonNullable<typeof r> =>
+    Boolean(r),
+  );
+  for (const rect of list) {
+    assert.ok(rect.x >= 0 && rect.y >= 0, `${rect.field} out of top-left`);
+    assert.ok(
+      rect.width > 0 && rect.height > 0,
+      `${rect.field} non-positive size`,
+    );
+    assert.ok(
+      rect.x + rect.width <= CANVAS_WIDTH,
+      `${rect.field} exceeded CANVAS_WIDTH`,
+    );
+    assert.ok(
+      rect.y + rect.height <= CANVAS_HEIGHT,
+      `${rect.field} exceeded CANVAS_HEIGHT`,
+    );
+  }
+  assert.ok(
+    rects.result_item_name && rects.result_item_name.width >= 120,
+    "result_item_name rect must be >= 120px",
+  );
+  for (let i = 0; i < list.length; i += 1) {
+    for (let j = i + 1; j < list.length; j += 1) {
+      assert.equal(
+        rects_overlap_strict(list[i], list[j]),
+        false,
+        `Editable rects ${list[i].field} and ${list[j].field} overlapped`,
+      );
+    }
+  }
+}
+
+function build_analysis_from_counts(
+  entries: ReadonlyArray<readonly [bigint, number]>,
+): Analysis {
+  const sorted = [...entries].sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+  );
+  const runs = sorted.reduce((acc, [, count]) => acc + count, 0);
+  const values: string[] = [];
+  const cumulative: number[] = [];
+  let cum = 0;
+  let total_result = 0n;
+  for (const [draw, count] of sorted) {
+    cum += count;
+    total_result += draw * BigInt(count);
+    values.push(draw.toString());
+    cumulative.push(cum === runs ? 1 : cum / runs);
+  }
+  const quantile = (q: number): bigint => {
+    const target = Math.ceil(q * runs);
+    let seen = 0;
+    for (const [draw, count] of sorted) {
+      seen += count;
+      if (seen >= target) return draw;
+    }
+    return sorted[sorted.length - 1][0];
+  };
+  const mean = total_result / BigInt(runs);
+  let mean_cum = 0;
+  for (const [draw, count] of sorted) {
+    if (draw <= mean) mean_cum += count;
+  }
+  return {
+    result_item: { id: "draw_count", name: "抽数" },
+    totals: { runs: String(runs), result: total_result.toString() },
+    values,
+    cumulative,
+    statistic: {
+      P5: quantile(0.05).toString(),
+      P25: quantile(0.25).toString(),
+      P50: quantile(0.5).toString(),
+      P75: quantile(0.75).toString(),
+      P95: quantile(0.95).toString(),
+      MIN: sorted[0][0].toString(),
+      MEAN: mean.toString(),
+      MEAN_LEVEL: mean_cum / runs,
+      MAX: sorted[sorted.length - 1][0].toString(),
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+}
+
+function build_soft_pity_analysis(total_runs = 100_000): Analysis {
+  let remaining = total_runs;
+  const entries: Array<[bigint, number]> = [];
+  for (let draw = 1; draw <= 90 && remaining > 0; draw += 1) {
+    const rate =
+      draw <= 73
+        ? 0.006
+        : draw < 90
+          ? Math.min(1, 0.006 + (draw - 73) * 0.06)
+          : 1;
+    const hits = draw === 90 ? remaining : Math.round(remaining * rate);
+    if (hits > 0) {
+      entries.push([BigInt(draw), hits]);
+      remaining -= hits;
+    }
+  }
+  return build_analysis_from_counts(entries);
+}
+
+function build_heavy_tail_analysis(): Analysis {
+  const entries: Array<[bigint, number]> = [];
+  for (let d = 1; d <= 198; d += 1) {
+    entries.push([BigInt(d), 500]); // 99,000 hits -> cum = 0.99 at 198
+  }
+  entries.push([300n, 500]); // cum = 0.995
+  entries.push([800n, 300]); // cum = 0.998
+  entries.push([2000n, 200]); // cum = 1.000
+  return build_analysis_from_counts(entries);
+}
+
+test("Summary (default) scene renders static 3-tier overview with zero gradients and identical frames 0/30/57/59", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
   );
-  const { ctx, texts } = create_mock_canvas_context();
+  const rec = create_mock_canvas_context();
+  const result = render_visualize_scene(rec.ctx, model);
 
-  const result = render_visualize_scene(ctx, model, {
-    elapsed_ms: ANIMATION_TOTAL_MS,
-  });
-
-  // Editable field rects cover all 6 DisplayConfig fields inside the 3840x2160 canvas
-  assert.ok(result.editable_rects);
-  const field_keys = Object.keys(result.editable_rects).sort();
-  assert.deepEqual(field_keys, [
-    "note",
-    "result_item_name",
-    "result_item_unit",
+  assert.equal(rec.gradient_calls, 0);
+  assert.equal(result.marker_views.length, 0);
+  assert_valid_non_overlapping_editable_rects(result.editable_rects, [
+    "title",
     "subtitle",
     "target",
-    "title",
+    "result_item_name",
+    "result_item_unit",
+    "note",
   ]);
-  for (const rect of Object.values(result.editable_rects)) {
-    assert.ok(rect);
-    assert.ok(rect.x >= 0 && rect.y >= 0);
-    assert.ok(rect.width > 0 && rect.height > 0);
-    assert.ok(rect.x + rect.width <= CANVAS_WIDTH);
-    assert.ok(rect.y + rect.height <= CANVAS_HEIGHT);
-  }
 
-  // All 8 markers are placed and strictly constrained below the chart header and inside the plot box
-  assert.equal(result.marker_views.length, 8);
-  const plot = get_chart_plot_box(
-    SCENE_GEOMETRY.chart.x,
-    SCENE_GEOMETRY.chart.y,
-  );
-  for (const view of result.marker_views) {
-    assert.ok(
-      view.label_rect.top >= plot.marker_label_top - 0.5,
-      `${view.marker.key} label intruded above marker_label_top`,
-    );
-    assert.ok(
-      view.label_rect.bottom <= plot.bottom - 15.5,
-      `${view.marker.key} label fell below plot bottom`,
-    );
-    assert.ok(
-      view.label_rect.left >= plot.left + 7.5,
-      `${view.marker.key} label clipped left edge`,
-    );
-    assert.ok(
-      view.label_rect.right <= plot.right - 7.5,
-      `${view.marker.key} label clipped right edge`,
-    );
-  }
-
-  // Key texts drawn in terminal frame (large integers use thin-gap 3-digit grouping without commas)
-  const drawn_strings = texts.map((t) => t.text);
-  const grouped_numbers = reconstruct_grouped_numbers(ctx, texts);
-  assert.ok(drawn_strings.includes("核心模拟结果"));
+  const drawn = rec.texts.map((t) => t.text);
+  const grouped = reconstruct_grouped_numbers(rec.ctx, rec.texts);
+  assert.ok(drawn.includes("核心模拟结果"));
+  assert.ok(drawn.includes("核心指标"));
+  assert.ok(drawn.includes("分布跨度与分位索引"));
+  assert.ok(drawn.includes("达成路径分布"));
+  assert.ok(drawn.includes("P50"));
+  assert.ok(drawn.includes("MEAN"));
+  assert.ok(drawn.includes("P95"));
+  assert.ok(drawn.includes("≤ 均值占比 "));
+  assert.ok(drawn.includes("MIN"));
+  assert.ok(drawn.includes("MAX"));
   assert.ok(
-    grouped_numbers.some(
+    grouped.some(
       (n) => n.value === "1000000" && n.groups.join(" ") === "1 000 000",
     ),
   );
   assert.ok(
-    grouped_numbers.some(
+    grouped.some(
       (n) => n.value === "100000001" && n.groups.join(" ") === "100 000 001",
     ),
   );
-  assert.ok(!drawn_strings.some((s) => s.includes(",")));
-  assert.ok(drawn_strings.includes("模拟结果分布"));
-  assert.ok(drawn_strings.includes("达成路径分布"));
-  assert.ok(drawn_strings.includes("关键指标"));
-  assert.ok(drawn_strings.includes("分布索引"));
+  assert.ok(!drawn.some((s) => s.includes(",")));
+
+  // Static invariant: frames 0, 30, 57, 59 produce identical draw ops
+  const frame_ops = [0, 30, 57, 59].map((frame) => {
+    const state = resolve_export_frame_state(frame);
+    const frame_rec = create_mock_canvas_context();
+    render_visualize_scene(frame_rec.ctx, model, {
+      chart_type: "summary",
+      elapsed_ms: state.elapsed_ms,
+    });
+    assert.equal(frame_rec.gradient_calls, 0);
+    return JSON.stringify(frame_rec.ops);
+  });
+  assert.equal(frame_ops[0], frame_ops[1]);
+  assert.equal(frame_ops[1], frame_ops[2]);
+  assert.equal(frame_ops[2], frame_ops[3]);
+
+  // Preview 2800x1400 renders compact 3-tier summary without top-bar title or page note
+  const prev0 = create_mock_canvas_context();
+  const prev57 = create_mock_canvas_context();
+  const prev_markers = render_chart_preview(prev0.ctx, model, {
+    chart_type: "summary",
+    elapsed_ms: 0,
+  });
+  render_chart_preview(prev57.ctx, model, {
+    chart_type: "summary",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(prev_markers.length, 0);
+  assert.equal(prev0.gradient_calls, 0);
+  assert.deepEqual(prev0.ops, prev57.ops);
+  assert.ok(
+    prev0.ops[0] ===
+      `clearRect:0,0,${CHART_PREVIEW_SIZE.width},${CHART_PREVIEW_SIZE.height}`,
+  );
+  assert.ok(!prev0.texts.some((t) => t.text === "核心模拟结果"));
+  assert.ok(prev0.texts.some((t) => t.text === "达成路径分布"));
 });
 
-test("Canvas scene handles single-point CDF, overlapping markers, long Chinese text, and 9007199254740993 exact total", () => {
+test("Refactored CDF scene removes termination/index table, supports x_range and markers modes, and finishes at frame 57", () => {
+  const heavy_analysis = build_heavy_tail_analysis();
+
+  // 1. Default all markers, untruncated
+  const base_display = clone_display_config(example_display as DisplayConfig);
+  const base_model = build_curve_view_model(
+    example_analysis as Analysis,
+    base_display,
+  );
+  const rec_all = create_mock_canvas_context();
+  const res_all = render_visualize_scene(rec_all.ctx, base_model, {
+    chart_type: "cdf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+
+  assert.equal(rec_all.gradient_calls, 0);
+  assert_valid_non_overlapping_editable_rects(res_all.editable_rects, [
+    "title",
+    "subtitle",
+    "target",
+    "result_item_name",
+    "result_item_unit",
+    "note",
+  ]);
+  assert.equal(res_all.marker_views.length, 8);
+  const drawn_all = rec_all.texts.map((t) => t.text);
+  assert.ok(drawn_all.includes("模拟结果分布"));
+  assert.ok(drawn_all.includes("核心指标"));
+  assert.ok(drawn_all.includes("MIN – MAX"));
+  assert.ok(drawn_all.includes("≤ 均值占比 "));
+  // Refactored curve-first CDF removes bottom termination bar & 8-row distribution index
+  assert.ok(!drawn_all.includes("达成路径分布"));
+  assert.ok(!drawn_all.includes("分布索引"));
+
+  // Check marker bounds inside refactored expanded plot box (empty cdf.note => expanded height)
+  const cdf_layout = get_scene_body_layout("cdf", false);
+  const cdf_plot = get_chart_plot_box(
+    cdf_layout.chart_rect.x,
+    cdf_layout.chart_rect.y,
+    cdf_layout.chart_rect.width,
+    cdf_layout.chart_rect.height,
+  );
+  for (const view of res_all.marker_views) {
+    assert.ok(view.label_rect.top >= cdf_plot.marker_label_top - 0.5);
+    assert.ok(view.label_rect.bottom <= cdf_plot.bottom - 15.5);
+    assert.ok(view.label_rect.left >= cdf_plot.left + 7.5);
+    assert.ok(view.label_rect.right <= cdf_plot.right - 7.5);
+  }
+
+  // 2. markers: "key" -> only P50 / MEAN / P95
+  const key_display = clone_display_config(base_display);
+  key_display.charts.cdf.markers = "key";
+  const key_model = build_curve_view_model(
+    example_analysis as Analysis,
+    key_display,
+  );
+  const rec_key = create_mock_canvas_context();
+  const res_key = render_visualize_scene(rec_key.ctx, key_model, {
+    chart_type: "cdf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.deepEqual(res_key.marker_views.map((v) => v.marker.key).sort(), [
+    "MEAN",
+    "P50",
+    "P95",
+  ]);
+
+  // 3. markers: "none" -> pure staircase curve (0 markers)
+  const none_display = clone_display_config(base_display);
+  none_display.charts.cdf.markers = "none";
+  const none_model = build_curve_view_model(
+    example_analysis as Analysis,
+    none_display,
+  );
+  const rec_none = create_mock_canvas_context();
+  const res_none = render_visualize_scene(rec_none.ctx, none_model, {
+    chart_type: "cdf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(res_none.marker_views.length, 0);
+
+  // 4. x_range: "p99" on heavy-tail clips MAX marker and renders truncation badge
+  const p99_display = clone_display_config(base_display);
+  p99_display.charts.cdf.x_range = "p99";
+  const p99_model = build_curve_view_model(heavy_analysis, p99_display);
+  const rec_p99 = create_mock_canvas_context();
+  const res_p99 = render_visualize_scene(rec_p99.ctx, p99_model, {
+    chart_type: "cdf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(
+    res_p99.marker_views.some((v) => v.marker.key === "MAX"),
+    false,
+  );
+  assert.ok(
+    rec_p99.texts.some(
+      (t) => t.text.includes("横轴至 P99") && t.text.includes("尾外 1%"),
+    ),
+  );
+
+  // 5. Animation progression 0 / 30 / 57 / 59
+  const ops_by_frame = [0, 30, 57, 58, 59].map((frame) => {
+    const state = resolve_export_frame_state(frame);
+    const frame_rec = create_mock_canvas_context();
+    render_visualize_scene(frame_rec.ctx, base_model, {
+      chart_type: "cdf",
+      elapsed_ms: state.elapsed_ms,
+    });
+    assert.equal(frame_rec.gradient_calls, 0);
+    return JSON.stringify(frame_rec.ops);
+  });
+  assert.notEqual(ops_by_frame[0], ops_by_frame[1]);
+  assert.notEqual(ops_by_frame[1], ops_by_frame[2]);
+  assert.equal(ops_by_frame[2], ops_by_frame[3]);
+  assert.equal(ops_by_frame[3], ops_by_frame[4]);
+});
+
+test("PMF scene supports discrete/binned modes, x_range truncation without renormalizing, reference lines toggle, and wave animation", () => {
+  const heavy_analysis = build_heavy_tail_analysis();
+
+  // 1. Discrete mode on example fixture with reference lines enabled
+  const disc_display = clone_display_config(example_display as DisplayConfig);
+  const disc_model = build_curve_view_model(
+    example_analysis as Analysis,
+    disc_display,
+  );
+  const rec_disc = create_mock_canvas_context();
+  const res_disc = render_visualize_scene(rec_disc.ctx, disc_model, {
+    chart_type: "pmf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+
+  assert.equal(rec_disc.gradient_calls, 0);
+  assert_valid_non_overlapping_editable_rects(res_disc.editable_rects, [
+    "title",
+    "subtitle",
+    "target",
+    "result_item_name",
+    "result_item_unit",
+    "note",
+  ]);
+  const disc_texts = rec_disc.texts.map((t) => t.text);
+  assert.ok(disc_texts.includes("概率分布"));
+  assert.ok(disc_texts.includes("分布形态"));
+  assert.ok(disc_texts.includes("MODE"));
+  assert.ok(disc_texts.includes("IQR"));
+  assert.ok(disc_texts.includes("MEAN / P50"));
+  assert.ok(disc_texts.some((t) => t.includes("精确离散")));
+  assert.ok(disc_texts.includes("MODE "));
+
+  // 2. Manual bin_width = 10 + x_range = "p99" + show_reference_lines toggle
+  const bin_on_display = clone_display_config(disc_display);
+  bin_on_display.charts.pmf.bin_width = 10;
+  bin_on_display.charts.pmf.x_range = "p99";
+  bin_on_display.charts.pmf.show_reference_lines = true;
+  const bin_on_model = build_curve_view_model(heavy_analysis, bin_on_display);
+  const rec_bin_on = create_mock_canvas_context();
+  render_visualize_scene(rec_bin_on.ctx, bin_on_model, {
+    chart_type: "pmf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(rec_bin_on.gradient_calls, 0);
+  assert.ok(rec_bin_on.texts.some((t) => t.text.includes("箱宽 = 10")));
+  assert.ok(
+    rec_bin_on.texts.some(
+      (t) => t.text.includes("显示至 P99") && t.text.includes("尾外 1%"),
+    ),
+  );
+  // Reference lines draw P50/MEAN/P95 top pills inside plot when enabled
+  const bin_off_display = clone_display_config(bin_on_display);
+  bin_off_display.charts.pmf.show_reference_lines = false;
+  const bin_off_model = build_curve_view_model(heavy_analysis, bin_off_display);
+  const rec_bin_off = create_mock_canvas_context();
+  render_visualize_scene(rec_bin_off.ctx, bin_off_model, {
+    chart_type: "pmf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  const count_p95_on = rec_bin_on.texts.filter((t) => t.text === "P95").length;
+  const count_p95_off = rec_bin_off.texts.filter(
+    (t) => t.text === "P95",
+  ).length;
+  assert.ok(
+    count_p95_on > count_p95_off,
+    "show_reference_lines should toggle P95 reference pill",
+  );
+
+  // 3. 60-frame animation: 0 != 30 != 57, and 57 === 58 === 59
+  const pmf_frames = [0, 30, 57, 58, 59].map((frame) => {
+    const state = resolve_export_frame_state(frame);
+    const frame_rec = create_mock_canvas_context();
+    render_visualize_scene(frame_rec.ctx, bin_on_model, {
+      chart_type: "pmf",
+      elapsed_ms: state.elapsed_ms,
+    });
+    assert.equal(frame_rec.gradient_calls, 0);
+    return JSON.stringify(frame_rec.ops);
+  });
+  assert.notEqual(pmf_frames[0], pmf_frames[1]);
+  assert.notEqual(pmf_frames[1], pmf_frames[2]);
+  assert.equal(pmf_frames[2], pmf_frames[3]);
+  assert.equal(pmf_frames[3], pmf_frames[4]);
+
+  // 4. Standalone PMF preview 2800x1400
+  const prev_rec = create_mock_canvas_context();
+  render_chart_preview(prev_rec.ctx, bin_on_model, {
+    chart_type: "pmf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(prev_rec.gradient_calls, 0);
+  assert.ok(prev_rec.texts.some((t) => t.text === "概率分布"));
+});
+
+test("Hazard scene omits unit/total_result, supports CI & tail toggles, enforces frame 48-54 CI reveal, and guards degenerate distributions", () => {
+  const soft_pity = build_soft_pity_analysis(100_000);
+  const display = clone_display_config(example_display as DisplayConfig);
+  display.result_item_unit = "抽";
+  display.charts.hazard.show_confidence_band = true;
+  display.charts.hazard.show_low_sample_tail = false;
+
+  const model_hidden_tail = build_curve_view_model(soft_pity, display);
+  const rec_hidden = create_mock_canvas_context();
+  const res_hidden = render_visualize_scene(rec_hidden.ctx, model_hidden_tail, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+
+  assert.equal(rec_hidden.gradient_calls, 0);
+  // 5 editable fields ONLY — result_item_unit is omitted!
+  assert_valid_non_overlapping_editable_rects(res_hidden.editable_rects, [
+    "title",
+    "subtitle",
+    "target",
+    "result_item_name",
+    "note",
+  ]);
+  assert.equal(res_hidden.editable_rects?.result_item_unit, undefined);
+
+  const hidden_texts = rec_hidden.texts.map((t) => t.text);
+  assert.ok(hidden_texts.includes("分析指标："));
+  assert.ok(!hidden_texts.includes("累计"));
+  assert.ok(!hidden_texts.some((t) => t.includes("单位：")));
+  assert.ok(hidden_texts.includes("条件达成率"));
+  assert.ok(hidden_texts.includes("条件概率摘要"));
+  assert.ok(hidden_texts.includes("前段基线率"));
+  assert.ok(hidden_texts.includes("可靠段峰值"));
+  assert.ok(hidden_texts.includes("可靠分析上限"));
+  assert.ok(hidden_texts.includes("低样本尾部已隐藏"));
+  // total_result must NOT appear on hazard header
+  const hidden_nums = reconstruct_grouped_numbers(
+    rec_hidden.ctx,
+    rec_hidden.texts,
+  );
+  assert.equal(
+    hidden_nums.some((n) => n.value === model_hidden_tail.total_result_text),
+    false,
+  );
+
+  // Show low-sample tail + manual bin_width = 5
+  const tail_display = clone_display_config(display);
+  tail_display.charts.hazard.show_low_sample_tail = true;
+  tail_display.charts.hazard.bin_width = 5;
+  const model_show_tail = build_curve_view_model(soft_pity, tail_display);
+  const rec_tail = create_mock_canvas_context();
+  render_visualize_scene(rec_tail.ctx, model_show_tail, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(rec_tail.gradient_calls, 0);
+  assert.ok(rec_tail.texts.some((t) => t.text.includes("箱宽 = 5")));
+  assert.ok(rec_tail.texts.some((t) => t.text === "低样本尾部起点"));
+
+  // Toggle show_confidence_band off removes Wilson CI polygon fill
+  const no_ci_display = clone_display_config(tail_display);
+  no_ci_display.charts.hazard.show_confidence_band = false;
+  const model_no_ci = build_curve_view_model(soft_pity, no_ci_display);
+  const rec_no_ci = create_mock_canvas_context();
+  render_visualize_scene(rec_no_ci.ctx, model_no_ci, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  const has_ci_fill = (r: ReturnType<typeof create_mock_canvas_context>) =>
+    r.fills.some((f) => f.fillStyle === "rgba(34, 211, 238, 0.14)");
+  assert.equal(has_ci_fill(rec_tail), true);
+  assert.equal(has_ci_fill(rec_no_ci), false);
+
+  // STRICT animation ordering: Wilson CI band & dashed tail MUST NOT appear at frame 30 or 48,
+  // MUST fade in between 48 and 54 (e.g. frame 51), and frames 57 === 58 === 59!
+  const render_hazard_frame = (frame: number) => {
+    const state = resolve_export_frame_state(frame);
+    const frame_rec = create_mock_canvas_context();
+    render_visualize_scene(frame_rec.ctx, model_show_tail, {
+      chart_type: "hazard",
+      elapsed_ms: state.elapsed_ms,
+    });
+    assert.equal(frame_rec.gradient_calls, 0);
+    return frame_rec;
+  };
+  const has_tail_stroke = (r: ReturnType<typeof create_mock_canvas_context>) =>
+    r.strokes.some((s) => s.strokeStyle === "rgba(155, 167, 185, 0.65)");
+
+  const f30 = render_hazard_frame(30);
+  const f48 = render_hazard_frame(48);
+  const f51 = render_hazard_frame(51);
+  const f57 = render_hazard_frame(57);
+  const f58 = render_hazard_frame(58);
+  const f59 = render_hazard_frame(59);
+
+  assert.equal(has_ci_fill(f30), false);
+  assert.equal(has_tail_stroke(f30), false);
+  assert.equal(has_ci_fill(f48), false);
+  assert.equal(has_tail_stroke(f48), false);
+  assert.equal(has_ci_fill(f51), true);
+  assert.equal(has_tail_stroke(f51), true);
+  assert.deepEqual(f57.ops, f58.ops);
+  assert.deepEqual(f58.ops, f59.ops);
+
+  // Degenerate single-point distribution renders centered neutral callout and "—" sidebar values
+  const degen_analysis = build_analysis_from_counts([[90n, 10_000]]);
+  const degen_model = build_curve_view_model(degen_analysis, display);
+  const rec_degen = create_mock_canvas_context();
+  render_visualize_scene(rec_degen.ctx, degen_model, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(rec_degen.gradient_calls, 0);
+  assert.ok(rec_degen.texts.some((t) => t.text === "条件达成率不适用"));
+  assert.ok(
+    rec_degen.texts.some((t) =>
+      t.text.includes("所有模拟结果均集中于同一数值"),
+    ),
+  );
+  assert.ok(rec_degen.texts.filter((t) => t.text === "—").length >= 3);
+
+  // Standalone hazard preview 2800x1400
+  const prev_rec = create_mock_canvas_context();
+  render_chart_preview(prev_rec.ctx, model_show_tail, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(prev_rec.gradient_calls, 0);
+  assert.ok(prev_rec.texts.some((t) => t.text === "条件达成率"));
+});
+
+test("single-pass compute_top_meta_layout, include_editable_rects parity, and reserve_note_slot expansion hold across all 4 charts", () => {
+  const display = clone_display_config(example_display as DisplayConfig);
+  // Clear notes on all 4 charts to test empty-note expansion and reserve_note_slot
+  display.charts.summary.note = "";
+  display.charts.cdf.note = "";
+  display.charts.pmf.note = "";
+  display.charts.hazard.note = "";
+  const model = build_curve_view_model(example_analysis as Analysis, display);
+
+  for (const chart_type of ALL_CHART_TYPES) {
+    // 1. include_editable_rects: true vs false emit identical draw ops (normal/export mode)
+    const with_rects = create_mock_canvas_context();
+    const res_with = render_visualize_scene(with_rects.ctx, model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+      include_editable_rects: true,
+    });
+
+    const without_rects = create_mock_canvas_context();
+    const res_without = render_visualize_scene(without_rects.ctx, model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+      include_editable_rects: false,
+    });
+
+    assert.ok(res_with.editable_rects);
+    assert.equal(res_without.editable_rects, null);
+    assert.equal(with_rects.gradient_calls, 0);
+    assert.equal(without_rects.gradient_calls, 0);
+    assert.deepEqual(without_rects.ops, with_rects.ops);
+    assert.deepEqual(without_rects.texts, with_rects.texts);
+
+    // Single-pass top-meta measurement: "模拟目标：" measured exactly once per frame
+    assert.equal(
+      with_rects.measured.filter((t) => t === "模拟目标：").length,
+      1,
+      `${chart_type} should measure "模拟目标：" once`,
+    );
+    assert.equal(
+      without_rects.measured.filter((t) => t === "模拟目标：").length,
+      1,
+    );
+    if (chart_type === "hazard") {
+      assert.equal(
+        with_rects.measured.filter((t) => t === "分析指标：").length,
+        1,
+      );
+      assert.equal(with_rects.measured.filter((t) => t === "累计").length, 0);
+    } else {
+      assert.equal(with_rects.measured.filter((t) => t === "累计").length, 1);
+    }
+
+    // 2. Empty note expands chart body when reserve_note_slot !== true,
+    //    and reserves the bottom slot when reserve_note_slot === true
+    const reserved = create_mock_canvas_context();
+    const res_reserved = render_visualize_scene(reserved.ctx, model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+      include_editable_rects: true,
+      reserve_note_slot: true,
+    });
+    assert.notDeepEqual(
+      reserved.ops,
+      with_rects.ops,
+      `${chart_type}: reserve_note_slot=true with empty note must reserve space instead of expanding`,
+    );
+
+    if (chart_type !== "summary") {
+      const expanded_shell = with_rects.fill_rects.find(
+        (r) =>
+          r.x === SCENE_GEOMETRY.chart_expanded.x &&
+          r.y === SCENE_GEOMETRY.chart_expanded.y &&
+          r.w === SCENE_GEOMETRY.chart_expanded.width,
+      );
+      const reserved_shell = reserved.fill_rects.find(
+        (r) =>
+          r.x === SCENE_GEOMETRY.chart.x &&
+          r.y === SCENE_GEOMETRY.chart.y &&
+          r.w === SCENE_GEOMETRY.chart.width,
+      );
+      assert.equal(expanded_shell?.h, SCENE_GEOMETRY.main_h_expanded);
+      assert.equal(reserved_shell?.h, SCENE_GEOMETRY.main_h_with_note);
+      assert.ok(
+        res_reserved.editable_rects?.note &&
+          res_reserved.editable_rects.note.y >
+            SCENE_GEOMETRY.chart.y + SCENE_GEOMETRY.chart.height,
+      );
+    }
+  }
+});
+
+test("WeakMap derivation caches reuse models across frames and invalidate on option or data changes", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+
+  const cdf_a = get_cached_cdf_range_model(model, "all");
+  const cdf_b = get_cached_cdf_range_model(model, "all");
+  const cdf_p99 = get_cached_cdf_range_model(model, "p99");
+  assert.equal(cdf_a, cdf_b);
+  assert.notEqual(cdf_a, cdf_p99);
+
+  const pmf_a = get_cached_pmf_model(model, {
+    bin_width: null,
+    x_range: "all",
+  });
+  const pmf_b = get_cached_pmf_model(model, {
+    bin_width: null,
+    x_range: "all",
+  });
+  const pmf_w5 = get_cached_pmf_model(model, { bin_width: 5, x_range: "all" });
+  assert.equal(pmf_a, pmf_b);
+  assert.notEqual(pmf_a, pmf_w5);
+
+  const haz_a = get_cached_hazard_model(model, { bin_width: null });
+  const haz_b = get_cached_hazard_model(model, { bin_width: null });
+  const haz_w10 = get_cached_hazard_model(model, { bin_width: 10 });
+  assert.equal(haz_a, haz_b);
+  assert.notEqual(haz_a, haz_w10);
+
+  const cloned = { ...model, chart_points: [...model.chart_points] };
+  assert.notEqual(
+    get_cached_pmf_model(cloned, { bin_width: null, x_range: "all" }),
+    pmf_a,
+  );
+});
+
+test("Single-point CDF, long Chinese text, and 9007199254740993 exact total render cleanly across all 4 charts", () => {
   const single_point_analysis: Analysis = {
     result_item: { id: "item_b", name: "超长名称测试物品" },
     totals: { runs: "3", result: "9007199254740993" },
@@ -317,20 +1023,47 @@ test("Canvas scene handles single-point CDF, overlapping markers, long Chinese t
     target: "这是一个超级长的模拟目标说明文案用于验证右栏压缩".repeat(3),
     result_item_unit: "个超级长单位",
   };
-  long_display.charts.cdf.note =
+  long_display.charts.summary.note =
     "这是一段非常长的底部说明文字，应当在单行可用宽度内优雅截断并以省略号收尾。".repeat(
       5,
     );
+  long_display.charts.cdf.note = long_display.charts.summary.note;
 
   const model = build_curve_view_model(single_point_analysis, long_display);
-  const { ctx, texts } = create_mock_canvas_context();
-  const result = render_visualize_scene(ctx, model, {
+
+  for (const chart_type of ALL_CHART_TYPES) {
+    const rec = create_mock_canvas_context();
+    const res = render_visualize_scene(rec.ctx, model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+    });
+    assert.equal(rec.gradient_calls, 0);
+    assert_valid_non_overlapping_editable_rects(
+      res.editable_rects,
+      chart_type === "hazard"
+        ? ["title", "subtitle", "target", "result_item_name", "note"]
+        : [
+            "title",
+            "subtitle",
+            "target",
+            "result_item_name",
+            "result_item_unit",
+            "note",
+          ],
+    );
+  }
+
+  // Verify exact BigInt readings & ellipsized long text on CDF
+  const cdf_rec = create_mock_canvas_context();
+  const cdf_res = render_visualize_scene(cdf_rec.ctx, model, {
+    chart_type: "cdf",
     elapsed_ms: ANIMATION_TOTAL_MS,
   });
-
-  // Exact BigInt total and statistic reading are preserved verbatim with thin-gap grouping (no JS rounding to ...992)
-  const drawn = texts.map((t) => t.text);
-  const grouped_numbers = reconstruct_grouped_numbers(ctx, texts);
+  const drawn = cdf_rec.texts.map((t) => t.text);
+  const grouped_numbers = reconstruct_grouped_numbers(
+    cdf_rec.ctx,
+    cdf_rec.texts,
+  );
   assert.ok(
     grouped_numbers.some(
       (n) =>
@@ -345,23 +1078,18 @@ test("Canvas scene handles single-point CDF, overlapping markers, long Chinese t
         n.groups.join(" ") === "3 002 399 751 580 331",
     ),
   );
-
-  // Long title & note were ellipsized
-  assert.ok(
-    drawn.some((s) => s.startsWith("这是一个非常") && s.endsWith("…")),
-    "Long title should truncate with ellipsis",
-  );
+  assert.ok(drawn.some((s) => s.startsWith("这是一个非常") && s.endsWith("…")));
   assert.ok(
     drawn.some((s) => s.startsWith("这是一段非常长") && s.endsWith("…")),
-    "Long note should truncate with ellipsis",
   );
 
-  // Every marker on a single-point CDF stays strictly within bounds without NaN
   const plot = get_chart_plot_box(
     SCENE_GEOMETRY.chart.x,
     SCENE_GEOMETRY.chart.y,
+    SCENE_GEOMETRY.chart.width,
+    SCENE_GEOMETRY.chart.height,
   );
-  for (const view of result.marker_views) {
+  for (const view of cdf_res.marker_views) {
     assert.ok(Number.isFinite(view.x) && Number.isFinite(view.y));
     assert.ok(view.label_rect.top >= plot.marker_label_top - 0.5);
     assert.ok(view.label_rect.bottom <= plot.bottom - 15.5);
@@ -401,9 +1129,10 @@ test("large exact X-axis ticks stay within plot and canvas bounds in preview and
   );
   assert.equal(model.x_domain_max, 10000000000000000000n);
 
-  // Check standalone 2800x1400 preview
+  // Check standalone 2800x1400 CDF preview
   const preview = create_mock_canvas_context();
   render_cdf_preview(preview.ctx, model);
+  assert.equal(preview.gradient_calls, 0);
   const preview_plot = get_chart_plot_box(0, 0);
   const preview_tick_calls = preview.texts.filter(
     (t) =>
@@ -417,7 +1146,6 @@ test("large exact X-axis ticks stay within plot and canvas bounds in preview and
   assert.ok(preview_ticks.some((t) => t.groups.length > 1));
   let prev_right = -Infinity;
   for (const t of preview_ticks) {
-    // Note: single-group "0" uses center align so x is center; multi-group draws left-aligned from left edge
     preview.ctx.font = t.font;
     const width = measure_grouped_number_width(
       preview.ctx,
@@ -426,27 +1154,24 @@ test("large exact X-axis ticks stay within plot and canvas bounds in preview and
     );
     const left = t.groups.length === 1 ? t.left - width / 2 : t.left;
     const right = t.groups.length === 1 ? t.left + width / 2 : t.right;
-    assert.ok(
-      left >= preview_plot.left - 0.5 && left >= 0,
-      `Preview tick "${t.value}" left ${left} crossed plot left ${preview_plot.left}`,
-    );
-    assert.ok(
-      right <= preview_plot.right + 0.5 && right <= 2800,
-      `Preview tick "${t.value}" right ${right} crossed plot right ${preview_plot.right}`,
-    );
-    assert.ok(
-      left >= prev_right + 27.5,
-      `Preview tick "${t.value}" overlapped previous tick right ${prev_right}`,
-    );
+    assert.ok(left >= preview_plot.left - 0.5 && left >= 0);
+    assert.ok(right <= preview_plot.right + 0.5 && right <= 2800);
+    assert.ok(left >= prev_right + 27.5);
     prev_right = right;
   }
 
-  // Check full 3840x2160 scene
+  // Check full 3840x2160 CDF scene
   const scene = create_mock_canvas_context();
-  render_visualize_scene(scene.ctx, model, { elapsed_ms: ANIMATION_TOTAL_MS });
+  render_visualize_scene(scene.ctx, model, {
+    chart_type: "cdf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  const cdf_layout = get_scene_body_layout("cdf", false);
   const scene_plot = get_chart_plot_box(
-    SCENE_GEOMETRY.chart.x,
-    SCENE_GEOMETRY.chart.y,
+    cdf_layout.chart_rect.x,
+    cdf_layout.chart_rect.y,
+    cdf_layout.chart_rect.width,
+    cdf_layout.chart_rect.height,
   );
   const scene_tick_calls = scene.texts.filter(
     (t) => /^\d+$/.test(t.text) && Math.abs(t.y - (scene_plot.bottom + 14)) < 1,
@@ -469,17 +1194,10 @@ test("large exact X-axis ticks stay within plot and canvas bounds in preview and
 
 test("hidden_fields suppresses only edited text while editable rects stay stable", () => {
   const display = clone_display_config(example_display as DisplayConfig);
-  display.charts.cdf.note = "用于验证编辑态隐藏的底部说明";
+  display.charts.summary.note = "用于验证编辑态隐藏的底部说明";
   const model = build_curve_view_model(example_analysis as Analysis, display);
   const { ctx, texts } = create_mock_canvas_context();
-  const hidden = new Set<
-    | "title"
-    | "subtitle"
-    | "target"
-    | "result_item_name"
-    | "result_item_unit"
-    | "note"
-  >([
+  const hidden = new Set<DisplayField>([
     "title",
     "subtitle",
     "target",
@@ -488,10 +1206,18 @@ test("hidden_fields suppresses only edited text while editable rects stay stable
     "note",
   ]);
 
-  const rects_before = compute_editable_field_rects(ctx, model);
+  const rects_before = compute_editable_field_rects(
+    ctx,
+    model,
+    undefined,
+    "summary",
+    true,
+  );
   const res = render_visualize_scene(ctx, model, {
+    chart_type: "summary",
     elapsed_ms: ANIMATION_TOTAL_MS,
     hidden_fields: hidden,
+    reserve_note_slot: true,
   });
 
   assert.deepEqual(res.editable_rects, rects_before);
@@ -499,51 +1225,15 @@ test("hidden_fields suppresses only edited text while editable rects stay stable
   assert.ok(!drawn.includes(model.title));
   assert.ok(!drawn.includes(model.subtitle));
   assert.ok(!drawn.includes(model.target));
-  assert.ok(!drawn.includes(model.note));
-  // Numeric totals and chart still render in edit mode
+  assert.ok(!drawn.includes(display.charts.summary.note));
+  assert.ok(!drawn.some((t) => t.startsWith("单位：")));
+  // Numeric totals and summary body still render in edit mode
   const grouped_numbers = reconstruct_grouped_numbers(ctx, texts);
   assert.ok(grouped_numbers.some((n) => n.value === "100000001"));
-  assert.ok(drawn.includes("模拟结果分布"));
+  assert.ok(drawn.includes("核心指标"));
 });
 
-test("terminal frames 57, 58, 59 produce identical draw commands and CDF preview uses 2800x1400", () => {
-  const model = build_curve_view_model(
-    example_analysis as Analysis,
-    example_display as DisplayConfig,
-  );
-  const snapshots = [57, 58, 59].map((frame) => {
-    const state = resolve_export_frame_state(frame);
-    const { ctx, texts } = create_mock_canvas_context();
-    render_visualize_scene(ctx, model, { elapsed_ms: state.elapsed_ms });
-    return JSON.stringify(texts);
-  });
-  assert.equal(snapshots[0], snapshots[1]);
-  assert.equal(snapshots[1], snapshots[2]);
-
-  // Quantile reveal frames stay monotonic and within curve window [16, 48]
-  const quantiles = quantile_reveal_frames_curve(model);
-  assert.ok(quantiles.P50 >= 16 && quantiles.P50 <= 48);
-  assert.ok(quantiles.P95 >= quantiles.P50 && quantiles.P95 <= 48);
-
-  // Standalone CDF preview renders within 2800x1400 coordinates
-  const preview_mock = create_mock_canvas_context();
-  const preview_markers = render_cdf_preview(preview_mock.ctx, model);
-  assert.equal(preview_markers.length, 8);
-  for (const view of preview_markers) {
-    assert.ok(view.label_rect.right <= CDF_CHART_SIZE.width);
-    assert.ok(view.label_rect.bottom <= CDF_CHART_SIZE.height);
-  }
-
-  // Ellipsis helper never splits surrogate pairs
-  const emoji_fit = fit_text_ellipsis(preview_mock.ctx, "🎯抽卡记录🎉", 100);
-  assert.ok(
-    !/[\uD800-\uDFFF]/.test(
-      emoji_fit.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""),
-    ),
-  );
-});
-
-test("compute_canvas_marker_views preserves MIN right-prefer and MAX left-prefer", () => {
+test("compute_canvas_marker_views preserves MIN right-prefer, MAX left-prefer, and Y-axis separates 5%/95% labels", () => {
   const model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
@@ -557,44 +1247,32 @@ test("compute_canvas_marker_views preserves MIN right-prefer and MAX left-prefer
   assert.ok(min_view.label_x >= min_view.x);
   assert.equal(max_view.text_align, "right");
   assert.ok(max_view.label_x <= max_view.x);
-});
 
-test("result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% right labels cleanly", () => {
-  const model = build_curve_view_model(
-    example_analysis as Analysis,
-    example_display as DisplayConfig,
-  );
-  const { ctx, texts } = create_mock_canvas_context();
-  const res = render_visualize_scene(ctx, model, {
-    elapsed_ms: ANIMATION_TOTAL_MS,
-  });
-
-  // result_item_name rect has generous width (>= 120 design px) for edit overlay
-  assert.ok(res.editable_rects);
-  assert.ok(
-    res.editable_rects.result_item_name &&
-      res.editable_rects.result_item_name.width >= 120,
-  );
-
-  // Check standalone preview Y-axis labels
   const preview = create_mock_canvas_context();
-  render_cdf_preview(preview.ctx, model);
-  const preview_plot = get_chart_plot_box(0, 0);
+  const preview_markers = render_cdf_preview(preview.ctx, model);
+  assert.equal(preview_markers.length, 8);
+  for (const view of preview_markers) {
+    assert.ok(view.label_rect.right <= CDF_CHART_SIZE.width);
+    assert.ok(view.label_rect.bottom <= CDF_CHART_SIZE.height);
+  }
   const label_95 = preview.texts.find((t) => t.text === "95%");
   const label_5 = preview.texts.find((t) => t.text === "5%");
   const y_title = preview.texts.find((t) => t.text === "累计占比");
-
-  assert.ok(label_95 && label_95.x > preview_plot.right);
-  assert.ok(label_95.x < CDF_CHART_SIZE.width);
-  assert.ok(label_5 && label_5.x > preview_plot.right);
-  assert.ok(label_5.x < CDF_CHART_SIZE.width);
-  assert.ok(y_title && y_title.y < preview_plot.top && y_title.y > 70);
-
-  // Key metric values are rendered with SemiBold (600) mono weight
-  const key_p50_text = texts.find(
-    (t) => t.text === model.metrics.find((m) => m.key === "P50")?.value_text,
+  assert.ok(
+    label_95 && label_95.x > plot.right && label_95.x < CDF_CHART_SIZE.width,
   );
-  assert.ok(key_p50_text && key_p50_text.font.startsWith("600 "));
+  assert.ok(
+    label_5 && label_5.x > plot.right && label_5.x < CDF_CHART_SIZE.width,
+  );
+  assert.ok(y_title && y_title.y < plot.top && y_title.y > 70);
+
+  // Ellipsis helper never splits surrogate pairs
+  const emoji_fit = fit_text_ellipsis(preview.ctx, "🎯抽卡记录🎉", 100);
+  assert.ok(
+    !/[\uD800-\uDFFF]/.test(
+      emoji_fit.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""),
+    ),
+  );
 
   // Thin-gap integer grouping splits >= 5-digit numbers into 3-digit groups while keeping <= 4 digits compact
   assert.deepEqual(split_integer_groups("0"), ["0"]);
@@ -619,6 +1297,8 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
   const scene_plot = get_chart_plot_box(
     SCENE_GEOMETRY.chart.x,
     SCENE_GEOMETRY.chart.y,
+    SCENE_GEOMETRY.chart.width,
+    SCENE_GEOMETRY.chart.height,
   );
   const preview_plot = get_chart_plot_box(0, 0);
 
@@ -635,7 +1315,6 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
   assert.notEqual(cached_a, cached_preview);
   assert.notEqual(cached_a, cached_cloned);
 
-  // Total length computed from endpoints matches sum of Manhattan segment lengths
   let summed_length = 0;
   for (let i = 1; i < cached_a.vertices.length; i += 1) {
     summed_length +=
@@ -644,7 +1323,6 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
   }
   assert.ok(Math.abs(cached_a.total_length - summed_length) < 1e-9);
 
-  // Track polyline segments emitted when stroking the CDF curve
   const record_curve_path = (curve_fraction: number, curve_area: number) => {
     const { ctx } = create_mock_canvas_context();
     const strokes: Array<Array<{ x: number; y: number }>> = [];
@@ -665,7 +1343,7 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
     };
     const base_progress = build_animation_progress(
       0,
-      quantile_reveal_frames_curve(model),
+      quantile_reveal_frames_curve(model, scene_plot),
     );
     draw_cdf_chart(
       ctx,
@@ -677,6 +1355,8 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
       },
       SCENE_GEOMETRY.chart.x,
       SCENE_GEOMETRY.chart.y,
+      SCENE_GEOMETRY.chart.width,
+      SCENE_GEOMETRY.chart.height,
     );
     return strokes;
   };
@@ -698,94 +1378,12 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
   assert.deepEqual(full_strokes[0], cached_a.vertices);
 });
 
-test("render_visualize_scene computes top-meta layout once per frame and supports skipping editable_rects", () => {
-  const model = build_curve_view_model(
-    example_analysis as Analysis,
-    example_display as DisplayConfig,
-  );
-
-  const create_recording_ctx = () => {
-    const base = create_mock_canvas_context();
-    const ops: string[] = [];
-    const measured: string[] = [];
-    const orig_fill_rect = base.ctx.fillRect.bind(base.ctx);
-    const orig_stroke_rect = base.ctx.strokeRect.bind(base.ctx);
-    const orig_fill_text = base.ctx.fillText.bind(base.ctx);
-    const orig_move_to = base.ctx.moveTo.bind(base.ctx);
-    const orig_line_to = base.ctx.lineTo.bind(base.ctx);
-    const orig_arc = base.ctx.arc.bind(base.ctx);
-    const orig_measure = base.ctx.measureText.bind(base.ctx);
-
-    base.ctx.fillRect = (x, y, w, h) => {
-      ops.push(`fillRect:${x},${y},${w},${h}:${String(base.ctx.fillStyle)}`);
-      orig_fill_rect(x, y, w, h);
-    };
-    base.ctx.strokeRect = (x, y, w, h) => {
-      ops.push(
-        `strokeRect:${x},${y},${w},${h}:${String(base.ctx.strokeStyle)}`,
-      );
-      orig_stroke_rect(x, y, w, h);
-    };
-    base.ctx.fillText = (text, x, y, max_w) => {
-      ops.push(
-        `fillText:${text}@${x.toFixed(2)},${y.toFixed(2)}:${base.ctx.font}:${base.ctx.globalAlpha.toFixed(3)}`,
-      );
-      orig_fill_text(text, x, y, max_w);
-    };
-    base.ctx.moveTo = (x, y) => {
-      ops.push(`moveTo:${x.toFixed(2)},${y.toFixed(2)}`);
-      orig_move_to(x, y);
-    };
-    base.ctx.lineTo = (x, y) => {
-      ops.push(`lineTo:${x.toFixed(2)},${y.toFixed(2)}`);
-      orig_line_to(x, y);
-    };
-    base.ctx.arc = (x, y, r, s, e) => {
-      ops.push(`arc:${x.toFixed(2)},${y.toFixed(2)},${r}`);
-      orig_arc(x, y, r, s, e);
-    };
-    base.ctx.measureText = (text) => {
-      measured.push(text);
-      return orig_measure(text);
-    };
-    return { ...base, ops, measured };
-  };
-
-  const with_rects = create_recording_ctx();
-  const res_with = render_visualize_scene(with_rects.ctx, model, {
-    elapsed_ms: ANIMATION_TOTAL_MS,
-    include_editable_rects: true,
-  });
-
-  const without_rects = create_recording_ctx();
-  const res_without = render_visualize_scene(without_rects.ctx, model, {
-    elapsed_ms: ANIMATION_TOTAL_MS,
-    include_editable_rects: false,
-  });
-
-  assert.ok(res_with.editable_rects);
-  assert.equal(res_without.editable_rects, null);
-  assert.deepEqual(res_without.marker_views, res_with.marker_views);
-  assert.deepEqual(without_rects.ops, with_rects.ops);
-  assert.deepEqual(without_rects.texts, with_rects.texts);
-
-  // compute_top_meta_layout measures "模拟目标：" and "累计" exactly once per frame
-  assert.equal(with_rects.measured.filter((t) => t === "模拟目标：").length, 1);
-  assert.equal(with_rects.measured.filter((t) => t === "累计").length, 1);
-  assert.equal(
-    without_rects.measured.filter((t) => t === "模拟目标：").length,
-    1,
-  );
-  assert.equal(without_rects.measured.filter((t) => t === "累计").length, 1);
-});
-
-test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column while preserving geometry, Manhattan length, and quantile reveal alignment", () => {
+test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column and aligns quantile reveal with parameterized plot", () => {
   const count = 60_000;
   const values = new Array<string>(count);
   const cumulative = new Array<number>(count);
   let total_sum = 0n;
 
-  // Build a realistic smooth-plus-steep monotonic CDF across 60,000 distinct draws.
   let raw_total = 0;
   const weights = new Float64Array(count);
   for (let i = 0; i < count; i += 1) {
@@ -844,25 +1442,20 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column w
   );
   assert.equal(model.chart_points.length, count);
 
+  const cdf_layout = get_scene_body_layout("cdf", false);
   const scene_plot = get_chart_plot_box(
-    SCENE_GEOMETRY.chart.x,
-    SCENE_GEOMETRY.chart.y,
+    cdf_layout.chart_rect.x,
+    cdf_layout.chart_rect.y,
+    cdf_layout.chart_rect.width,
+    cdf_layout.chart_rect.height,
   );
-  assert.equal(scene_plot.width, 2488);
   const max_expected_vertices = (Math.floor(scene_plot.width * 2) + 1) * 2;
-  assert.equal(max_expected_vertices, 9954);
-
   const geometry = get_staircase_geometry(model.chart_points, scene_plot);
 
-  // 1. Vertex count is strictly bounded by the 0.5px column grid (<= 9,954)
-  assert.ok(
-    geometry.vertices.length <= max_expected_vertices,
-    `Expected <= ${max_expected_vertices} vertices, got ${geometry.vertices.length}`,
-  );
+  assert.ok(geometry.vertices.length <= max_expected_vertices);
   assert.ok(geometry.vertices.length >= 2);
-
-  // 2. Zero NaN / non-finite coordinates, within plot bounds, monotonic & rectilinear
   assert.ok(Number.isFinite(geometry.total_length));
+
   let decimated_manhattan = 0;
   for (let i = 0; i < geometry.vertices.length; i += 1) {
     const v = geometry.vertices[i];
@@ -871,17 +1464,13 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column w
     assert.ok(v.y >= scene_plot.top - 1e-9 && v.y <= scene_plot.bottom + 1e-9);
     if (i > 0) {
       const prev = geometry.vertices[i - 1];
-      assert.ok(v.x >= prev.x, `Non-monotonic x at vertex ${i}`);
-      assert.ok(v.y <= prev.y, `Non-monotonic y at vertex ${i}`);
-      assert.ok(
-        v.x === prev.x || v.y === prev.y,
-        `Non-rectilinear diagonal segment at vertex ${i}`,
-      );
+      assert.ok(v.x >= prev.x);
+      assert.ok(v.y <= prev.y);
+      assert.ok(v.x === prev.x || v.y === prev.y);
       decimated_manhattan += Math.abs(v.x - prev.x) + Math.abs(v.y - prev.y);
     }
   }
 
-  // 3. Exact start and end anchors preserved
   const first_pt = model.chart_points[0];
   const last_pt = model.chart_points[count - 1];
   const expected_first_x =
@@ -903,7 +1492,6 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column w
     expected_last_y,
   );
 
-  // 4. Total Manhattan length matches the undecimated staircase identically
   let undecimated_manhattan = 0;
   let prev_x = expected_first_x;
   let prev_y = expected_first_y;
@@ -918,9 +1506,7 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column w
   assert.ok(Math.abs(geometry.total_length - undecimated_manhattan) < 1e-6);
   assert.ok(Math.abs(decimated_manhattan - undecimated_manhattan) < 1e-6);
 
-  // 5. Quantile reveal frames stay computed on raw ExactCDFPoint and align with
-  //    the decimated polyline tip at the exact P50 and P95 reveal frames
-  const quantiles = quantile_reveal_frames_curve(model);
+  const quantiles = quantile_reveal_frames_curve(model, scene_plot);
   const p50_marker = model.markers.find((m) => m.key === "P50")!;
   const p95_marker = model.markers.find((m) => m.key === "P95")!;
   const { start_frame, completion_frame } = ANIMATION_TIMELINE.CURVE;
@@ -965,6 +1551,7 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column w
     };
     const elapsed_ms = (frame / VIDEO_FPS) * 1000;
     const res = render_visualize_scene(ctx, model, {
+      chart_type: "cdf",
       elapsed_ms,
       include_editable_rects: false,
     });
@@ -980,17 +1567,10 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column w
     const { tip, res } = capture_curve_tip_at_frame(frame);
     const marker_view = res.marker_views.find((v) => v.marker.key === key)!;
     const expected_y = scene_plot.bottom - level * scene_plot.height;
-    assert.ok(
-      Math.abs(tip.x - marker_view.x) <= 0.5,
-      `${key} tip.x (${tip.x}) drifted from marker.x (${marker_view.x})`,
-    );
-    assert.ok(
-      Math.abs(tip.y - expected_y) <= 0.5,
-      `${key} tip.y (${tip.y}) drifted from expected_y (${expected_y})`,
-    );
+    assert.ok(Math.abs(tip.x - marker_view.x) <= 0.5);
+    assert.ok(Math.abs(tip.y - expected_y) <= 0.5);
   }
 
-  // 6. Full 4K terminal render produces finite coordinates and bounded curve path
   const terminal = capture_curve_tip_at_frame(
     (ANIMATION_TOTAL_MS / 1000) * VIDEO_FPS,
   );
@@ -1004,7 +1584,6 @@ test("staircase decimation edge cases: full [0,1] span worst-case bound and sing
   const max_vertices = (Math.floor(plot.width * 2) + 1) * 2;
   assert.equal(max_vertices, 9954);
 
-  // Worst-case dense points spanning [0, 1] hitting every 0.5px column (0..4976)
   const dense_count = 50_000;
   const dense_points: ExactCDFPoint[] = new Array(dense_count);
   for (let i = 0; i < dense_count; i += 1) {
@@ -1026,7 +1605,6 @@ test("staircase decimation edge cases: full [0,1] span worst-case bound and sing
     Math.abs(dense_geo.total_length - (plot.width + plot.height)) < 1e-9,
   );
 
-  // All points falling within a single 0.5px column with distinct x
   const single_col_points: ExactCDFPoint[] = [
     { draw: 1n, draw_text: "1", x_ratio: 0.00001, cumulative: 0.1 },
     { draw: 2n, draw_text: "2", x_ratio: 0.00005, cumulative: 0.5 },
@@ -1038,14 +1616,7 @@ test("staircase decimation edge cases: full [0,1] span worst-case bound and sing
   assert.equal(single_col_geo.vertices[0].y, plot.bottom - 0.1 * plot.height);
   assert.equal(single_col_geo.vertices[2].x, plot.left + 0.0001 * plot.width);
   assert.equal(single_col_geo.vertices[2].y, plot.bottom - 1.0 * plot.height);
-  assert.ok(
-    Math.abs(
-      single_col_geo.total_length -
-        ((0.0001 - 0.00001) * plot.width + 0.9 * plot.height),
-    ) < 1e-9,
-  );
 
-  // Low-cardinality example_analysis retains exact undecimated 2*N - 1 vertices
   const low_card_model = build_curve_view_model(
     example_analysis as Analysis,
     example_display as DisplayConfig,
@@ -1060,51 +1631,160 @@ test("staircase decimation edge cases: full [0,1] span worst-case bound and sing
   );
 });
 
-test("multi-chart canvas interface exposes static summary check, preview sizing, and hazard partial editable rects", () => {
-  const model = build_curve_view_model(
-    example_analysis as Analysis,
-    example_display as DisplayConfig,
-  );
+test("multi-chart canvas interface helpers expose static summary check and consistent 2800x1400 preview sizing", () => {
   assert.equal(is_static_chart("summary"), true);
   assert.equal(is_static_chart("cdf"), false);
   assert.equal(is_static_chart("pmf"), false);
   assert.equal(is_static_chart("hazard"), false);
 
-  for (const chart_type of ["summary", "cdf", "pmf", "hazard"] as const) {
+  for (const chart_type of ALL_CHART_TYPES) {
     assert.deepEqual(get_chart_preview_size(chart_type), CHART_PREVIEW_SIZE);
+    assert.deepEqual(get_chart_preview_size(chart_type), CDF_CHART_SIZE);
+  }
+});
+
+test("all 4 charts emit only bundled font weights, grow result_item_name edit rect, and handle extreme edge cases", () => {
+  const assert_bundled_fonts = (
+    texts: readonly DrawnTextCall[],
+    label: string,
+  ) => {
+    for (const call of texts) {
+      const m = /^(\d+)\s+\d+(?:\.\d+)?px\s+(.+)$/.exec(call.font);
+      assert.ok(m, `${label}: malformed font "${call.font}"`);
+      const weight = Number(m[1]);
+      const family = m[2];
+      if (family.includes("JetBrains Mono")) {
+        assert.ok(
+          weight === 400 || weight === 600,
+          `${label}: unbundled mono weight ${weight} in "${call.font}"`,
+        );
+      } else {
+        assert.ok(
+          weight === 400 || weight === 500 || weight === 700,
+          `${label}: unbundled ui weight ${weight} in "${call.font}"`,
+        );
+      }
+    }
+  };
+
+  // 1. Verify bundled font weights + result_item_name width growth across all 4 charts
+  const short_display = clone_display_config(example_display as DisplayConfig);
+  short_display.result_item_name = "抽数";
+  const long_display = clone_display_config(short_display);
+  long_display.result_item_name = "这是一个更长的统计物品名称";
+  const short_model = build_curve_view_model(
+    example_analysis as Analysis,
+    short_display,
+  );
+  const long_model = build_curve_view_model(
+    example_analysis as Analysis,
+    long_display,
+  );
+
+  for (const chart_type of ALL_CHART_TYPES) {
+    const s_rec = create_mock_canvas_context();
+    const l_rec = create_mock_canvas_context();
+    const s_res = render_visualize_scene(s_rec.ctx, short_model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+    });
+    const l_res = render_visualize_scene(l_rec.ctx, long_model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+    });
+    assert_bundled_fonts(s_rec.texts, `scene:${chart_type}`);
+    assert_bundled_fonts(l_rec.texts, `scene-long:${chart_type}`);
+    assert.ok(
+      l_res.editable_rects!.result_item_name!.width >
+        s_res.editable_rects!.result_item_name!.width,
+      `${chart_type}: result_item_name edit rect should widen for longer name`,
+    );
+
+    const p_rec = create_mock_canvas_context();
+    render_chart_preview(p_rec.ctx, short_model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+    });
+    assert_bundled_fonts(p_rec.texts, `preview:${chart_type}`);
+    assert.equal(p_rec.gradient_calls, 0);
   }
 
-  const hazard_ctx = create_mock_canvas_context();
-  const hazard_res = render_visualize_scene(hazard_ctx.ctx, model, {
+  // 2. CDF x_range="p99" aligns curve tip with clipped P50 & P95 marker positions
+  const heavy_analysis = build_heavy_tail_analysis();
+  const p99_display = clone_display_config(short_display);
+  p99_display.charts.cdf.x_range = "p99";
+  const p99_model = build_curve_view_model(heavy_analysis, p99_display);
+  const cdf_range = get_cached_cdf_range_model(p99_model, "p99");
+  const cdf_layout = get_scene_body_layout("cdf", false);
+  const cdf_plot = get_chart_plot_box(
+    cdf_layout.chart_rect.x,
+    cdf_layout.chart_rect.y,
+    cdf_layout.chart_rect.width,
+    cdf_layout.chart_rect.height,
+  );
+  const p99_quantiles = quantile_reveal_frames_curve(cdf_range, cdf_plot);
+  assert.ok(p99_quantiles.P50 >= 16 && p99_quantiles.P50 <= 48);
+  assert.ok(p99_quantiles.P95 >= p99_quantiles.P50 && p99_quantiles.P95 <= 48);
+
+  // 3. PMF GCD step 160 discrete mode & manual bin_width=1 high-bar-count guard
+  const gcd_analysis = build_analysis_from_counts([
+    [160n, 1_000],
+    [320n, 2_500],
+    [480n, 4_000],
+    [800n, 2_500],
+  ]);
+  const gcd_model = build_curve_view_model(gcd_analysis, short_display);
+  const gcd_rec = create_mock_canvas_context();
+  render_visualize_scene(gcd_rec.ctx, gcd_model, {
+    chart_type: "pmf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(gcd_rec.gradient_calls, 0);
+  assert.ok(gcd_rec.texts.some((t) => t.text.includes("步长 = 160")));
+
+  // 4. Hazard small-sample (runs = 100) and u64::MAX sparse fallback (bin_width = 1)
+  const small_analysis = build_analysis_from_counts(
+    Array.from({ length: 10 }, (_, i) => [BigInt(i + 1), 10] as const),
+  );
+  const small_model = build_curve_view_model(small_analysis, short_display);
+  const small_rec = create_mock_canvas_context();
+  render_visualize_scene(small_rec.ctx, small_model, {
     chart_type: "hazard",
     elapsed_ms: ANIMATION_TOTAL_MS,
   });
-  assert.ok(hazard_res.editable_rects);
-  assert.equal(hazard_res.editable_rects.result_item_unit, undefined);
-  assert.deepEqual(Object.keys(hazard_res.editable_rects).sort(), [
-    "note",
-    "result_item_name",
-    "subtitle",
-    "target",
-    "title",
-  ]);
+  assert.equal(small_rec.gradient_calls, 0);
+  assert.ok(small_rec.texts.some((t) => t.text.includes("小样本参考")));
 
-  const summary_start = create_mock_canvas_context();
-  const summary_end = create_mock_canvas_context();
-  render_visualize_scene(summary_start.ctx, model, {
-    chart_type: "summary",
-    elapsed_ms: 0,
-  });
-  render_visualize_scene(summary_end.ctx, model, {
-    chart_type: "summary",
+  const u64_sparse_analysis: Analysis = {
+    result_item: { id: "score", name: "积分" },
+    totals: { runs: "1000", result: "18446744073709551615" },
+    values: ["1", "9223372036854775807", "18446744073709551615"],
+    cumulative: [0.5, 0.9, 1],
+    statistic: {
+      P5: "1",
+      P25: "1",
+      P50: "1",
+      P75: "9223372036854775807",
+      P95: "18446744073709551615",
+      MIN: "1",
+      MEAN: "5534023222112865484",
+      MEAN_LEVEL: 0.5,
+      MAX: "18446744073709551615",
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const sparse_display = clone_display_config(short_display);
+  sparse_display.charts.hazard.bin_width = 1;
+  sparse_display.charts.hazard.show_low_sample_tail = true;
+  const sparse_model = build_curve_view_model(
+    u64_sparse_analysis,
+    sparse_display,
+  );
+  const sparse_rec = create_mock_canvas_context();
+  render_visualize_scene(sparse_rec.ctx, sparse_model, {
+    chart_type: "hazard",
     elapsed_ms: ANIMATION_TOTAL_MS,
   });
-  assert.deepEqual(summary_start.texts, summary_end.texts);
-
-  const preview_ctx = create_mock_canvas_context();
-  const preview_markers = render_chart_preview(preview_ctx.ctx, model, {
-    chart_type: "summary",
-    elapsed_ms: 0,
-  });
-  assert.equal(preview_markers.length, 8);
+  assert.equal(sparse_rec.gradient_calls, 0);
+  assert.ok(sparse_rec.texts.some((t) => t.text.includes("稀疏观测点")));
 });

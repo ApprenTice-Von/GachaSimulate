@@ -23,6 +23,7 @@ export interface ScaleProgress {
 }
 
 export interface AnimationProgress {
+  readonly frame_progress: number;
   title_area: (index: number) => MetricProgress;
   metadata: (index: number) => MetricProgress;
   chart_shell: FadeProgress;
@@ -168,6 +169,7 @@ export function build_animation_progress(
   );
 
   return {
+    frame_progress,
     title_area: (index) => {
       const start_frame =
         ANIMATION_TIMELINE.TITLE_AREA.start_frame +

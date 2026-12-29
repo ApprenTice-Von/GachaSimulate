@@ -7,18 +7,25 @@ import type {
   ExactCDFMarker,
   ExactCDFPoint,
 } from "../data/curve_model";
+import type { CDFRangeModel } from "../data/distribution";
+import type { CdfMarkerMode } from "../types/display_config";
 import { CDF_MARKER_VIEW_CONFIG } from "../view/cdf_view_config";
+import {
+  clamp,
+  draw_chart_frame_header,
+  draw_chart_shell,
+  draw_x_axis_ticks_and_title,
+  format_tail_percent,
+  format_x_range_label,
+} from "./common";
+import { get_cached_cdf_range_model } from "./derivation_cache";
 import {
   CDF_CHART_MARGIN,
   CDF_CHART_SIZE,
   get_chart_plot_box,
   type ChartPlotBox,
 } from "./layout";
-import {
-  draw_grouped_number,
-  fit_text_ellipsis,
-  measure_text_box,
-} from "./text";
+import { measure_text_box } from "./text";
 import {
   CANVAS_MARKER_VISUALS,
   make_font,
@@ -31,6 +38,7 @@ import { compute_bigint_x_ticks, thin_x_ticks_for_width } from "./ticks";
 
 const Y_LEFT_AXIS_TICKS = [0, 0.25, 0.5, 0.75, 1] as const;
 const Y_REFERENCE_TICKS = [0.05, 0.95] as const;
+const KEY_MARKER_KEYS = new Set<ExactCDFMarker["key"]>(["P50", "MEAN", "P95"]);
 
 export interface CanvasMarkerLabelRect {
   readonly left: number;
@@ -52,10 +60,6 @@ export interface CanvasMarkerView {
   readonly text_baseline: "alphabetic" | "top" | "bottom" | "middle";
   readonly label_text: string;
   readonly label_rect: CanvasMarkerLabelRect;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
 }
 
 function compute_label_rect(
@@ -91,7 +95,6 @@ function compute_label_rect(
     top = label_y - box.height / 2;
     bottom = label_y + box.height / 2;
   } else {
-    // alphabetic
     top = label_y - box.ascent;
     bottom = label_y + box.descent;
   }
@@ -122,6 +125,17 @@ function rects_overlap(
     a.top < b.bottom + pad_y &&
     a.bottom + pad_y > b.top
   );
+}
+
+export function filter_cdf_markers(
+  markers: readonly ExactCDFMarker[],
+  mode: CdfMarkerMode,
+): readonly ExactCDFMarker[] {
+  if (mode === "none") return [];
+  if (mode === "key") {
+    return markers.filter((marker) => KEY_MARKER_KEYS.has(marker.key));
+  }
+  return markers;
 }
 
 /**
@@ -256,15 +270,12 @@ export function compute_canvas_marker_views(
     return { label_x: next_x, label_y: next_y, label_rect: rect };
   }
 
-  // First clamp every label inside the allowed region, then resolve vertical
-  // collisions while preserving boundary constraints.
   const placed_by_key = new Map<
     ExactCDFMarker["key"],
     { label_x: number; label_y: number; label_rect: CanvasMarkerLabelRect }
   >();
   const placed_rects: CanvasMarkerLabelRect[] = [];
 
-  // Process primary/strong labels first so key quantiles stay closest to their points.
   const priority_order: Record<ExactCDFMarker["key"], number> = {
     P50: 0,
     P95: 1,
@@ -284,7 +295,6 @@ export function compute_canvas_marker_views(
     if (
       placed_rects.some((other) => rects_overlap(candidate.label_rect, other))
     ) {
-      // Try alternating vertical offsets and finally horizontal flip if needed
       const step = Math.max(28, Math.ceil(entry.label_rect.height * 0.7));
       let resolved = false;
       for (let attempt = 1; attempt <= 8 && !resolved; attempt += 1) {
@@ -303,7 +313,6 @@ export function compute_canvas_marker_views(
         }
       }
       if (!resolved) {
-        // Try nudging horizontally opposite the anchor
         const shift_x =
           entry.text_align === "right"
             ? entry.label_rect.width + 44
@@ -337,44 +346,6 @@ export function compute_canvas_marker_views(
   });
 }
 
-function draw_corner_brackets(
-  ctx: Canvas2DContext,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  inset: number,
-  arm_w: number,
-  arm_h: number,
-  thickness: number,
-  color: string,
-  alpha: number,
-): void {
-  const left = x + inset;
-  const top = y + inset;
-  const right = x + w - inset;
-  const bottom = y + h - inset;
-
-  ctx.save();
-  ctx.globalAlpha *= alpha;
-  ctx.fillStyle = color;
-
-  // Top-left
-  ctx.fillRect(left, top, arm_w, thickness);
-  ctx.fillRect(left, top, thickness, arm_h);
-  // Top-right
-  ctx.fillRect(right - arm_w, top, arm_w, thickness);
-  ctx.fillRect(right - thickness, top, thickness, arm_h);
-  // Bottom-left
-  ctx.fillRect(left, bottom - thickness, arm_w, thickness);
-  ctx.fillRect(left, bottom - arm_h, thickness, arm_h);
-  // Bottom-right
-  ctx.fillRect(right - arm_w, bottom - thickness, arm_w, thickness);
-  ctx.fillRect(right - thickness, bottom - arm_h, thickness, arm_h);
-
-  ctx.restore();
-}
-
 export interface StairVertex {
   readonly x: number;
   readonly y: number;
@@ -390,8 +361,6 @@ const STAIRCASE_GEOMETRY_CACHE = new WeakMap<
   Map<string, StaircaseGeometry>
 >();
 
-// Quantize horizontal coordinates into 0.5px columns (at most 2 * width + 1
-// columns; 4,977 columns / 9,954 vertices for the 2488px design plot width).
 const STAIRCASE_COLUMN_SUBDIVISIONS = 2;
 
 function build_staircase_vertices(
@@ -405,7 +374,6 @@ function build_staircase_vertices(
   const first_x = plot.left + first_rel_x;
   const first_y = plot.bottom - clamp(points[0].cumulative, 0, 1) * plot.height;
 
-  // Always preserve the exact start anchor.
   vertices.push({ x: first_x, y: first_y });
   if (points.length === 1) return vertices;
 
@@ -418,8 +386,6 @@ function build_staircase_vertices(
   const flush_column = (is_final_col: boolean): void => {
     if (is_first_col) {
       if (is_final_col) {
-        // Every point falls into a single 0.5px column: preserve the exact end
-        // anchor with a valid rectilinear step.
         if (col_last_x !== first_x) {
           vertices.push({ x: col_last_x, y: first_y });
         }
@@ -427,8 +393,6 @@ function build_staircase_vertices(
           vertices.push({ x: col_last_x, y: col_last_y });
         }
       } else if (col_last_y !== first_y) {
-        // Collapse intra-column steps in the first column into a single
-        // vertical rise from entry y (first_y) to exit y (col_last_y).
         vertices.push({ x: first_x, y: col_last_y });
       }
       prev_y = col_last_y;
@@ -436,8 +400,6 @@ function build_staircase_vertices(
       return;
     }
 
-    // Subsequent column: horizontal run at entry y (prev_y), then vertical rise
-    // to exit y (col_last_y).
     vertices.push({ x: col_last_x, y: prev_y });
     if (col_last_y !== prev_y) {
       vertices.push({ x: col_last_x, y: col_last_y });
@@ -470,9 +432,7 @@ function build_staircase_vertices(
 /**
  * Prepares and caches the static staircase vertices (decimated per 0.5px pixel
  * column while preserving start/end anchors, monotonicity, and rectilinear
- * geometry) and total Manhattan path length for `(points, plot)`. Since CDF
- * staircases are monotonic in both axes, the total path length equals
- * `|last.x - first.x| + |last.y - first.y|`, identical to the undecimated path.
+ * geometry) and total Manhattan path length for `(points, plot)`.
  */
 export function get_staircase_geometry(
   points: readonly ExactCDFPoint[],
@@ -508,7 +468,6 @@ function stroke_partial_polyline(
   if (vertices.length === 0 || fraction <= 0) return;
 
   if (vertices.length === 1) {
-    // Single-point CDF: draw a visible short horizontal mark + dot at the observation.
     const pt = vertices[0];
     ctx.beginPath();
     ctx.moveTo(pt.x - 10, pt.y);
@@ -548,9 +507,10 @@ function stroke_partial_polyline(
 }
 
 /**
- * Draws the shared 2800x1400 CDF chart region at `(origin_x, origin_y)`.
- * Used identically by standalone chart preview, interactive full scene, and
- * 4K PNG/MP4 export.
+ * Draws the parameterized CDF chart region at `(origin_x, origin_y)` with size
+ * `(width, height)`. Consumes `data.charts.cdf.x_range` and `markers`, uses
+ * flat solid/alpha fills (zero gradients), and shares exact plot math across
+ * standalone preview, full scene, and 4K PNG/MP4 export.
  */
 export function draw_cdf_chart(
   ctx: Canvas2DContext,
@@ -558,92 +518,54 @@ export function draw_cdf_chart(
   progress: AnimationProgress,
   origin_x = 0,
   origin_y = 0,
+  width: number = CDF_CHART_SIZE.width,
+  height: number = CDF_CHART_SIZE.height,
+  precomputed_range_model?: CDFRangeModel,
 ): CanvasMarkerView[] {
-  const width = CDF_CHART_SIZE.width;
-  const height = CDF_CHART_SIZE.height;
-  const plot = get_chart_plot_box(origin_x, origin_y);
+  const plot = get_chart_plot_box(origin_x, origin_y, width, height);
+  const cdf_config = data.charts.cdf;
+  const range_model =
+    precomputed_range_model ??
+    get_cached_cdf_range_model(data, cdf_config.x_range);
+  const visible_markers = filter_cdf_markers(
+    range_model.markers,
+    cdf_config.markers,
+  );
 
-  // 1. Chart shell background, hairline border & dual-line card corner brackets
-  if (progress.chart_shell.opacity > 0) {
-    ctx.save();
-    ctx.globalAlpha *= progress.chart_shell.opacity;
-    ctx.translate(0, progress.chart_shell.translate_y);
-
-    // 155deg gradient from panel_soft (#211e2c) to panel (#17151f) at 65%
-    const bg_grad = ctx.createLinearGradient(
-      origin_x,
-      origin_y,
-      origin_x + width * 0.42,
-      origin_y + height,
-    );
-    bg_grad.addColorStop(0, VISUALIZE_COLORS.panel_soft);
-    bg_grad.addColorStop(0.65, VISUALIZE_COLORS.panel);
-    bg_grad.addColorStop(1, VISUALIZE_COLORS.panel);
-    ctx.fillStyle = bg_grad;
-    ctx.fillRect(origin_x, origin_y, width, height);
-
-    // Inward 2px border
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_border;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(origin_x + 1, origin_y + 1, width - 2, height - 2);
-
-    // Dual-line card corners (outer 64x48, inner 36x24 @ 0.65 opacity)
-    draw_corner_brackets(
-      ctx,
-      origin_x,
-      origin_y,
-      width,
-      height,
-      0,
-      64,
-      48,
-      4,
-      VISUALIZE_COLORS.cdf_corner,
-      1,
-    );
-    draw_corner_brackets(
-      ctx,
-      origin_x,
-      origin_y,
-      width,
-      height,
-      12,
-      36,
-      24,
-      4,
-      VISUALIZE_COLORS.cdf_corner,
-      0.65,
-    );
-    ctx.restore();
-  }
+  // 1. Flat chart shell background, hairline border & dual-line card corners (zero gradients)
+  draw_chart_shell(
+    ctx,
+    origin_x,
+    origin_y,
+    width,
+    height,
+    progress.chart_shell,
+  );
 
   // Compute ticks and marker views in design coordinates regardless of animation frame
   ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
-  const raw_x_ticks = compute_bigint_x_ticks(data.x_domain_max, 6);
+  const raw_x_ticks = compute_bigint_x_ticks(range_model.x_domain_max, 6);
   const x_ticks = thin_x_ticks_for_width(ctx, raw_x_ticks, plot.width);
-  const marker_views = compute_canvas_marker_views(ctx, data.markers, plot);
+  const marker_views = compute_canvas_marker_views(ctx, visible_markers, plot);
 
   // 2. Chart frame header, axes, grid & ticks (surface layer)
   if (progress.chart_surface.opacity > 0) {
     ctx.save();
     ctx.globalAlpha *= progress.chart_surface.opacity;
 
-    // Frame label ("模拟结果分布" + "累计分布 / CDF")
-    const label_y = origin_y + 32;
-    ctx.fillStyle = VISUALIZE_COLORS.section_accent;
-    ctx.fillRect(origin_x + 48, label_y + 6, 8, 28);
+    const truncation_badge = range_model.is_truncated
+      ? `横轴至 ${format_x_range_label(range_model.x_range)} · 尾外 ${format_tail_percent(range_model.tail_ratio)}`
+      : undefined;
 
-    ctx.font = make_font(500, VISUALIZE_FONT_SIZES.body, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText("模拟结果分布", origin_x + 48 + 8 + 16, label_y + 20);
-
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.fillText("累计分布 / CDF", origin_x + width - 48, label_y + 20);
+    draw_chart_frame_header(
+      ctx,
+      origin_x,
+      origin_y,
+      width,
+      "模拟结果分布",
+      "累计分布 / CDF",
+      truncation_badge,
+    );
 
     ctx.translate(0, progress.chart_surface.translate_y);
 
@@ -726,50 +648,21 @@ export function draw_cdf_chart(
       ctx.fillText(`${Math.round(tick * 100)}%`, plot.left - 18, y);
     }
 
-    // X ticks & exact integer labels (clamped inside [plot.left, plot.right])
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    for (const tick of x_ticks) {
-      const tick_x = plot.left + tick.tick_x;
-      ctx.beginPath();
-      ctx.moveTo(tick_x, plot.bottom);
-      ctx.lineTo(tick_x, plot.bottom + 8);
-      ctx.stroke();
-      draw_grouped_number(
-        ctx,
-        tick.label,
-        plot.left + tick.label_x,
-        plot.bottom + 14,
-        VISUALIZE_FONT_SIZES.content,
-        "center",
-      );
-    }
-
-    // X-axis title with ellipsis truncation
-    ctx.font = make_font(500, VISUALIZE_FONT_SIZES.heading, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    const fitted_axis_title = fit_text_ellipsis(
+    draw_x_axis_ticks_and_title(
       ctx,
+      plot,
+      x_ticks,
       data.axis_title,
-      plot.width,
-    );
-    ctx.fillText(
-      fitted_axis_title,
-      plot.left + plot.width / 2,
       origin_y + height - CDF_CHART_MARGIN.bottom,
     );
 
     ctx.restore();
   }
 
-  // 3. Observed CDF area fill (clean flat tint to avoid H.264 8-bit gradient banding)
+  // 3. Observed CDF area fill (flat solid alpha tint; zero gradients)
   const staircase =
     progress.curve_area > 0 || progress.curve > 0
-      ? get_staircase_geometry(data.chart_points, plot)
+      ? get_staircase_geometry(range_model.chart_points, plot)
       : null;
 
   if (progress.curve_area > 0 && staircase && staircase.vertices.length >= 2) {
@@ -792,7 +685,7 @@ export function draw_cdf_chart(
     ctx.restore();
   }
 
-  // 4. Marker guide lines (drawn BEFORE the main CDF curve so the cyan curve sits cleanly on top)
+  // 4. Marker guide lines (drawn BEFORE the main CDF curve so cyan stays crisp on top)
   const marker_line_order = build_marker_line_order(
     marker_views.map((view) => ({ key: view.marker.key, position: view.x })),
   );
@@ -905,7 +798,6 @@ export function draw_cdf_chart(
       } else {
         const is_key = view.marker.key === "P50" || view.marker.key === "P95";
         const ring_width = is_key ? 5 : 4;
-        // Outer dark cutout ring for crisp separation against the cyan staircase
         ctx.beginPath();
         ctx.arc(
           view.x,
@@ -923,7 +815,6 @@ export function draw_cdf_chart(
         ctx.fill();
       }
 
-      // Label with thick dark knockout stroke for legibility over grid and curve
       ctx.font = make_font(
         visual.label_font_weight,
         visual.label_font_size,
