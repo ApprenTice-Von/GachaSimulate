@@ -208,6 +208,17 @@ test("equal GCD step distribution (multiples of 160 with gap) uses exact discret
   assert.equal(pmf.mode_bin?.start, 480n);
   assert.equal(pmf.mode_bin?.probability, 0.4);
   assert.equal(pmf.mode_bin?.hit_count, 4_000);
+  for (const bar of pmf.bars) {
+    assert.ok(bar.x1_ratio < 1, `expected x1_ratio < 1 for bar ${bar.label}`);
+    assert.ok(
+      Math.abs(bar.x1_ratio - bar.x0_ratio - pmf.slot_width_ratio) < 1e-9,
+      `expected uniform bar width for bar ${bar.label}`,
+    );
+    assert.ok(
+      Math.abs(bar.x_center_ratio - (bar.x0_ratio + bar.x1_ratio) / 2) < 1e-9,
+      `expected centered x_center_ratio for bar ${bar.label}`,
+    );
+  }
 
   const hazard = derive_hazard_model(prepared, { bin_width: null });
   assert.equal(hazard.is_degenerate, false);
@@ -217,6 +228,28 @@ test("equal GCD step distribution (multiples of 160 with gap) uses exact discret
   assert.deepEqual(
     hazard.points.map((p) => p.draw),
     [160n, 320n, 480n, 640n, 800n],
+  );
+  const last_hazard = hazard.points[hazard.points.length - 1];
+  const first_hazard = hazard.points[0];
+  assert.ok(last_hazard.x1_ratio < 1);
+  assert.ok(last_hazard.x1_ratio_reliable < 1);
+  assert.ok(
+    Math.abs(
+      last_hazard.x1_ratio -
+        last_hazard.x0_ratio -
+        (first_hazard.x1_ratio - first_hazard.x0_ratio),
+    ) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(
+      last_hazard.x_ratio - (last_hazard.x0_ratio + last_hazard.x1_ratio) / 2,
+    ) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(
+      last_hazard.x_ratio_reliable -
+        (last_hazard.x0_ratio_reliable + last_hazard.x1_ratio_reliable) / 2,
+    ) < 1e-9,
   );
 
   // Verify exact conditional rates including the zero-hit gap at 640.
