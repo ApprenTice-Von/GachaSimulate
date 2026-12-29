@@ -2,30 +2,46 @@ import {
   build_animation_progress,
   type AnimationProgress,
 } from "../animation/progress";
-import { ANIMATION_TOTAL_MS } from "../animation/timeline";
-import type { ChartType, DisplayField } from "../types/display_config";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
-import type { CurveViewModel, ExactStatisticMetric } from "../data/curve_model";
 import {
-  get_statistic_description,
-  STATISTIC_VIEW_CONFIG,
-} from "../view/statistic_view_config";
+  ANIMATION_TIMELINE,
+  ANIMATION_TOTAL_MS,
+  type QuantileFrames,
+} from "../animation/timeline";
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
+import type { CurveViewModel } from "../data/curve_model";
+import type { CDFRangeModel } from "../data/distribution";
+import type { ChartType, DisplayField } from "../types/display_config";
+import { get_statistic_description } from "../view/statistic_view_config";
 import { draw_cdf_chart, type CanvasMarkerView } from "./cdf_chart";
 import {
-  CDF_CHART_SIZE,
+  draw_grouped_interval,
+  draw_section_label,
+  draw_unit_slot,
+  fit_interval_font_size,
+  format_rate_percent,
+  format_x_range_label,
+} from "./common";
+import { get_cached_cdf_range_model } from "./derivation_cache";
+import { draw_hazard_chart, draw_hazard_sidebar } from "./hazard_chart";
+import {
+  CHART_PREVIEW_SIZE,
   compute_editable_field_rects,
   compute_top_meta_layout,
+  get_chart_plot_box,
+  get_scene_body_layout,
   is_static_chart,
   quantile_reveal_frames_curve,
   SCENE_GEOMETRY,
   type EditableFieldRectMap,
+  type Rect,
   type TopMetaRowLayout,
 } from "./layout";
+import { draw_pmf_chart, draw_pmf_sidebar } from "./pmf_chart";
+import { draw_summary_body, draw_summary_preview } from "./summary_chart";
 import {
   draw_grouped_number,
   fit_number_font_size,
   fit_text_ellipsis,
-  measure_grouped_number_width,
 } from "./text";
 import {
   make_font,
@@ -36,7 +52,7 @@ import {
 } from "./theme";
 
 export interface RenderVisualizeSceneOptions {
-  /** Chart scene to render. Defaults to "cdf" until multi-chart renderers land. */
+  /** Chart scene to render. Defaults to "summary". */
   readonly chart_type?: ChartType;
   /** Animation elapsed time in milliseconds. Defaults to terminal idle state. */
   readonly elapsed_ms?: number;
@@ -66,38 +82,12 @@ export interface RenderChartPreviewOptions {
   readonly scale?: number;
 }
 
-const STATISTIC_GROUPS = [
-  {
-    id: "key-metrics",
-    title: "关键指标",
-    accent: VISUALIZE_COLORS.section_accent,
-    emphasis: "primary" as const,
-    keys: ["P50", "MEAN", "P95"] as const,
-  },
-  {
-    id: "distribution-index",
-    title: "分布索引",
-    accent: VISUALIZE_COLORS.section_accent,
-    emphasis: "secondary" as const,
-    keys: ["MIN", "P5", "P25", "P75", "MAX"] as const,
-  },
-] as const;
+const DEFAULT_QUANTILE_FRAMES: QuantileFrames = {
+  P50: ANIMATION_TIMELINE.CURVE.start_frame,
+  P95: ANIMATION_TIMELINE.CURVE.start_frame,
+};
 
-function draw_section_label(
-  ctx: Canvas2DContext,
-  title: string,
-  accent: string,
-  x: number,
-  center_y: number,
-): void {
-  ctx.fillStyle = accent;
-  ctx.fillRect(x, center_y - 14, 8, 28);
-  ctx.font = make_font(500, VISUALIZE_FONT_SIZES.body, "ui");
-  ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.fillText(title, x + 8 + 16, center_y);
-}
+const CDF_SIDEBAR_KEYS = ["P50", "MEAN", "P95"] as const;
 
 function draw_top_bar(
   ctx: Canvas2DContext,
@@ -168,8 +158,7 @@ function draw_top_bar(
     ctx.restore();
   }
 
-  // Right metadata rows
-  // Row 0: 模拟目标：<target>
+  // Right metadata row 0: 模拟目标：<target>
   const meta0 = progress.metadata(0);
   if (meta0.opacity > 0) {
     const row = geo.meta_rows[0];
@@ -196,7 +185,7 @@ function draw_top_bar(
     ctx.restore();
   }
 
-  // Row 1: 累计模拟次数：<runs> 次
+  // Right metadata row 1: 累计模拟次数：<runs> 次
   const meta1 = progress.metadata(1);
   if (meta1.opacity > 0) {
     const row = geo.meta_rows[1];
@@ -212,15 +201,25 @@ function draw_top_bar(
     const runs_label = "累计模拟次数：";
     ctx.fillText(runs_label, row.x, cy);
     const label_w = ctx.measureText(runs_label).width;
+    const suffix_w = ctx.measureText(" 次").width;
+    const max_runs_w = Math.max(80, row.width - label_w - suffix_w);
 
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
+    const runs_font_size = fit_number_font_size(
+      ctx,
+      data.runs_text,
+      VISUALIZE_FONT_SIZES.content,
+      max_runs_w,
+      (sz) => make_font(400, sz, "mono"),
+      22,
+    );
+    ctx.font = make_font(400, runs_font_size, "mono");
     ctx.fillStyle = VISUALIZE_COLORS.text_muted;
     const num_w = draw_grouped_number(
       ctx,
       data.runs_text,
       row.x + label_w,
       cy,
-      VISUALIZE_FONT_SIZES.content,
+      runs_font_size,
       "left",
     );
 
@@ -233,7 +232,9 @@ function draw_top_bar(
     ctx.restore();
   }
 
-  // Row 2: 累计<result_item_name>：<total_result> <unit>
+  // Right metadata row 2:
+  // - summary / cdf / pmf: 累计<result_item_name>：<total_result> <unit>
+  // - hazard: 分析指标：<result_item_name> (omits total_result and result_item_unit)
   const meta2 = progress.metadata(2);
   if (meta2.opacity > 0) {
     const row = geo.meta_rows[2];
@@ -246,48 +247,67 @@ function draw_top_bar(
     ctx.fillStyle = VISUALIZE_COLORS.text_faint;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("累计", row.x, cy);
 
-    let colon_x = meta_layout.result_colon_x;
-    if (!hidden_fields?.has("result_item_name")) {
-      const name_text = fit_text_ellipsis(
-        ctx,
-        data.result_item.name,
-        meta_layout.result_name_width,
-      );
-      ctx.fillText(name_text, meta_layout.result_name_x, cy);
-      colon_x =
-        meta_layout.result_name_x + Math.ceil(ctx.measureText(name_text).width);
-    }
-
-    ctx.fillText("：", colon_x, cy);
-    const value_x = colon_x + meta_layout.result_colon_width;
-
-    // Total result number (never truncated)
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    draw_grouped_number(
-      ctx,
-      data.total_result_text,
-      value_x,
-      cy,
-      VISUALIZE_FONT_SIZES.content,
-      "left",
-    );
-
-    if (data.result_item_unit && meta_layout.result_unit_width > 0) {
-      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-      const avail_unit = Math.max(
-        0,
-        row.x + row.width - (value_x + meta_layout.result_number_width),
-      );
-      if (avail_unit > 0) {
-        const unit_text = fit_text_ellipsis(
+    if (meta_layout.is_indicator_only) {
+      ctx.fillText("分析指标：", row.x, cy);
+      if (!hidden_fields?.has("result_item_name")) {
+        ctx.fillStyle = VISUALIZE_COLORS.text_muted;
+        const name_text = fit_text_ellipsis(
           ctx,
-          ` ${data.result_item_unit}`,
-          avail_unit,
+          data.result_item.name,
+          meta_layout.result_name_width,
         );
-        ctx.fillText(unit_text, value_x + meta_layout.result_number_width, cy);
+        ctx.fillText(name_text, meta_layout.result_name_x, cy);
+      }
+    } else {
+      ctx.fillText("累计", row.x, cy);
+
+      let colon_x = meta_layout.result_colon_x;
+      if (!hidden_fields?.has("result_item_name")) {
+        const name_text = fit_text_ellipsis(
+          ctx,
+          data.result_item.name,
+          meta_layout.result_name_width,
+        );
+        ctx.fillText(name_text, meta_layout.result_name_x, cy);
+        colon_x =
+          meta_layout.result_name_x +
+          Math.ceil(ctx.measureText(name_text).width);
+      }
+
+      ctx.fillText("：", colon_x, cy);
+      const value_x = colon_x + meta_layout.result_colon_width;
+
+      // Total result number (never truncated)
+      ctx.font = make_font(400, meta_layout.result_number_font_size, "mono");
+      ctx.fillStyle = VISUALIZE_COLORS.text_muted;
+      draw_grouped_number(
+        ctx,
+        data.total_result_text,
+        value_x,
+        cy,
+        meta_layout.result_number_font_size,
+        "left",
+      );
+
+      if (data.result_item_unit && meta_layout.result_unit_width > 0) {
+        ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
+        const avail_unit = Math.max(
+          0,
+          row.x + row.width - (value_x + meta_layout.result_number_width),
+        );
+        if (avail_unit > 0) {
+          const unit_text = fit_text_ellipsis(
+            ctx,
+            ` ${data.result_item_unit}`,
+            avail_unit,
+          );
+          ctx.fillText(
+            unit_text,
+            value_x + meta_layout.result_number_width,
+            cy,
+          );
+        }
       }
     }
     ctx.restore();
@@ -312,404 +332,252 @@ function draw_top_bar(
   }
 }
 
-function draw_termination_region(
+/**
+ * Draws the slim curve-first right sidebar for CDF:
+ * P50, MEAN (with <= MEAN percentage), P95, and compact MIN – MAX span.
+ */
+function draw_cdf_sidebar(
   ctx: Canvas2DContext,
   data: CurveViewModel,
+  range_model: CDFRangeModel,
+  sidebar_rect: Rect,
+  unit_rect: Rect | null,
   progress: AnimationProgress,
+  hidden_fields?: ReadonlySet<DisplayField>,
 ): void {
-  const region = SCENE_GEOMETRY.termination;
+  const unit_suffix = data.result_item_unit ? ` ${data.result_item_unit}` : "";
 
-  // Top hairline surface (independent from content animations)
-  if (progress.termination_surface.opacity > 0) {
-    ctx.save();
-    ctx.globalAlpha *= progress.termination_surface.opacity;
-    ctx.translate(0, progress.termination_surface.translate_y);
-    ctx.fillStyle = VISUALIZE_COLORS.hairline_strong;
-    ctx.fillRect(region.x, region.y, region.width, 2);
-    ctx.restore();
-  }
-
-  // Heading ("达成路径分布")
-  const heading_y = region.y + 32;
-  if (progress.termination_title.opacity > 0) {
-    ctx.save();
-    ctx.globalAlpha *= progress.termination_title.opacity;
-    ctx.translate(0, progress.termination_title.translate_y);
-    draw_section_label(
-      ctx,
-      "达成路径分布",
-      VISUALIZE_COLORS.section_accent,
-      region.x,
-      heading_y + 20,
-    );
-    ctx.restore();
-  }
-
-  // PK segmented bar with slanted seams & 6px gap
-  const bar_y = heading_y + 40 + 18;
-  const bar_h = 52;
-  const seg_gap = 6;
-  const slant_s = 22;
-  const min_slant_w = 2 * slant_s + 8;
-  if (progress.pk_fill > 0) {
-    ctx.save();
-    ctx.globalAlpha *= progress.pk_fill;
-    ctx.fillStyle = VISUALIZE_COLORS.panel_soft;
-    ctx.fillRect(region.x, bar_y, region.width, bar_h);
-
-    ctx.beginPath();
-    ctx.rect(region.x, bar_y, region.width * progress.pk_fill, bar_h);
-    ctx.clip();
-
-    // Collect positive-proportion segments with their raw geometry
-    const segments: Array<{
-      raw_left: number;
-      raw_right: number;
-      width: number;
-      color: string;
-    }> = [];
-    let cumulative = 0;
-    for (let i = 0; i < data.termination_reason.length; i += 1) {
-      const item = data.termination_reason[i];
-      const start_pct = cumulative;
-      cumulative += item.proportion;
-      if (item.proportion <= 0) continue;
-      const raw_left = region.x + (start_pct / 100) * region.width;
-      const raw_right = region.x + (cumulative / 100) * region.width;
-      segments.push({
-        raw_left,
-        raw_right,
-        width: raw_right - raw_left,
-        color:
-          VISUALIZE_COLORS.pk_segments[i % VISUALIZE_COLORS.pk_segments.length],
-      });
-    }
-
-    const half_gap = seg_gap / 2;
-    const half_slant = slant_s / 2;
-    for (let idx = 0; idx < segments.length; idx += 1) {
-      const seg = segments[idx];
-      const has_left = idx > 0;
-      const has_right = idx < segments.length - 1;
-      const slant_left =
-        has_left &&
-        seg.width >= min_slant_w &&
-        segments[idx - 1].width >= min_slant_w
-          ? half_slant
-          : 0;
-      const slant_right =
-        has_right &&
-        seg.width >= min_slant_w &&
-        segments[idx + 1].width >= min_slant_w
-          ? half_slant
-          : 0;
-
-      const left_top = seg.raw_left + (has_left ? half_gap + slant_left : 0);
-      const left_bot = seg.raw_left + (has_left ? half_gap - slant_left : 0);
-      const right_top =
-        seg.raw_right - (has_right ? half_gap - slant_right : 0);
-      const right_bot =
-        seg.raw_right - (has_right ? half_gap + slant_right : 0);
-
-      if (right_top <= left_top && right_bot <= left_bot) continue;
-
-      ctx.fillStyle = seg.color;
-      ctx.beginPath();
-      ctx.moveTo(left_top, bar_y);
-      ctx.lineTo(right_top, bar_y);
-      ctx.lineTo(right_bot, bar_y + bar_h);
-      ctx.lineTo(left_bot, bar_y + bar_h);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // Reason legend list
-  const legend_y = bar_y + bar_h + 24;
-  if (progress.termination_detail.opacity > 0) {
-    ctx.save();
-    ctx.globalAlpha *= progress.termination_detail.opacity;
-    ctx.translate(0, progress.termination_detail.translate_y);
-
-    let cursor_x = region.x;
-    let cursor_y = legend_y + VISUALIZE_FONT_SIZES.content / 2;
-    const line_step = VISUALIZE_FONT_SIZES.content + 14;
-    const max_x = region.x + region.width;
-
-    for (let i = 0; i < data.termination_reason.length; i += 1) {
-      const item = data.termination_reason[i];
-      const color =
-        VISUALIZE_COLORS.pk_segments[i % VISUALIZE_COLORS.pk_segments.length];
-      const pct_text = `${item.proportion}%`;
-
-      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-      const name_w = ctx.measureText(item.reason).width;
-      ctx.font = make_font(600, VISUALIZE_FONT_SIZES.content, "mono");
-      const pct_w = ctx.measureText(pct_text).width;
-      const item_w = 20 + 16 + name_w + 16 + pct_w;
-
-      if (cursor_x > region.x && cursor_x + item_w > max_x) {
-        cursor_x = region.x;
-        cursor_y += line_step;
-      }
-
-      // 20x20 crisp rectilinear swatch
-      ctx.fillStyle = color;
-      ctx.fillRect(cursor_x, cursor_y - 10, 20, 20);
-
-      // Reason name
-      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-      ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(item.reason, cursor_x + 20 + 16, cursor_y);
-
-      // Percentage
-      ctx.font = make_font(600, VISUALIZE_FONT_SIZES.content, "mono");
-      ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-      ctx.fillText(pct_text, cursor_x + 20 + 16 + name_w + 16, cursor_y);
-
-      cursor_x += item_w + 36;
-    }
-
-    ctx.restore();
-  }
-}
-
-function draw_statistic_panel(
-  ctx: Canvas2DContext,
-  data: CurveViewModel,
-  progress: AnimationProgress,
-): void {
-  const panel = SCENE_GEOMETRY.statistic;
-  const metrics_by_key = new Map<
-    ExactStatisticMetric["key"],
-    ExactStatisticMetric
-  >(data.metrics.map((m) => [m.key, m]));
-
-  // Top hairline surface (independent from content animations)
   if (progress.stat_surface.opacity > 0) {
     ctx.save();
     ctx.globalAlpha *= progress.stat_surface.opacity;
     ctx.translate(0, progress.stat_surface.translate_y);
     ctx.fillStyle = VISUALIZE_COLORS.hairline_strong;
-    ctx.fillRect(panel.x, panel.y, panel.width, 2);
+    ctx.fillRect(sidebar_rect.x, sidebar_rect.y, sidebar_rect.width, 2);
     ctx.restore();
   }
 
-  let animation_index = 0;
-
-  for (const group of STATISTIC_GROUPS) {
-    const group_box =
-      group.id === "key-metrics"
-        ? SCENE_GEOMETRY.key_metrics_group
-        : SCENE_GEOMETRY.index_metrics_group;
-    const heading_anim = progress.stat_content(animation_index++);
-
-    if (heading_anim.opacity > 0) {
-      ctx.save();
-      ctx.globalAlpha *= heading_anim.opacity;
-      ctx.translate(heading_anim.translate_x, 0);
-      draw_section_label(
+  const heading_y = sidebar_rect.y + SCENE_GEOMETRY.stat_pad_top;
+  const heading_anim = progress.stat_content(0);
+  if (heading_anim.opacity > 0) {
+    ctx.save();
+    ctx.globalAlpha *= heading_anim.opacity;
+    ctx.translate(heading_anim.translate_x, 0);
+    draw_section_label(
+      ctx,
+      "核心指标",
+      VISUALIZE_COLORS.section_accent,
+      sidebar_rect.x,
+      heading_y + SCENE_GEOMETRY.stat_heading_h / 2,
+    );
+    ctx.restore();
+    if (unit_rect) {
+      draw_unit_slot(
         ctx,
-        group.title,
-        group.accent,
-        group_box.x,
-        group_box.y + SCENE_GEOMETRY.stat_heading_h / 2,
+        data.result_item_unit,
+        unit_rect,
+        heading_anim.opacity,
+        hidden_fields,
       );
-      ctx.restore();
     }
+  }
 
-    const rows_top = group_box.y + SCENE_GEOMETRY.stat_heading_h;
-    const row_h =
-      (group_box.height - SCENE_GEOMETRY.stat_heading_h) / group.keys.length;
+  const footer_h = 200;
+  const cards_top = heading_y + SCENE_GEOMETRY.stat_heading_h + 12;
+  const cards_h = sidebar_rect.y + sidebar_rect.height - cards_top - footer_h;
+  const block_h = cards_h / CDF_SIDEBAR_KEYS.length;
 
-    for (let i = 0; i < group.keys.length; i += 1) {
-      const key = group.keys[i];
-      const metric = metrics_by_key.get(key);
-      const row_anim = progress.stat_content(animation_index++, key);
-      if (!metric || row_anim.opacity <= 0) continue;
+  for (let i = 0; i < CDF_SIDEBAR_KEYS.length; i += 1) {
+    const key = CDF_SIDEBAR_KEYS[i];
+    const reading = data.statistic[key];
+    const row_anim = progress.stat_content(i + 1, key);
+    if (row_anim.opacity <= 0) continue;
 
-      const row_y = rows_top + i * row_h;
-      const color = VISUALIZE_MARKER_COLORS[key];
-      const description = get_statistic_description(key);
-      const value_size_token = STATISTIC_VIEW_CONFIG[key].value_size;
-      const base_font_size = VISUALIZE_FONT_SIZES[value_size_token];
+    const row_y = cards_top + i * block_h;
+    const color = VISUALIZE_MARKER_COLORS[key];
+    const description = get_statistic_description(key);
+    const base_font_size =
+      key === "P50" ? VISUALIZE_FONT_SIZES.hero : VISUALIZE_FONT_SIZES.reading;
 
-      ctx.save();
-      ctx.globalAlpha *= row_anim.opacity;
-      ctx.translate(row_anim.translate_x, 0);
+    ctx.save();
+    ctx.globalAlpha *= row_anim.opacity;
+    ctx.translate(row_anim.translate_x, 0);
 
-      // Bottom hairline
-      ctx.fillStyle = VISUALIZE_COLORS.hairline;
-      ctx.fillRect(group_box.x, row_y + row_h - 2, group_box.width, 2);
+    // Bottom hairline
+    ctx.fillStyle = VISUALIZE_COLORS.hairline;
+    ctx.fillRect(sidebar_rect.x, row_y + block_h - 2, sidebar_rect.width, 2);
 
-      if (group.emphasis === "primary") {
-        // Vertical layout: label + description on top, large reading below
-        const num_len = Math.max(1, metric.value_text.length);
-        const css_cap = Math.min(base_font_size, 1000 / num_len);
-        const unit_text = data.result_item_unit
-          ? ` ${data.result_item_unit}`
-          : "";
+    // Label + description
+    const title_y = row_y + 72;
+    ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
+    ctx.fillStyle = color;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(key, sidebar_rect.x, title_y);
+    const label_w = ctx.measureText(key).width;
+
+    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
+    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
+    ctx.fillText(description, sidebar_rect.x + label_w + 16, title_y);
+
+    // Large SemiBold grouped value + unit
+    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
+    const desired_unit_w = unit_suffix
+      ? Math.min(sidebar_rect.width * 0.24, ctx.measureText(unit_suffix).width)
+      : 0;
+    const max_num_w =
+      sidebar_rect.width - (desired_unit_w > 0 ? desired_unit_w + 8 : 0);
+    const final_num_size = fit_number_font_size(
+      ctx,
+      reading.text,
+      base_font_size,
+      max_num_w,
+      (sz) => make_font(600, sz, "mono"),
+      32,
+    );
+
+    const value_baseline =
+      row_y +
+      (key === "MEAN" ? block_h * 0.56 : block_h * 0.62) +
+      final_num_size * 0.26;
+    ctx.font = make_font(600, final_num_size, "mono");
+    ctx.fillStyle = color;
+    const num_w = draw_grouped_number(
+      ctx,
+      reading.text,
+      sidebar_rect.x,
+      value_baseline,
+      final_num_size,
+      "left",
+    );
+
+    if (unit_suffix) {
+      const ux = sidebar_rect.x + num_w + 8;
+      const avail_u = sidebar_rect.x + sidebar_rect.width - ux;
+      if (avail_u > 0) {
         ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-        const desired_unit_w = unit_text
-          ? Math.min(group_box.width * 0.25, ctx.measureText(unit_text).width)
-          : 0;
-        const max_num_w =
-          group_box.width - (desired_unit_w > 0 ? desired_unit_w + 8 : 0);
-        const final_num_size = fit_number_font_size(
-          ctx,
-          metric.value_text,
-          Math.floor(css_cap),
-          max_num_w,
-          (sz) => make_font(600, sz, "mono"),
-          28,
-        );
-
-        const top_line_h = VISUALIZE_FONT_SIZES.body;
-        const block_h = top_line_h + 16 + final_num_size;
-        const block_y = row_y + (row_h - block_h) / 2;
-
-        // Label + description side-by-side
-        ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
-        ctx.fillStyle = color;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "alphabetic";
-        const top_baseline = block_y + top_line_h * 0.85;
-        ctx.fillText(metric.label, group_box.x, top_baseline);
-        const label_w = ctx.measureText(metric.label).width;
-
-        ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-        ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-        ctx.fillText(description, group_box.x + label_w + 16, top_baseline);
-
-        // Hero/reading value + unit (SemiBold 600 for crisp 1080p/mobile playback)
-        const value_baseline =
-          block_y + top_line_h + 16 + final_num_size * 0.86;
-        ctx.font = make_font(600, final_num_size, "mono");
-        ctx.fillStyle = color;
-        const num_w = draw_grouped_number(
-          ctx,
-          metric.value_text,
-          group_box.x,
-          value_baseline,
-          final_num_size,
-          "left",
-        );
-
-        if (unit_text) {
-          const unit_x = group_box.x + num_w + 8;
-          const avail_unit = group_box.x + group_box.width - unit_x;
-          if (avail_unit > 0) {
-            ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-            ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-            ctx.fillText(
-              fit_text_ellipsis(ctx, unit_text, avail_unit),
-              unit_x,
-              value_baseline,
-            );
-          }
-        }
-      } else {
-        // Secondary index row: left label+desc, right value+unit
-        const cy = row_y + row_h / 2;
-        const left_col_w = Math.floor(group_box.width * 0.38);
-
-        ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
-        ctx.fillStyle = color;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "bottom";
-        ctx.fillText(metric.label, group_box.x, cy - 3);
-
-        ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-        ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-        ctx.textBaseline = "top";
+        ctx.fillStyle = VISUALIZE_COLORS.text_muted;
         ctx.fillText(
-          fit_text_ellipsis(ctx, description, left_col_w),
-          group_box.x,
-          cy + 7,
+          fit_text_ellipsis(ctx, unit_suffix, avail_u),
+          ux,
+          value_baseline,
         );
-
-        // Right-aligned value + unit within up to 60% width
-        const num_len = Math.max(1, metric.value_text.length);
-        const css_cap = Math.min(base_font_size, 520 / num_len);
-        const unit_text = data.result_item_unit
-          ? ` ${data.result_item_unit}`
-          : "";
-        ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-        const raw_unit_w = unit_text ? ctx.measureText(unit_text).width : 0;
-        const max_right_w = Math.floor(group_box.width * 0.6);
-        const capped_unit_w = unit_text
-          ? Math.min(raw_unit_w, Math.floor(max_right_w * 0.28))
-          : 0;
-        const max_num_w =
-          max_right_w - (capped_unit_w > 0 ? capped_unit_w + 8 : 0);
-
-        const final_num_size = fit_number_font_size(
-          ctx,
-          metric.value_text,
-          Math.floor(css_cap),
-          max_num_w,
-          (sz) => make_font(600, sz, "mono"),
-          24,
-        );
-
-        ctx.font = make_font(600, final_num_size, "mono");
-        const num_w = measure_grouped_number_width(
-          ctx,
-          metric.value_text,
-          final_num_size,
-        );
-        const right_edge = group_box.x + group_box.width;
-        const baseline_y = cy + final_num_size * 0.34;
-
-        let drawn_unit = "";
-        let drawn_unit_w = 0;
-        if (unit_text && capped_unit_w > 0) {
-          ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-          drawn_unit = fit_text_ellipsis(ctx, unit_text, capped_unit_w);
-          drawn_unit_w = ctx.measureText(drawn_unit).width;
-        }
-
-        const num_x =
-          right_edge - drawn_unit_w - (drawn_unit_w > 0 ? 8 : 0) - num_w;
-
-        ctx.font = make_font(600, final_num_size, "mono");
-        ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "alphabetic";
-        draw_grouped_number(
-          ctx,
-          metric.value_text,
-          num_x,
-          baseline_y,
-          final_num_size,
-          "left",
-        );
-
-        if (drawn_unit) {
-          ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-          ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-          ctx.fillText(drawn_unit, num_x + num_w + 8, baseline_y);
-        }
       }
-
-      ctx.restore();
     }
+
+    if (key === "MEAN") {
+      const sub_y = row_y + block_h - 42;
+      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
+      ctx.fillStyle = VISUALIZE_COLORS.text_faint;
+      ctx.textBaseline = "middle";
+      const prefix = "≤ 均值占比 ";
+      ctx.fillText(prefix, sidebar_rect.x, sub_y);
+      const pw = ctx.measureText(prefix).width;
+
+      ctx.font = make_font(600, VISUALIZE_FONT_SIZES.content, "mono");
+      ctx.fillStyle = VISUALIZE_COLORS.rarity_purple;
+      ctx.fillText(
+        format_rate_percent(data.statistic.MEAN_LEVEL),
+        sidebar_rect.x + pw + 4,
+        sub_y,
+      );
+    }
+
+    ctx.restore();
+  }
+
+  // Compact bottom MIN – MAX span block
+  const span_anim = progress.stat_content(4);
+  if (span_anim.opacity > 0) {
+    const foot_y = sidebar_rect.y + sidebar_rect.height - footer_h + 24;
+    ctx.save();
+    ctx.globalAlpha *= span_anim.opacity;
+    ctx.translate(span_anim.translate_x, 0);
+
+    ctx.font = make_font(600, VISUALIZE_FONT_SIZES.meta, "mono");
+    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("MIN – MAX", sidebar_rect.x, foot_y);
+    const label_w = ctx.measureText("MIN – MAX").width;
+
+    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
+    ctx.fillText("观测跨度", sidebar_rect.x + label_w + 16, foot_y);
+
+    const min_val = data.statistic.MIN.value;
+    const max_val = data.statistic.MAX.value;
+    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
+    const desired_unit_w = unit_suffix
+      ? Math.min(sidebar_rect.width * 0.22, ctx.measureText(unit_suffix).width)
+      : 0;
+    const max_span_w =
+      sidebar_rect.width - (desired_unit_w > 0 ? desired_unit_w + 8 : 0);
+    const span_size = fit_interval_font_size(
+      ctx,
+      min_val,
+      max_val,
+      62,
+      max_span_w,
+      (sz) => make_font(600, sz, "mono"),
+      24,
+    );
+
+    const val_baseline = foot_y + 52 + span_size * 0.85;
+    ctx.font = make_font(600, span_size, "mono");
+    ctx.fillStyle = VISUALIZE_COLORS.text_primary;
+    ctx.textBaseline = "alphabetic";
+    const drawn_w = draw_grouped_interval(
+      ctx,
+      min_val,
+      max_val,
+      sidebar_rect.x,
+      val_baseline,
+      span_size,
+      "left",
+    );
+
+    if (unit_suffix) {
+      const ux = sidebar_rect.x + drawn_w + 8;
+      const avail_u = sidebar_rect.x + sidebar_rect.width - ux;
+      if (avail_u > 0) {
+        ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
+        ctx.fillStyle = VISUALIZE_COLORS.text_muted;
+        ctx.fillText(
+          fit_text_ellipsis(ctx, unit_suffix, avail_u),
+          ux,
+          val_baseline,
+        );
+      }
+    }
+
+    if (range_model.is_truncated) {
+      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
+      ctx.fillStyle = VISUALIZE_COLORS.text_faint;
+      ctx.textBaseline = "top";
+      ctx.fillText(
+        fit_text_ellipsis(
+          ctx,
+          `完整统计 · 横轴截断至 ${format_x_range_label(range_model.x_range)}`,
+          sidebar_rect.width,
+        ),
+        sidebar_rect.x,
+        val_baseline + 14,
+      );
+    }
+
+    ctx.restore();
   }
 }
 
 function draw_page_note(
   ctx: Canvas2DContext,
   note_text: string,
+  note_rect: Rect,
   progress: AnimationProgress,
   hidden_fields?: ReadonlySet<DisplayField>,
 ): void {
   if (!note_text || hidden_fields?.has("note") || progress.note.opacity <= 0) {
     return;
   }
-  const note = SCENE_GEOMETRY.note;
   ctx.save();
   ctx.globalAlpha *= progress.note.opacity;
   ctx.translate(0, progress.note.translate_y);
@@ -717,27 +585,44 @@ function draw_page_note(
   ctx.fillStyle = VISUALIZE_COLORS.text_muted;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  const fitted = fit_text_ellipsis(ctx, note_text, note.width);
-  ctx.fillText(fitted, note.x, note.y + note.height / 2);
+  const fitted = fit_text_ellipsis(ctx, note_text, note_rect.width);
+  ctx.fillText(fitted, note_rect.x, note_rect.y + note_rect.height / 2);
   ctx.restore();
 }
 
 /**
  * Renders the full 3840x2160 visualization scene onto `ctx` at the requested
- * animation timestamp (`elapsed_ms`). Used identically by interactive full-scene
- * preview, edit mode backdrop, and 4K PNG/MP4 export.
+ * chart type and animation timestamp (`elapsed_ms`). Used identically by
+ * interactive full-scene preview, edit mode backdrop, and 4K PNG/MP4 export.
  */
 export function render_visualize_scene(
   ctx: Canvas2DContext,
   data: CurveViewModel,
   options: RenderVisualizeSceneOptions = {},
 ): RenderVisualizeSceneResult {
-  const chart_type = options.chart_type ?? "cdf";
+  const chart_type = options.chart_type ?? "summary";
+  const note_text = data.charts[chart_type].note;
+  const has_note_slot =
+    note_text.length > 0 || options.reserve_note_slot === true;
+  const body_layout = get_scene_body_layout(chart_type, has_note_slot);
+
   const elapsed_ms = is_static_chart(chart_type)
     ? ANIMATION_TOTAL_MS
     : (options.elapsed_ms ?? ANIMATION_TOTAL_MS);
   const scale = options.scale ?? 1;
-  const quantiles = quantile_reveal_frames_curve(data);
+
+  let cdf_range_model: CDFRangeModel | undefined;
+  let quantiles = DEFAULT_QUANTILE_FRAMES;
+  if (chart_type === "cdf") {
+    cdf_range_model = get_cached_cdf_range_model(data, data.charts.cdf.x_range);
+    const cdf_plot = get_chart_plot_box(
+      body_layout.chart_rect.x,
+      body_layout.chart_rect.y,
+      body_layout.chart_rect.width,
+      body_layout.chart_rect.height,
+    );
+    quantiles = quantile_reveal_frames_curve(cdf_range_model, cdf_plot);
+  }
   const progress = build_animation_progress(elapsed_ms, quantiles);
 
   ctx.save();
@@ -745,7 +630,7 @@ export function render_visualize_scene(
     ctx.scale(scale, scale);
   }
 
-  // Solid dark canvas background + 2px hairline inner border
+  // Solid dark canvas background + 2px hairline inner border (zero gradients)
   ctx.fillStyle = VISUALIZE_COLORS.canvas;
   ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   ctx.strokeStyle = VISUALIZE_COLORS.hairline;
@@ -757,7 +642,8 @@ export function render_visualize_scene(
     CANVAS_HEIGHT - SCENE_GEOMETRY.border,
   );
 
-  const meta_layout = compute_top_meta_layout(ctx, data);
+  // Single-pass top-bar metadata layout shared between drawing and editable rects
+  const meta_layout = compute_top_meta_layout(ctx, data, chart_type);
   const editable_rects =
     options.include_editable_rects === false
       ? null
@@ -768,19 +654,81 @@ export function render_visualize_scene(
           chart_type,
           options.reserve_note_slot,
         );
+
   draw_top_bar(ctx, data, progress, meta_layout, options.hidden_fields);
-  const marker_views = draw_cdf_chart(
-    ctx,
-    data,
-    progress,
-    SCENE_GEOMETRY.chart.x,
-    SCENE_GEOMETRY.chart.y,
-  );
-  draw_termination_region(ctx, data, progress);
-  draw_statistic_panel(ctx, data, progress);
+
+  let marker_views: CanvasMarkerView[] = [];
+  if (chart_type === "summary") {
+    draw_summary_body(
+      ctx,
+      data,
+      body_layout.body_rect,
+      body_layout.unit_rect,
+      options.hidden_fields,
+    );
+  } else if (chart_type === "cdf") {
+    marker_views = draw_cdf_chart(
+      ctx,
+      data,
+      progress,
+      body_layout.chart_rect.x,
+      body_layout.chart_rect.y,
+      body_layout.chart_rect.width,
+      body_layout.chart_rect.height,
+      cdf_range_model,
+    );
+    draw_cdf_sidebar(
+      ctx,
+      data,
+      cdf_range_model!,
+      body_layout.sidebar_rect,
+      body_layout.unit_rect,
+      progress,
+      options.hidden_fields,
+    );
+  } else if (chart_type === "pmf") {
+    const pmf_model = draw_pmf_chart(
+      ctx,
+      data,
+      progress,
+      body_layout.chart_rect.x,
+      body_layout.chart_rect.y,
+      body_layout.chart_rect.width,
+      body_layout.chart_rect.height,
+    );
+    draw_pmf_sidebar(
+      ctx,
+      data,
+      pmf_model,
+      body_layout.sidebar_rect,
+      body_layout.unit_rect,
+      progress,
+      options.hidden_fields,
+    );
+  } else {
+    const hazard_model = draw_hazard_chart(
+      ctx,
+      data,
+      progress,
+      body_layout.chart_rect.x,
+      body_layout.chart_rect.y,
+      body_layout.chart_rect.width,
+      body_layout.chart_rect.height,
+    );
+    draw_hazard_sidebar(
+      ctx,
+      hazard_model,
+      body_layout.sidebar_rect,
+      progress,
+      data.charts.hazard.show_confidence_band,
+      data.charts.hazard.show_low_sample_tail,
+    );
+  }
+
   draw_page_note(
     ctx,
-    data.charts[chart_type].note,
+    note_text,
+    body_layout.note_rect,
     progress,
     options.hidden_fields,
   );
@@ -791,43 +739,79 @@ export function render_visualize_scene(
 }
 
 /**
- * Renders only the 2800x1400 CDF chart region for the standalone Chart Preview
- * workbench page.
- */
-export function render_cdf_preview(
-  ctx: Canvas2DContext,
-  data: CurveViewModel,
-  options: RenderCDFPreviewOptions = {},
-): readonly CanvasMarkerView[] {
-  const elapsed_ms = options.elapsed_ms ?? ANIMATION_TOTAL_MS;
-  const scale = options.scale ?? 1;
-  const quantiles = quantile_reveal_frames_curve(data);
-  const progress = build_animation_progress(elapsed_ms, quantiles);
-
-  ctx.save();
-  if (scale !== 1) {
-    ctx.scale(scale, scale);
-  }
-  ctx.clearRect(0, 0, CDF_CHART_SIZE.width, CDF_CHART_SIZE.height);
-  const marker_views = draw_cdf_chart(ctx, data, progress, 0, 0);
-  ctx.restore();
-  return marker_views;
-}
-
-/**
- * Renders the standalone preview canvas for the requested chart type.
+ * Renders the standalone 2800x1400 preview canvas for the requested chart type.
  */
 export function render_chart_preview(
   ctx: Canvas2DContext,
   data: CurveViewModel,
   options: RenderChartPreviewOptions = {},
 ): readonly CanvasMarkerView[] {
-  const chart_type = options.chart_type ?? "cdf";
+  const chart_type = options.chart_type ?? "summary";
   const elapsed_ms = is_static_chart(chart_type)
     ? ANIMATION_TOTAL_MS
     : (options.elapsed_ms ?? ANIMATION_TOTAL_MS);
-  return render_cdf_preview(ctx, data, {
-    elapsed_ms,
+  const scale = options.scale ?? 1;
+  const width = CHART_PREVIEW_SIZE.width;
+  const height = CHART_PREVIEW_SIZE.height;
+
+  ctx.save();
+  if (scale !== 1) {
+    ctx.scale(scale, scale);
+  }
+  ctx.clearRect(0, 0, width, height);
+
+  let marker_views: CanvasMarkerView[] = [];
+  if (chart_type === "summary") {
+    draw_summary_preview(ctx, data, width, height);
+  } else if (chart_type === "cdf") {
+    const range_model = get_cached_cdf_range_model(
+      data,
+      data.charts.cdf.x_range,
+    );
+    const plot = get_chart_plot_box(0, 0, width, height);
+    const progress = build_animation_progress(
+      elapsed_ms,
+      quantile_reveal_frames_curve(range_model, plot),
+    );
+    marker_views = draw_cdf_chart(
+      ctx,
+      data,
+      progress,
+      0,
+      0,
+      width,
+      height,
+      range_model,
+    );
+  } else if (chart_type === "pmf") {
+    const progress = build_animation_progress(
+      elapsed_ms,
+      DEFAULT_QUANTILE_FRAMES,
+    );
+    draw_pmf_chart(ctx, data, progress, 0, 0, width, height);
+  } else {
+    const progress = build_animation_progress(
+      elapsed_ms,
+      DEFAULT_QUANTILE_FRAMES,
+    );
+    draw_hazard_chart(ctx, data, progress, 0, 0, width, height);
+  }
+
+  ctx.restore();
+  return marker_views;
+}
+
+/**
+ * Compatibility wrapper rendering the standalone 2800x1400 CDF chart preview.
+ */
+export function render_cdf_preview(
+  ctx: Canvas2DContext,
+  data: CurveViewModel,
+  options: RenderCDFPreviewOptions = {},
+): readonly CanvasMarkerView[] {
+  return render_chart_preview(ctx, data, {
+    chart_type: "cdf",
+    elapsed_ms: options.elapsed_ms,
     scale: options.scale,
   });
 }

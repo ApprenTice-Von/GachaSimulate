@@ -29,6 +29,11 @@ export {
   type PositionedAxisTick,
 } from "./ticks";
 export {
+  get_cached_cdf_range_model,
+  get_cached_hazard_model,
+  get_cached_pmf_model,
+} from "./derivation_cache";
+export {
   CDF_CHART_MARGIN,
   CDF_CHART_SIZE,
   CDF_X_AXIS_HEIGHT,
@@ -38,6 +43,7 @@ export {
   compute_top_meta_layout,
   get_chart_plot_box,
   get_chart_preview_size,
+  get_scene_body_layout,
   is_static_chart,
   quantile_reveal_frames_curve,
   SCENE_GEOMETRY,
@@ -45,17 +51,22 @@ export {
   type EditableFieldRect,
   type EditableFieldRectMap,
   type Rect,
+  type SceneBodyLayout,
   type TopMetaRowLayout,
 } from "./layout";
 export {
   compute_canvas_marker_views,
   draw_cdf_chart,
+  filter_cdf_markers,
   get_staircase_geometry,
   type CanvasMarkerLabelRect,
   type CanvasMarkerView,
   type StaircaseGeometry,
   type StairVertex,
 } from "./cdf_chart";
+export { draw_summary_body, draw_summary_preview } from "./summary_chart";
+export { draw_pmf_chart, draw_pmf_sidebar } from "./pmf_chart";
+export { draw_hazard_chart, draw_hazard_sidebar } from "./hazard_chart";
 export {
   render_cdf_preview,
   render_chart_preview,
