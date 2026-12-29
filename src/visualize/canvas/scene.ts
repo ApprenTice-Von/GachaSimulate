@@ -518,7 +518,7 @@ function draw_cdf_sidebar(
       62,
       max_span_w,
       (sz) => make_font(600, sz, "mono"),
-      24,
+      16,
     );
 
     const val_baseline = foot_y + 52 + span_size * 0.85;
