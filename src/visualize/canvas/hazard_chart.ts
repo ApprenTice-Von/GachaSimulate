@@ -775,7 +775,7 @@ export function draw_hazard_sidebar(
         VISUALIZE_FONT_SIZES.content,
         max_pos_w,
         (sz) => make_font(600, sz, "mono"),
-        22,
+        16,
       );
       ctx.font = make_font(600, pos_size, "mono");
       ctx.fillStyle = VISUALIZE_COLORS.text_primary;

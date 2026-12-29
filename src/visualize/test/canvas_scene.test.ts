@@ -991,6 +991,33 @@ test("WeakMap derivation caches reuse models across frames and invalidate on opt
     get_cached_pmf_model(cloned, { bin_width: null, x_range: "all" }),
     pmf_a,
   );
+
+  // Reusing the SAME chart_points array with modified statistic, markers, metrics, or x_domain_min
+  // MUST NOT return a stale cached model
+  const updated_statistic = {
+    ...model.statistic,
+    P75: { value: 60n, text: "60" },
+  };
+  const same_pts_new_stat = { ...model, statistic: updated_statistic };
+  const pmf_new_stat = get_cached_pmf_model(same_pts_new_stat, {
+    bin_width: null,
+    x_range: "all",
+  });
+  assert.notEqual(pmf_new_stat, pmf_a);
+  assert.equal(pmf_new_stat.iqr.p75, 60n);
+
+  const same_pts_new_markers = { ...model, markers: [...model.markers] };
+  const cdf_new_markers = get_cached_cdf_range_model(
+    same_pts_new_markers,
+    "all",
+  );
+  assert.notEqual(cdf_new_markers, cdf_a);
+
+  const same_pts_new_min = { ...model, x_domain_min: 1n };
+  const haz_new_min = get_cached_hazard_model(same_pts_new_min, {
+    bin_width: null,
+  });
+  assert.notEqual(haz_new_min, haz_a);
 });
 
 test("Single-point CDF, long Chinese text, and 9007199254740993 exact total render cleanly across all 4 charts", () => {
@@ -1787,4 +1814,88 @@ test("all 4 charts emit only bundled font weights, grow result_item_name edit re
   });
   assert.equal(sparse_rec.gradient_calls, 0);
   assert.ok(sparse_rec.texts.some((t) => t.text.includes("稀疏观测点")));
+});
+
+test("u64::MAX (20-digit) sidebar values and dual-endpoint intervals fit strictly inside sidebar width without collision on PMF and CDF", () => {
+  const min_20 = "10000000000000000000";
+  const mid_20 = "14223372036854775807";
+  const max_20 = "18446744073709551615";
+  const span_20 = (BigInt(max_20) - BigInt(min_20)).toString();
+  const analysis: Analysis = {
+    result_item: { id: "score", name: "积分" },
+    totals: { runs: "1000", result: max_20 },
+    values: [min_20, mid_20, max_20],
+    cumulative: [0.25, 0.5, 1],
+    statistic: {
+      P5: min_20,
+      P25: min_20,
+      P50: mid_20,
+      P75: max_20,
+      P95: max_20,
+      MIN: min_20,
+      MEAN: "15223372036854775808",
+      MEAN_LEVEL: 0.5,
+      MAX: max_20,
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const display = clone_display_config(example_display as DisplayConfig);
+  display.result_item_unit = "分";
+  const model = build_curve_view_model(analysis, display);
+
+  const sidebar_left = SCENE_GEOMETRY.statistic.x;
+  const sidebar_right = sidebar_left + SCENE_GEOMETRY.statistic.width;
+
+  const assert_sidebar_bounds = (
+    chart_type: "cdf" | "pmf",
+    rec: ReturnType<typeof create_mock_canvas_context>,
+  ) => {
+    const sidebar_calls = rec.texts.filter(
+      (t) => t.x >= sidebar_left - 1 && t.y >= SCENE_GEOMETRY.main_y,
+    );
+    assert.ok(sidebar_calls.length > 0);
+    for (const call of sidebar_calls) {
+      rec.ctx.font = call.font;
+      const w = rec.ctx.measureText(call.text).width;
+      // Right-aligned unit slot starts at sidebar_right; left-aligned content starts inside sidebar
+      if (call.text.startsWith("单位：")) {
+        assert.ok(call.x <= sidebar_right + 1);
+        assert.ok(call.x - w >= sidebar_left - 1);
+      } else {
+        assert.ok(
+          call.x + w <= sidebar_right + 2,
+          `${chart_type} sidebar text "${call.text}" (${call.font}) right=${(call.x + w).toFixed(1)} exceeded sidebar_right=${sidebar_right}`,
+        );
+      }
+    }
+    return sidebar_calls;
+  };
+
+  // PMF sidebar: IQR interval, 20-digit IQR span, and side-by-side MEAN/P50
+  const pmf_rec = create_mock_canvas_context();
+  render_visualize_scene(pmf_rec.ctx, model, {
+    chart_type: "pmf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  const pmf_sidebar_calls = assert_sidebar_bounds("pmf", pmf_rec);
+  const pmf_nums = reconstruct_grouped_numbers(pmf_rec.ctx, pmf_sidebar_calls);
+  assert.ok(pmf_nums.some((n) => n.value === span_20));
+
+  const mean_num = pmf_nums.find((n) => n.value === "15223372036854775808");
+  const p50_num = pmf_nums.find(
+    (n) => n.value === mid_20 && mean_num && Math.abs(n.y - mean_num.y) < 1,
+  );
+  assert.ok(mean_num && p50_num, "PMF MEAN and P50 side-by-side values drawn");
+  assert.ok(
+    mean_num.right < p50_num.left,
+    `PMF MEAN right (${mean_num.right.toFixed(1)}) collided with P50 left (${p50_num.left.toFixed(1)})`,
+  );
+
+  // CDF sidebar: MIN–MAX dual 20-digit interval + P50/MEAN/P95
+  const cdf_rec = create_mock_canvas_context();
+  render_visualize_scene(cdf_rec.ctx, model, {
+    chart_type: "cdf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert_sidebar_bounds("cdf", cdf_rec);
 });

@@ -639,7 +639,7 @@ export function draw_pmf_sidebar(
         112,
         max_val_w,
         (sz) => make_font(600, sz, "mono"),
-        28,
+        16,
       );
       const val_y = row_y + block_h * 0.58 + val_size * 0.28;
       ctx.font = make_font(600, val_size, "mono");
@@ -724,7 +724,7 @@ export function draw_pmf_sidebar(
       92,
       max_val_w,
       (sz) => make_font(600, sz, "mono"),
-      26,
+      16,
     );
     const val_y = row_y + block_h * 0.58 + val_size * 0.28;
     ctx.font = make_font(600, val_size, "mono");
@@ -748,7 +748,7 @@ export function draw_pmf_sidebar(
       }
     }
 
-    // Span sub-reading
+    // Span sub-reading (fit into remaining sidebar width so 20-digit u64::MAX never overflows)
     const sub_y = row_y + block_h - 42;
     ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
     ctx.fillStyle = VISUALIZE_COLORS.text_faint;
@@ -757,14 +757,34 @@ export function draw_pmf_sidebar(
     ctx.fillText(span_prefix, sidebar_rect.x, sub_y);
     const spw = ctx.measureText(span_prefix).width;
 
-    ctx.font = make_font(600, VISUALIZE_FONT_SIZES.content, "mono");
+    const span_text = pmf_model.iqr.span.toString();
+    const desired_span_unit_w = unit_suffix
+      ? Math.min(sidebar_rect.width * 0.16, ctx.measureText(unit_suffix).width)
+      : 0;
+    const max_span_num_w = Math.max(
+      80,
+      sidebar_rect.width -
+        spw -
+        4 -
+        (desired_span_unit_w > 0 ? desired_span_unit_w + 4 : 0),
+    );
+    const span_font_size = fit_number_font_size(
+      ctx,
+      span_text,
+      VISUALIZE_FONT_SIZES.content,
+      max_span_num_w,
+      (sz) => make_font(600, sz, "mono"),
+      18,
+    );
+
+    ctx.font = make_font(600, span_font_size, "mono");
     ctx.fillStyle = VISUALIZE_COLORS.iqr_band_stroke;
     const span_num_w = draw_grouped_number(
       ctx,
-      pmf_model.iqr.span.toString(),
+      span_text,
       sidebar_rect.x + spw + 4,
       sub_y,
-      VISUALIZE_FONT_SIZES.content,
+      span_font_size,
       "left",
     );
     if (unit_suffix) {
@@ -837,7 +857,7 @@ export function draw_pmf_sidebar(
         74,
         half_w,
         (s) => make_font(600, s, "mono"),
-        28,
+        18,
       );
       ctx.font = make_font(600, sz, "mono");
       ctx.fillStyle = pair.color;
