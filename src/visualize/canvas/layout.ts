@@ -1,6 +1,6 @@
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
 import type { CurveViewModel } from "../data/curve_model";
-import type { DisplayField } from "../types/display_config";
+import type { ChartType, DisplayField } from "../types/display_config";
 import { ANIMATION_TIMELINE, type QuantileFrames } from "../animation/timeline";
 import { CDF_MARKER_VIEW_CONFIG } from "../view/cdf_view_config";
 import {
@@ -38,8 +38,22 @@ export interface EditableFieldRect extends Rect {
 }
 
 export type EditableFieldRectMap = Readonly<
-  Record<DisplayField, EditableFieldRect>
+  Partial<Record<DisplayField, EditableFieldRect>>
 >;
+
+export const CHART_PREVIEW_SIZE = CDF_CHART_SIZE;
+
+export function get_chart_preview_size(chart_type: ChartType): {
+  readonly width: number;
+  readonly height: number;
+} {
+  void chart_type;
+  return CHART_PREVIEW_SIZE;
+}
+
+export function is_static_chart(chart_type: ChartType): boolean {
+  return chart_type === "summary";
+}
 
 /**
  * Exact 3840x2160 design coordinates matching src/visualize/view/scene_layout.ts.
@@ -361,9 +375,10 @@ export function compute_top_meta_layout(
 }
 
 /**
- * Returns exact design-coordinate (3840x2160) rectangles for all six editable
- * DisplayConfig fields so React can overlay native `<input>` elements in edit
- * mode with accurate IME, focus, and keyboard handling.
+ * Returns exact design-coordinate (3840x2160) rectangles for editable text
+ * fields visible on the active chart scene so React can overlay native
+ * `<input>` elements in edit mode with accurate IME, focus, and keyboard
+ * handling.
  */
 export function compute_editable_field_rects(
   ctx: Pick<Canvas2DContext, "font" | "measureText">,
@@ -372,7 +387,10 @@ export function compute_editable_field_rects(
     "result_item" | "total_result_text" | "result_item_unit"
   >,
   precomputed_meta?: TopMetaRowLayout,
+  chart_type: ChartType = "summary",
+  reserve_note_slot?: boolean,
 ): EditableFieldRectMap {
+  void reserve_note_slot;
   const meta = precomputed_meta ?? compute_top_meta_layout(ctx, data);
   const meta_row_0 = SCENE_GEOMETRY.meta_rows[0];
   const meta_row_2 = SCENE_GEOMETRY.meta_rows[2];
@@ -385,7 +403,7 @@ export function compute_editable_field_rects(
   const unit_y =
     key_heading.y + Math.round((SCENE_GEOMETRY.stat_heading_h - unit_h) / 2);
 
-  return {
+  const rects: Partial<Record<DisplayField, EditableFieldRect>> = {
     title: {
       field: "title",
       ...SCENE_GEOMETRY.title_rect,
@@ -432,19 +450,6 @@ export function compute_editable_field_rects(
       color: VISUALIZE_COLORS.text_faint,
       text_align: "left",
     },
-    result_item_unit: {
-      field: "result_item_unit",
-      x: unit_x,
-      y: unit_y,
-      width: unit_max_w,
-      height: unit_h,
-      font_size: VISUALIZE_FONT_SIZES.content,
-      font_weight: 400,
-      font_family: VISUALIZE_FONT_FAMILIES.ui,
-      line_height: 1.2,
-      color: VISUALIZE_COLORS.text_muted,
-      text_align: "right",
-    },
     note: {
       field: "note",
       ...SCENE_GEOMETRY.note,
@@ -456,4 +461,22 @@ export function compute_editable_field_rects(
       text_align: "left",
     },
   };
+
+  if (chart_type !== "hazard") {
+    rects.result_item_unit = {
+      field: "result_item_unit",
+      x: unit_x,
+      y: unit_y,
+      width: unit_max_w,
+      height: unit_h,
+      font_size: VISUALIZE_FONT_SIZES.content,
+      font_weight: 400,
+      font_family: VISUALIZE_FONT_FAMILIES.ui,
+      line_height: 1.2,
+      color: VISUALIZE_COLORS.text_muted,
+      text_align: "right",
+    };
+  }
+
+  return rects;
 }
