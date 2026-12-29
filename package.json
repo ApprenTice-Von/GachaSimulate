@@ -28,7 +28,7 @@
     "build:ffmpeg:win": "pwsh -NoProfile -File scripts/build_ffmpeg_win.ps1",
     "package:ffmpeg:compliance": "pwsh -NoProfile -File scripts/package_ffmpeg_compliance.ps1",
     "test:ffmpeg:compliance": "pwsh -NoProfile -File scripts/package_ffmpeg_compliance.test.ps1",
-    "test:visualize": "tsx --test src/visualize/test/analysis.test.ts src/visualize/test/curve_model.test.ts src/visualize/test/canvas_scene.test.ts",
+    "test:visualize": "tsx --test src/visualize/test/analysis.test.ts src/visualize/test/curve_model.test.ts src/visualize/test/distribution_models.test.ts src/visualize/test/canvas_scene.test.ts",
     "test:desktop": "tsx --test src/shared/tauri_desktop_contract.test.ts src/shared/tauri_export_contract.test.ts src/renderer/simulation_items.test.ts src/renderer/tauri_workbench.test.ts src/renderer/tauri_export_workflow.test.ts src/renderer/canvas_scene_viewport.test.ts"
   },
   "repository": {
