@@ -8,17 +8,25 @@ import {
   RotateCcw,
   Save,
 } from "lucide-react";
-import type { EditableFieldRectMap } from "../../visualize/canvas";
-import type { DisplayField } from "../../visualize/types/display_config";
+import type { DisplayFields } from "../../shared/result_editor";
+import {
+  is_static_chart,
+  type EditableFieldRectMap,
+} from "../../visualize/canvas";
+import type {
+  ChartType,
+  DisplayField,
+} from "../../visualize/types/display_config";
 import { AlertBanner } from "../components/AlertBanner";
 import { Button } from "../components/Button";
 import { CanvasSceneViewport } from "../components/CanvasSceneViewport";
 import { GroupedInteger } from "../components/GroupedInteger";
 import { ResultLoadPanel } from "../components/ResultLoadPanel";
 import { WorkbenchIcon } from "../components/WorkbenchIcon";
-import type {
-  TauriResultSessionController,
-  TauriResultSessionState,
+import {
+  count_dirty_display_fields,
+  type TauriResultSessionController,
+  type TauriResultSessionState,
 } from "../tauri_result_session_controller";
 import { TauriChartPreviewPage } from "./TauriChartPreviewPage";
 
@@ -40,17 +48,26 @@ const FIELD_LABELS: Record<DisplayField, string> = {
   result_item_unit: "单位",
 };
 
+const ANALYSIS_CHARTS: readonly {
+  readonly id: Exclude<ChartType, "summary">;
+  readonly label: string;
+  readonly title: string;
+}[] = [
+  { id: "cdf", label: "累计分布", title: "累计分布 (CDF)" },
+  { id: "pmf", label: "概率分布", title: "概率分布 (PMF)" },
+  { id: "hazard", label: "条件达成率", title: "条件达成率 (Hazard)" },
+];
+
 type VisualizeViewMode = "scene" | "preview";
 
-function count_dirty_fields(session: TauriResultSessionState): number {
-  if (!session.result || !session.draft) return 0;
-  let count = 0;
-  for (const key of FIELD_ORDER) {
-    if (session.draft[key] !== session.result.fields[key]) {
-      count += 1;
-    }
-  }
-  return count;
+function get_editable_field_value(
+  fields: DisplayFields | null,
+  chart_type: ChartType,
+  field: DisplayField,
+): string {
+  if (!fields) return "";
+  if (field === "note") return fields.charts[chart_type].note;
+  return fields[field];
 }
 
 export function TauriResultVisualizePage({
@@ -75,15 +92,19 @@ export function TauriResultVisualizePage({
   const [is_animating, set_is_animating] = useState(false);
   const discard_button = useRef<HTMLButtonElement>(null);
 
-  const editing = edit_mode || Boolean(session.save_error);
+  const active_chart = session.active_chart;
+  const static_chart = is_static_chart(active_chart);
+  const editing = edit_mode;
   const active_view: VisualizeViewMode = editing ? "scene" : view_mode;
-  const input = editing ? session.preview : session.model;
-  const dirty_count = count_dirty_fields(session);
+  const input = session.preview;
+  const dirty_count =
+    session.result && session.draft
+      ? count_dirty_display_fields(session.draft, session.result.fields)
+      : 0;
   const is_dirty = dirty_count > 0;
   const has_unsaved_or_error = is_dirty || Boolean(session.save_error);
 
   const save = useCallback(() => {
-    set_edit_mode(true);
     void controller.save().catch(() => undefined);
   }, [controller]);
 
@@ -115,18 +136,30 @@ export function TauriResultVisualizePage({
     set_edit_mode(false);
   }, [controller, has_unsaved_or_error]);
 
-  // Keyboard shortcuts in edit mode: Ctrl+S saves atomically, Escape exits when clean or focuses discard when dirty.
+  const handle_discard_draft = useCallback(() => {
+    controller.discard_draft();
+  }, [controller]);
+
+  // Keyboard shortcuts:
+  // - Ctrl+S / Cmd+S saves whenever there are unsaved changes or a save error (in or out of edit mode).
+  // - Escape stays scoped to edit mode.
   useEffect(() => {
-    if (!editing) return;
+    if (export_active || (!editing && !has_unsaved_or_error)) return;
     const on_keydown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        if (has_unsaved_or_error && !finishing && !session.saving && !loading) {
+        if (
+          has_unsaved_or_error &&
+          !export_active &&
+          !finishing &&
+          !session.saving &&
+          !loading
+        ) {
           save();
         }
         return;
       }
-      if (event.key === "Escape") {
+      if (editing && event.key === "Escape") {
         if (!has_unsaved_or_error) {
           event.preventDefault();
           set_edit_mode(false);
@@ -138,7 +171,15 @@ export function TauriResultVisualizePage({
     };
     window.addEventListener("keydown", on_keydown);
     return () => window.removeEventListener("keydown", on_keydown);
-  }, [editing, finishing, has_unsaved_or_error, loading, save, session.saving]);
+  }, [
+    editing,
+    export_active,
+    finishing,
+    has_unsaved_or_error,
+    loading,
+    save,
+    session.saving,
+  ]);
 
   const render_edit_status = () => {
     if (session.saving) {
@@ -180,19 +221,33 @@ export function TauriResultVisualizePage({
     );
   };
 
-  const render_field_overlay = (rects: EditableFieldRectMap, scale: number) =>
-    FIELD_ORDER.map((field) => {
+  const render_field_overlay = (rects: EditableFieldRectMap, scale: number) => {
+    const visible_fields = FIELD_ORDER.filter((field) => Boolean(rects[field]));
+    const error_anchor_field: DisplayField | null = rects[last_field]
+      ? last_field
+      : (visible_fields[0] ?? null);
+
+    return visible_fields.map((field) => {
       const rect = rects[field];
+      if (!rect) return null;
       const align_right =
         field === "target" ||
         field === "result_item_name" ||
         field === "result_item_unit";
       const above_error = field === "note";
       const tag_right = field === "result_item_unit";
+      const field_value = get_editable_field_value(
+        session.draft,
+        active_chart,
+        field,
+      );
+      const saved_value = get_editable_field_value(
+        session.result?.fields ?? null,
+        active_chart,
+        field,
+      );
       const field_dirty = Boolean(
-        session.result &&
-        session.draft &&
-        session.draft[field] !== session.result.fields[field],
+        session.result && session.draft && field_value !== saved_value,
       );
       const scaled_h = rect.height * scale;
       const box_h = Math.max(22, scaled_h);
@@ -229,7 +284,7 @@ export function TauriResultVisualizePage({
             aria-label={FIELD_LABELS[field]}
             placeholder={`添加${FIELD_LABELS[field]}`}
             readOnly={finishing}
-            value={session.draft?.[field] ?? ""}
+            value={field_value}
             style={{
               width: "100%",
               height: "100%",
@@ -245,10 +300,15 @@ export function TauriResultVisualizePage({
             onFocus={() => set_last_field(field)}
             onChange={(event) => {
               set_last_field(field);
-              controller.change_field(field, event.currentTarget.value);
+              const next_value = event.currentTarget.value;
+              if (field === "note") {
+                controller.change_chart_note(active_chart, next_value);
+              } else {
+                controller.change_field(field, next_value);
+              }
             }}
           />
-          {session.save_error && last_field === field && (
+          {session.save_error && error_anchor_field === field && (
             <span
               className="scene-save-error"
               role="alert"
@@ -275,6 +335,7 @@ export function TauriResultVisualizePage({
         </span>
       );
     });
+  };
 
   if (input) {
     return (
@@ -290,7 +351,7 @@ export function TauriResultVisualizePage({
             <h1 className="viz-toolbar-title">结果可视化</h1>
             <span className="viz-toolbar-divider" aria-hidden="true" />
             <div
-              className="segmented-control"
+              className="segmented-control segmented-control--compact"
               role="group"
               aria-label="可视化视图"
             >
@@ -314,6 +375,43 @@ export function TauriResultVisualizePage({
               >
                 图表预览
               </button>
+            </div>
+            <span className="viz-toolbar-divider" aria-hidden="true" />
+            <div
+              className="viz-chart-switcher"
+              role="group"
+              aria-label="图表切换"
+            >
+              <div className="segmented-control segmented-control--compact">
+                <button
+                  type="button"
+                  data-testid="visualize-chart-summary"
+                  aria-pressed={active_chart === "summary"}
+                  disabled={editing}
+                  title={
+                    editing ? "完成或放弃编辑后可切换" : "核心指标总览（静态）"
+                  }
+                  onClick={() => controller.set_active_chart("summary")}
+                >
+                  核心指标
+                </button>
+              </div>
+              <span className="viz-chart-switcher-sep" aria-hidden="true" />
+              <div className="segmented-control segmented-control--compact">
+                {ANALYSIS_CHARTS.map((chart) => (
+                  <button
+                    key={chart.id}
+                    type="button"
+                    data-testid={`visualize-chart-${chart.id}`}
+                    aria-pressed={active_chart === chart.id}
+                    disabled={editing}
+                    title={editing ? "完成或放弃编辑后可切换" : chart.title}
+                    onClick={() => controller.set_active_chart(chart.id)}
+                  >
+                    {chart.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -380,7 +478,33 @@ export function TauriResultVisualizePage({
               </>
             ) : (
               <>
-                {active_view === "scene" && (
+                {has_unsaved_or_error && (
+                  <>
+                    {render_edit_status()}
+                    <Button
+                      data-testid="visualize-discard-edit-button"
+                      variant="ghost"
+                      size="compact"
+                      className="viz-discard-button--dirty"
+                      disabled={session.saving || loading || export_active}
+                      onClick={handle_discard_draft}
+                    >
+                      放弃更改
+                    </Button>
+                    <Button
+                      data-testid="visualize-save-edit-button"
+                      variant="secondary"
+                      size="compact"
+                      disabled={session.saving || loading || export_active}
+                      onClick={save}
+                    >
+                      <Save size={14} aria-hidden="true" />
+                      <span>保存</span>
+                    </Button>
+                    <span className="viz-toolbar-divider" aria-hidden="true" />
+                  </>
+                )}
+                {active_view === "scene" && !static_chart && (
                   <Button
                     data-testid="visualize-replay-button"
                     variant="ghost"
@@ -436,6 +560,7 @@ export function TauriResultVisualizePage({
           {active_view === "scene" ? (
             <CanvasSceneViewport
               data={input}
+              chart_type={active_chart}
               editing={editing}
               replay_token={replay_token}
               on_animating_change={set_is_animating}
@@ -444,14 +569,35 @@ export function TauriResultVisualizePage({
           ) : (
             <TauriChartPreviewPage
               data={input}
+              chart_type={active_chart}
+              on_chart_type_change={controller.set_active_chart}
+              on_change_chart_config={controller.change_chart_config}
               filename={session.result?.filename}
+              disabled={loading || session.saving || export_active}
             />
           )}
 
-          {!editing && (status || error) && (
-            <div className="result-visualize-feedback">
+          {!editing && (status || error || session.save_error) && (
+            <div
+              className={`result-visualize-feedback${active_view === "preview" ? " result-visualize-feedback--preview" : ""}`}
+            >
               {status && <p role="status">{status}</p>}
               {error && <AlertBanner>错误：{error}</AlertBanner>}
+              {session.save_error && (
+                <AlertBanner>
+                  <div className="viz-save-error-banner">
+                    <span>保存失败：{session.save_error}</span>
+                    <Button
+                      variant="secondary"
+                      size="compact"
+                      disabled={session.saving || loading || export_active}
+                      onClick={save}
+                    >
+                      重试保存
+                    </Button>
+                  </div>
+                </AlertBanner>
+              )}
             </div>
           )}
         </div>
@@ -462,7 +608,7 @@ export function TauriResultVisualizePage({
   return (
     <section className="renderer-placeholder">
       <ResultLoadPanel
-        description="选择 GSR 文件并完成分析后，即可查看 CDF 曲线、核心统计量和达成路径分布。"
+        description="选择 GSR 文件并完成分析后，即可查看核心指标总览、累计分布、概率分布与条件达成率。"
         loading={loading}
         error={error}
         status={status}

@@ -93,6 +93,21 @@
     background: var(--workbench-hover);
   }
 
+  .export-format-option--disabled {
+    background: var(--workbench-disabled-bg);
+    border-color: var(--workbench-disabled-border);
+    color: var(--workbench-disabled-text);
+    cursor: not-allowed;
+  }
+
+  .export-format-option--disabled:hover {
+    background: var(--workbench-disabled-bg);
+  }
+
+  .export-format-option--disabled small {
+    color: var(--workbench-disabled-text);
+  }
+
   .export-format-option:has(input:checked) {
     background: var(--workbench-selected-bg);
     border-color: var(--workbench-primary);

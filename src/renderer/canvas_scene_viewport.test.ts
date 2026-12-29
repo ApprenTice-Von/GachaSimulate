@@ -11,14 +11,30 @@ import {
   type CurveViewModel,
 } from "../visualize/data/curve_model";
 import type { Analysis } from "../visualize/types/analysis";
-import type { DisplayConfig } from "../visualize/types/display_config";
 import {
-  CDF_CHART_SIZE,
+  clone_display_config,
+  create_default_display_config,
+  type ChartType,
+  type DisplayConfig,
+} from "../visualize/types/display_config";
+import {
+  get_chart_preview_size,
   type Canvas2DContext,
   type EditableFieldRectMap,
 } from "../visualize/canvas";
+import { extract_display_fields } from "../shared/result_editor";
+import type { ResultCandidateSession } from "../shared/tauri_desktop_contract";
 import { CanvasChartPreview } from "./components/CanvasChartPreview";
 import { CanvasSceneViewport } from "./components/CanvasSceneViewport";
+import { TauriResultVisualizePage } from "./pages/TauriResultVisualizePage";
+import { TauriResultSessionController } from "./tauri_result_session_controller";
+
+const ALL_CHART_TYPES: readonly ChartType[] = [
+  "summary",
+  "cdf",
+  "pmf",
+  "hazard",
+];
 
 interface CanvasDrawRecord {
   readonly width: number;
@@ -258,12 +274,11 @@ function create_fake_canvas_ctx(
     },
     strokeRect() {},
     clearRect(x, y, w, h) {
-      if (
-        x === 0 &&
-        y === 0 &&
-        w === CDF_CHART_SIZE.width &&
-        h === CDF_CHART_SIZE.height
-      ) {
+      const matches_preview = ALL_CHART_TYPES.some((chart) => {
+        const size = get_chart_preview_size(chart);
+        return w === size.width && h === size.height;
+      });
+      if (x === 0 && y === 0 && matches_preview) {
         const size = get_size();
         current_draw = {
           width: size.width,
@@ -360,11 +375,45 @@ class FakeDocument {
   removeEventListener(): void {}
 }
 
-function make_model(overrides: Partial<DisplayConfig> = {}): CurveViewModel {
-  return build_curve_view_model(example_analysis as Analysis, {
-    ...(example_display as DisplayConfig),
-    ...overrides,
-  });
+function make_model(
+  overrides: Partial<Omit<DisplayConfig, "charts">> & {
+    note?: string;
+    chart_notes?: Partial<Record<ChartType, string>>;
+  } = {},
+): CurveViewModel {
+  const base = clone_display_config(example_display as DisplayConfig);
+  const { note, chart_notes, ...top_overrides } = overrides;
+  const display: DisplayConfig = {
+    ...base,
+    ...top_overrides,
+    charts: {
+      summary: {
+        ...base.charts.summary,
+        ...(note !== undefined ? { note } : {}),
+        ...(chart_notes?.summary !== undefined
+          ? { note: chart_notes.summary }
+          : {}),
+      },
+      cdf: {
+        ...base.charts.cdf,
+        ...(note !== undefined ? { note } : {}),
+        ...(chart_notes?.cdf !== undefined ? { note: chart_notes.cdf } : {}),
+      },
+      pmf: {
+        ...base.charts.pmf,
+        ...(note !== undefined ? { note } : {}),
+        ...(chart_notes?.pmf !== undefined ? { note: chart_notes.pmf } : {}),
+      },
+      hazard: {
+        ...base.charts.hazard,
+        ...(note !== undefined ? { note } : {}),
+        ...(chart_notes?.hazard !== undefined
+          ? { note: chart_notes.hazard }
+          : {}),
+      },
+    },
+  };
+  return build_curve_view_model(example_analysis as Analysis, display);
 }
 
 function setup_viewport_env(options: { reduced_motion?: boolean } = {}) {
@@ -378,6 +427,11 @@ function setup_viewport_env(options: { reduced_motion?: boolean } = {}) {
   const fonts_ready_promise = new Promise<void>((resolve) => {
     resolve_fonts = resolve;
   });
+
+  const window_listeners = new Map<
+    string,
+    Set<(event: Record<string, unknown>) => void>
+  >();
 
   const win: Record<string, unknown> = {
     devicePixelRatio: 1,
@@ -397,8 +451,23 @@ function setup_viewport_env(options: { reduced_motion?: boolean } = {}) {
     cancelAnimationFrame: (id: number) => {
       pending_rafs.delete(id);
     },
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (
+      type: string,
+      fn: (event: Record<string, unknown>) => void,
+    ) => {
+      let set = window_listeners.get(type);
+      if (!set) {
+        set = new Set();
+        window_listeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener: (
+      type: string,
+      fn: (event: Record<string, unknown>) => void,
+    ) => {
+      window_listeners.get(type)?.delete(fn);
+    },
   };
 
   const doc = new FakeDocument(win, draws, fonts_ready_promise);
@@ -487,6 +556,28 @@ function setup_viewport_env(options: { reduced_motion?: boolean } = {}) {
     }
   };
 
+  const dispatch_window_keydown = async (event: {
+    key: string;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+  }) => {
+    let prevented = false;
+    const payload = {
+      key: event.key,
+      ctrlKey: Boolean(event.ctrlKey),
+      metaKey: Boolean(event.metaKey),
+      preventDefault() {
+        prevented = true;
+      },
+    };
+    await act(async () => {
+      for (const listener of [...(window_listeners.get("keydown") ?? [])]) {
+        listener(payload);
+      }
+    });
+    return prevented;
+  };
+
   return {
     root,
     container,
@@ -498,6 +589,7 @@ function setup_viewport_env(options: { reduced_motion?: boolean } = {}) {
     step_raf,
     trigger_resize,
     finish_fonts,
+    dispatch_window_keydown,
     cleanup,
   };
 }
@@ -512,6 +604,7 @@ test("after replay completes, scale/resize changes redraw terminal frame without
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model,
+          chart_type: "cdf",
           editing: false,
           replay_token: 0,
           on_animating_change: (flag) => animating_history.push(flag),
@@ -531,6 +624,7 @@ test("after replay completes, scale/resize changes redraw terminal frame without
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model,
+          chart_type: "cdf",
           editing: false,
           replay_token: 1,
           on_animating_change: (flag) => animating_history.push(flag),
@@ -572,6 +666,7 @@ test("after replay completes, scale/resize changes redraw terminal frame without
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model,
+          chart_type: "cdf",
           editing: true,
           replay_token: 1,
           on_animating_change: (flag) => animating_history.push(flag),
@@ -582,6 +677,7 @@ test("after replay completes, scale/resize changes redraw terminal frame without
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model,
+          chart_type: "cdf",
           editing: false,
           replay_token: 1,
           on_animating_change: (flag) => animating_history.push(flag),
@@ -606,6 +702,7 @@ test("in edit mode, a single edit triggers exactly one redraw and preserves edit
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model_initial,
+          chart_type: "summary",
           editing: true,
           render_field_overlay: (rects) => {
             seen_rects.push(rects);
@@ -636,6 +733,7 @@ test("in edit mode, a single edit triggers exactly one redraw and preserves edit
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model_edited,
+          chart_type: "summary",
           editing: true,
           render_field_overlay: (rects) => {
             seen_rects.push(rects);
@@ -659,6 +757,7 @@ test("in edit mode, a single edit triggers exactly one redraw and preserves edit
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model_wide_name,
+          chart_type: "summary",
           editing: true,
           render_field_overlay: (rects) => {
             seen_rects.push(rects);
@@ -671,8 +770,8 @@ test("in edit mode, a single edit triggers exactly one redraw and preserves edit
     assert.equal(env.draws.length, draws_before_wide + 1);
     assert.notEqual(seen_rects.at(-1), first_rects);
     assert.ok(
-      seen_rects.at(-1)!.result_item_name.width >
-        first_rects.result_item_name.width,
+      seen_rects.at(-1)!.result_item_name!.width >
+        first_rects.result_item_name!.width,
     );
 
     // Font readiness in edit mode triggers exactly one redraw
@@ -686,6 +785,7 @@ test("in edit mode, a single edit triggers exactly one redraw and preserves edit
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model_wide_name,
+          chart_type: "summary",
           editing: false,
         }),
       );
@@ -706,6 +806,7 @@ test("prefers_reduced_motion stays idle across mount, fonts_ready, and replay_to
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model,
+          chart_type: "cdf",
           editing: false,
           replay_token: 0,
         }),
@@ -727,6 +828,7 @@ test("prefers_reduced_motion stays idle across mount, fonts_ready, and replay_to
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model,
+          chart_type: "cdf",
           editing: false,
           replay_token: 1,
         }),
@@ -747,6 +849,7 @@ test("mid-animation resize and fonts_ready keep RAF timeline running without res
       env.root.render(
         createElement(CanvasSceneViewport, {
           data: model,
+          chart_type: "cdf",
           editing: false,
           replay_token: 0,
         }),
@@ -778,31 +881,504 @@ test("mid-animation resize and fonts_ready keep RAF timeline running without res
   }
 });
 
-test("CanvasChartPreview uses shared fitted canvas scaling for resize and font readiness", async () => {
+test("static summary skips RAF, chart_type switches manage RAF cleanly, and hazard partial EditableFieldRectMap never crashes", async () => {
+  const env = setup_viewport_env();
+  try {
+    const model = make_model({
+      chart_notes: {
+        summary: "总览说明",
+        cdf: "CDF说明",
+        pmf: "PMF说明",
+        hazard: "Hazard说明",
+      },
+    });
+    const animating_history: boolean[] = [];
+
+    // 1. Default summary starts idle with zero RAF scheduled and ignores replay_token
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: model,
+          chart_type: "summary",
+          editing: false,
+          replay_token: 0,
+          on_animating_change: (flag) => animating_history.push(flag),
+        }),
+      );
+    });
+    const root_el = env.container.findByTestId("visualize-root");
+    assert.equal(env.raf_scheduled_total, 0);
+    assert.equal(env.pending_rafs.size, 0);
+    assert.equal(root_el?.getAttribute("data-animation-state"), "idle");
+    assert.equal(animating_history.at(-1), false);
+    assert.ok(env.draws.at(-1)!.texts.includes("总览说明"));
+
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: model,
+          chart_type: "summary",
+          editing: false,
+          replay_token: 1,
+          on_animating_change: (flag) => animating_history.push(flag),
+        }),
+      );
+    });
+    assert.equal(env.raf_scheduled_total, 0);
+
+    // 2. Switching summary -> cdf plays animation cleanly from 0ms
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: model,
+          chart_type: "cdf",
+          editing: false,
+          replay_token: 1,
+          on_animating_change: (flag) => animating_history.push(flag),
+        }),
+      );
+    });
+    assert.equal(env.pending_rafs.size, 1);
+    assert.equal(root_el?.getAttribute("data-animation-state"), "playing");
+    await env.step_raf(200);
+    assert.equal(env.pending_rafs.size, 1);
+
+    // 3. Switching mid-animation cdf -> summary cancels RAF immediately and settles to idle
+    const draws_before_summary = env.draws.length;
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: model,
+          chart_type: "summary",
+          editing: false,
+          replay_token: 1,
+          on_animating_change: (flag) => animating_history.push(flag),
+        }),
+      );
+    });
+    assert.equal(env.pending_rafs.size, 0);
+    assert.equal(root_el?.getAttribute("data-animation-state"), "idle");
+    assert.equal(animating_history.at(-1), false);
+    assert.ok(env.draws.length > draws_before_summary);
+    assert.ok(env.draws.at(-1)!.texts.includes("总览说明"));
+
+    // 4. Switching summary -> pmf plays animation and does NOT restart on resize/data change after completion
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: model,
+          chart_type: "pmf",
+          editing: false,
+          replay_token: 1,
+          on_animating_change: (flag) => animating_history.push(flag),
+        }),
+      );
+    });
+    assert.equal(env.pending_rafs.size, 1);
+    await env.step_raf(500);
+    await env.step_raf(500 + ANIMATION_TOTAL_MS);
+    assert.equal(env.pending_rafs.size, 0);
+    assert.equal(root_el?.getAttribute("data-animation-state"), "idle");
+
+    const rafs_after_pmf = env.raf_scheduled_total;
+    await env.trigger_resize(1280, 720);
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: make_model({ title: "PMF更新标题" }),
+          chart_type: "pmf",
+          editing: false,
+          replay_token: 1,
+          on_animating_change: (flag) => animating_history.push(flag),
+        }),
+      );
+    });
+    assert.equal(env.raf_scheduled_total, rafs_after_pmf);
+
+    // 5. Partial EditableFieldRectMap on hazard omits result_item_unit cleanly without crashing
+    const seen_hazard_rects: EditableFieldRectMap[] = [];
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: model,
+          chart_type: "hazard",
+          editing: true,
+          render_field_overlay: (rects) => {
+            seen_hazard_rects.push(rects);
+            return null;
+          },
+        }),
+      );
+    });
+    assert.ok(seen_hazard_rects.length >= 1);
+    const first_hazard_rects = seen_hazard_rects.at(-1)!;
+    assert.equal(first_hazard_rects.result_item_unit, undefined);
+    assert.ok(first_hazard_rects.title);
+    assert.ok(first_hazard_rects.note);
+
+    // Unchanged hazard edit preserves rect object reference safely via guarded equality
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: make_model({ title: "Hazard更新标题" }),
+          chart_type: "hazard",
+          editing: true,
+          render_field_overlay: (rects) => {
+            seen_hazard_rects.push(rects);
+            return null;
+          },
+        }),
+      );
+    });
+    assert.equal(seen_hazard_rects.at(-1), first_hazard_rects);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("CanvasChartPreview uses shared fitted canvas scaling for resize, font readiness, and chart_type changes", async () => {
   const env = setup_viewport_env();
   try {
     const model = make_model({ title: "预览测试" });
 
     await act(async () => {
-      env.root.render(createElement(CanvasChartPreview, { data: model }));
+      env.root.render(
+        createElement(CanvasChartPreview, { data: model, chart_type: "cdf" }),
+      );
     });
 
     const preview_root = env.container.findByTestId("result-cdf-preview");
     const preview_canvas = env.container.findByTestId("cdf-preview-canvas");
     assert.ok(preview_root);
     assert.ok(preview_canvas);
+    assert.equal(preview_canvas.getAttribute("data-chart-type"), "cdf");
     assert.ok(env.draws.length >= 1);
-    assert.equal(env.draws.at(-1)!.width, 960);
-    assert.equal(env.draws.at(-1)!.height, 480);
+    const cdf_size = get_chart_preview_size("cdf");
+    const expected_init_scale = Math.min(
+      960 / cdf_size.width,
+      540 / cdf_size.height,
+      1,
+    );
+    assert.equal(
+      env.draws.at(-1)!.width,
+      Math.round(cdf_size.width * expected_init_scale),
+    );
+    assert.equal(
+      env.draws.at(-1)!.height,
+      Math.round(cdf_size.height * expected_init_scale),
+    );
 
     const draws_before_resize = env.draws.length;
     await env.trigger_resize(1400, 700);
     assert.equal(env.draws.length, draws_before_resize + 1);
-    assert.equal(env.draws.at(-1)!.width, 1400);
-    assert.equal(env.draws.at(-1)!.height, 700);
+    const expected_resized_scale = Math.min(
+      1400 / cdf_size.width,
+      700 / cdf_size.height,
+      1,
+    );
+    assert.equal(
+      env.draws.at(-1)!.width,
+      Math.round(cdf_size.width * expected_resized_scale),
+    );
+    assert.equal(
+      env.draws.at(-1)!.height,
+      Math.round(cdf_size.height * expected_resized_scale),
+    );
 
     await env.finish_fonts();
     assert.equal(env.draws.length, draws_before_resize + 2);
+
+    // Switching chart_type updates data-chart-type and triggers redraw
+    const draws_before_switch = env.draws.length;
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasChartPreview, { data: model, chart_type: "pmf" }),
+      );
+    });
+    assert.equal(preview_canvas.getAttribute("data-chart-type"), "pmf");
+    assert.equal(env.draws.length, draws_before_switch + 1);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+function get_react_props(el: FakeElement): Record<string, unknown> {
+  const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+  if (!key) throw new Error(`Missing React props on <${el.tagName}>`);
+  return (el as unknown as Record<string, Record<string, unknown>>)[key];
+}
+
+test("TauriResultVisualizePage coordinates chart switching, partial hazard edit overlay, preview param guard, non-edit Save/Discard, and Ctrl+S", async () => {
+  const env = setup_viewport_env({ reduced_motion: true });
+  try {
+    const initial_display = create_default_display_config("抽数");
+    const candidate: ResultCandidateSession = {
+      sessionId: "sess-ui",
+      filename: "ui-test.gsr",
+      fields: extract_display_fields(initial_display),
+      analysis: example_analysis as Analysis,
+      display: initial_display,
+    };
+
+    let save_should_fail = false;
+    let save_calls = 0;
+
+    const controller = new TauriResultSessionController({
+      selectGsrResult: async () => candidate,
+      openSimulationResult: async () => candidate,
+      confirmResultSession: async () => ({
+        confirmed: true,
+        activeSessionId: candidate.sessionId,
+      }),
+      saveResultFields: async (req) => {
+        save_calls += 1;
+        if (save_should_fail) {
+          throw new Error("disk read-only");
+        }
+        return {
+          sessionId: req.sessionId,
+          display: {
+            display_version: 3,
+            ...req.fields,
+          },
+        };
+      },
+    });
+    assert.equal(await controller.select_result(), true);
+
+    let export_active = false;
+    const render_page = async () => {
+      await act(async () => {
+        env.root.render(
+          createElement(TauriResultVisualizePage, {
+            controller,
+            session: controller.get_snapshot(),
+            on_select_result: controller.select_result,
+            export_active,
+            on_export: () => {},
+          }),
+        );
+      });
+    };
+
+    await render_page();
+
+    // 1. Default summary hides replay button and selects summary button
+    assert.equal(
+      env.container
+        .findByTestId("visualize-chart-summary")
+        ?.getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(env.container.findByTestId("visualize-replay-button"), null);
+
+    // 1b. Focus result_item_unit on summary edit mode, exit via Escape (clean), then verify save_error anchors safely on hazard where result_item_unit is absent
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-edit-button")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    await act(async () => {
+      (
+        get_react_props(
+          env.container.findByTestId("visualize-field-result-item-unit")!,
+        ).onFocus as () => void
+      )();
+    });
+    await env.dispatch_window_keydown({ key: "Escape" });
+    await render_page();
+    assert.equal(env.container.findByTestId("visualize-field-title"), null);
+
+    // 2. Switching to hazard and entering edit mode renders only 5 fields (omits result_item_unit)
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-chart-hazard")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.ok(env.container.findByTestId("visualize-replay-button"));
+
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-edit-button")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+
+    // Chart switcher disabled in edit mode; hazard omits result_item_unit
+    assert.equal(
+      get_react_props(env.container.findByTestId("visualize-chart-cdf")!)
+        .disabled,
+      true,
+    );
+    assert.ok(env.container.findByTestId("visualize-field-title"));
+    assert.ok(env.container.findByTestId("visualize-field-note"));
+    assert.equal(
+      env.container.findByTestId("visualize-field-result-item-unit"),
+      null,
+    );
+
+    // Save error while last_field was previously "result_item_unit" still anchors visibly on a present field
+    save_should_fail = true;
+    controller.change_chart_note("hazard", "触发锚点回退错误");
+    await render_page();
+    await act(async () => {
+      (
+        get_react_props(
+          env.container.findByTestId("visualize-save-edit-button")!,
+        ).onClick as () => void
+      )();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await render_page();
+    assert.match(env.container.textContent, /保存失败：disk read-only/);
+    save_should_fail = false;
+
+    // Editing note in hazard edit mode updates draft.charts.hazard.note only
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-field-note")!)
+          .onChange as (e: { currentTarget: { value: string } }) => void
+      )({ currentTarget: { value: "条件达成率专属说明" } });
+    });
+    await render_page();
+    assert.equal(
+      controller.get_snapshot().draft?.charts.hazard.note,
+      "条件达成率专属说明",
+    );
+    assert.equal(controller.get_snapshot().draft?.charts.cdf.note, "");
+
+    // Discard exits edit mode cleanly
+    await act(async () => {
+      (
+        get_react_props(
+          env.container.findByTestId("visualize-discard-edit-button")!,
+        ).onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.equal(env.container.findByTestId("visualize-field-title"), null);
+
+    // 3. Switch to Chart Preview -> PMF -> invalid custom bin_width is guarded; valid param shows non-edit toolbar Save/Discard
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-view-preview")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.ok(env.container.findByTestId("chart-preview-page"));
+
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("preview-chart-pmf")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.equal(controller.get_snapshot().active_chart, "pmf");
+
+    // Invalid custom bin_width ("0") shows inline error and NEVER mutates draft
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("preview-pmf-bin-input")!)
+          .onChange as (e: { currentTarget: { value: string } }) => void
+      )({ currentTarget: { value: "0" } });
+    });
+    await render_page();
+    assert.ok(env.container.findByTestId("preview-pmf-bin-error"));
+    assert.equal(controller.get_snapshot().draft?.charts.pmf.bin_width, null);
+    assert.equal(
+      env.container.findByTestId("visualize-save-edit-button"),
+      null,
+    );
+
+    // Valid custom bin_width ("8") commits to draft and exposes non-edit Save + Discard in toolbar
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("preview-pmf-bin-input")!)
+          .onChange as (e: { currentTarget: { value: string } }) => void
+      )({ currentTarget: { value: "8" } });
+    });
+    await render_page();
+    assert.equal(env.container.findByTestId("preview-pmf-bin-error"), null);
+    assert.equal(controller.get_snapshot().draft?.charts.pmf.bin_width, 8);
+    assert.ok(env.container.findByTestId("visualize-save-edit-button"));
+    assert.ok(env.container.findByTestId("visualize-discard-edit-button"));
+    assert.match(env.container.textContent, /1 处未保存/);
+
+    // Escape outside edit_mode does NOT discard or hijack view
+    const esc_prevented = await env.dispatch_window_keydown({ key: "Escape" });
+    assert.equal(esc_prevented, false);
+    assert.equal(controller.get_snapshot().draft?.charts.pmf.bin_width, 8);
+    assert.ok(env.container.findByTestId("chart-preview-page"));
+
+    // Switching back to Full Scene renders shared session.preview live (with unsaved PMF param)
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-view-scene")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.ok(env.container.findByTestId("visualize-root"));
+    assert.equal(controller.get_snapshot().preview?.charts.pmf.bin_width, 8);
+    assert.equal(controller.get_snapshot().model?.charts.pmf.bin_width, null);
+
+    // Switch back to Chart Preview for save-error decoupling check
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-view-preview")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+
+    // 4. Save error while in Chart Preview does NOT yank user into Full Scene text-edit mode!
+    save_should_fail = true;
+    await act(async () => {
+      (
+        get_react_props(
+          env.container.findByTestId("visualize-save-edit-button")!,
+        ).onClick as () => void
+      )();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await render_page();
+    assert.equal(controller.get_snapshot().save_error, "disk read-only");
+    assert.ok(env.container.findByTestId("chart-preview-page"));
+    assert.equal(env.container.findByTestId("visualize-field-title"), null);
+    assert.match(env.container.textContent, /disk read-only/);
+
+    // 5. Ctrl+S is ignored while export_active is true, and saves when export_active is false!
+    save_should_fail = false;
+    export_active = true;
+    await render_page();
+    const calls_before_blocked_ctrl_s = save_calls;
+    await env.dispatch_window_keydown({ key: "s", ctrlKey: true });
+    assert.equal(save_calls, calls_before_blocked_ctrl_s);
+
+    export_active = false;
+    await render_page();
+    await env.dispatch_window_keydown({ key: "s", ctrlKey: true });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await render_page();
+    assert.equal(save_calls, calls_before_blocked_ctrl_s + 1);
+    assert.equal(controller.get_snapshot().save_error, null);
+    assert.equal(controller.get_snapshot().model?.charts.pmf.bin_width, 8);
+    assert.equal(
+      env.container.findByTestId("visualize-save-edit-button"),
+      null,
+    );
   } finally {
     await env.cleanup();
   }

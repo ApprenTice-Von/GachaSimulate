@@ -8,10 +8,14 @@ import {
 } from "react";
 import { ANIMATION_TOTAL_MS } from "../../visualize/animation/timeline";
 import {
+  is_static_chart,
   render_visualize_scene,
   type EditableFieldRectMap,
 } from "../../visualize/canvas";
-import type { DisplayField } from "../../visualize/types/display_config";
+import type {
+  ChartType,
+  DisplayField,
+} from "../../visualize/types/display_config";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../../visualize/constants";
 import type { CurveViewModel } from "../../visualize/data/curve_model";
 import { useFittedCanvasScale } from "../hooks/useFittedCanvasScale";
@@ -38,6 +42,8 @@ function editable_field_rects_equal(
   for (const key of EDITABLE_FIELD_KEYS) {
     const a = prev[key];
     const b = next[key];
+    if (a === b) continue;
+    if (!a || !b) return false;
     if (
       a.field !== b.field ||
       a.x !== b.x ||
@@ -59,6 +65,7 @@ function editable_field_rects_equal(
 
 export interface CanvasSceneViewportProps {
   readonly data: CurveViewModel;
+  readonly chart_type?: ChartType;
   readonly editing: boolean;
   readonly replay_token?: number;
   readonly on_animating_change?: (animating: boolean) => void;
@@ -83,6 +90,7 @@ function prefers_reduced_motion(): boolean {
  */
 export function CanvasSceneViewport({
   data,
+  chart_type = "summary",
   editing,
   replay_token = 0,
   on_animating_change,
@@ -101,16 +109,24 @@ export function CanvasSceneViewport({
     design_height: CANVAS_HEIGHT,
     initial_scale: 0.25,
   });
+  const static_chart = is_static_chart(chart_type);
   const last_replay_token_ref = useRef(replay_token);
-  const [editable_rects, set_editable_rects] =
-    useState<EditableFieldRectMap | null>(null);
+  const prev_chart_type_ref = useRef<ChartType>(chart_type);
+  const [editable_state, set_editable_state] = useState<{
+    readonly chart_type: ChartType;
+    readonly rects: EditableFieldRectMap;
+  } | null>(null);
   const [replay_nonce, set_replay_nonce] = useState(0);
   const [is_animating, set_is_animating] = useState(
-    () => !editing && !prefers_reduced_motion(),
+    () => !static_chart && !editing && !prefers_reduced_motion(),
   );
-  const animating_ref = useRef(!editing && !prefers_reduced_motion());
+  const animating_ref = useRef(
+    !static_chart && !editing && !prefers_reduced_motion(),
+  );
   const elapsed_ref = useRef<number>(
-    editing || prefers_reduced_motion() ? ANIMATION_TOTAL_MS : 0,
+    static_chart || editing || prefers_reduced_motion()
+      ? ANIMATION_TOTAL_MS
+      : 0,
   );
 
   const draw_frame = useCallback(
@@ -119,19 +135,25 @@ export function CanvasSceneViewport({
       if (!surface) return;
 
       const result = render_visualize_scene(surface.ctx, data, {
+        chart_type,
         elapsed_ms,
         hidden_fields: editing ? ALL_EDITABLE_FIELDS : undefined,
         scale: surface.render_scale,
         include_editable_rects: editing,
+        reserve_note_slot: editing,
       });
       if (editing && result.editable_rects) {
         const next_rects = result.editable_rects;
-        set_editable_rects((prev) =>
-          editable_field_rects_equal(prev, next_rects) ? prev : next_rects,
+        set_editable_state((prev) =>
+          prev &&
+          prev.chart_type === chart_type &&
+          editable_field_rects_equal(prev.rects, next_rects)
+            ? prev
+            : { chart_type, rects: next_rects },
         );
       }
     },
-    [data, editing, prepare_canvas_context],
+    [chart_type, data, editing, prepare_canvas_context],
   );
 
   const draw_frame_ref = useRef(draw_frame);
@@ -139,14 +161,21 @@ export function CanvasSceneViewport({
     draw_frame_ref.current = draw_frame;
   }, [draw_frame]);
 
-  // Drive interactive animation lifecycle; depends ONLY on [editing, replay_nonce].
+  // Drive interactive animation lifecycle; depends ONLY on [chart_type, editing, replay_nonce].
   // Static and edit-mode terminal redraws are owned exclusively by the effect below.
   useEffect(() => {
-    if (editing || prefers_reduced_motion()) {
+    const chart_changed = prev_chart_type_ref.current !== chart_type;
+    prev_chart_type_ref.current = chart_type;
+
+    if (static_chart || editing || prefers_reduced_motion()) {
       elapsed_ref.current = ANIMATION_TOTAL_MS;
       animating_ref.current = false;
       set_is_animating(false);
       return;
+    }
+
+    if (chart_changed) {
+      elapsed_ref.current = 0;
     }
 
     if (elapsed_ref.current >= ANIMATION_TOTAL_MS) {
@@ -179,21 +208,21 @@ export function CanvasSceneViewport({
       animating_ref.current = false;
       if (raf_id) window.cancelAnimationFrame(raf_id);
     };
-  }, [editing, replay_nonce]);
+  }, [chart_type, editing, replay_nonce, static_chart]);
 
-  // Exclusively handle non-animating draws (edit mode, reduced-motion, completed state,
-  // resize, data changes, font readiness, and entering/exiting edit mode).
+  // Exclusively handle non-animating draws (static chart, edit mode, reduced-motion,
+  // completed state, resize, data changes, font readiness, and entering/exiting edit mode).
   useEffect(() => {
     if (!is_animating && !animating_ref.current) {
       draw_frame_ref.current(elapsed_ref.current);
     }
-  }, [data, editing, scale, fonts_ready, is_animating]);
+  }, [chart_type, data, editing, scale, fonts_ready, is_animating]);
 
   const replay = useCallback(() => {
-    if (editing || prefers_reduced_motion()) return;
+    if (static_chart || editing || prefers_reduced_motion()) return;
     elapsed_ref.current = 0;
     set_replay_nonce((n) => n + 1);
-  }, [editing]);
+  }, [editing, static_chart]);
 
   useEffect(() => {
     if (replay_token !== last_replay_token_ref.current) {
@@ -205,6 +234,11 @@ export function CanvasSceneViewport({
   useEffect(() => {
     on_animating_change?.(is_animating);
   }, [is_animating, on_animating_change]);
+
+  const active_editable_rects =
+    editing && editable_state?.chart_type === chart_type
+      ? editable_state.rects
+      : null;
 
   return (
     <div
@@ -226,6 +260,7 @@ export function CanvasSceneViewport({
         <canvas
           ref={canvas_ref}
           data-testid="visualize-canvas"
+          data-chart-type={chart_type}
           aria-label={data.title || "模拟结果分布画布"}
           style={{
             width: display_width,
@@ -233,7 +268,7 @@ export function CanvasSceneViewport({
             display: "block",
           }}
         />
-        {editing && editable_rects && render_field_overlay && (
+        {active_editable_rects && render_field_overlay && (
           <div
             style={{
               position: "absolute",
@@ -241,7 +276,7 @@ export function CanvasSceneViewport({
               pointerEvents: "none",
             }}
           >
-            {render_field_overlay(editable_rects, scale)}
+            {render_field_overlay(active_editable_rects, scale)}
           </div>
         )}
       </div>

@@ -1,4 +1,5 @@
 import { FileImage, Film, X } from "lucide-react";
+import { is_static_chart } from "../visualize/canvas";
 import { Button } from "./components/Button";
 import { Field } from "./components/Field";
 import { WorkbenchIcon } from "./components/WorkbenchIcon";
@@ -92,7 +93,8 @@ function ExportEditor({
   flow: Extract<ExportFlow, { phase: "editing" }>;
   actions: ExportDialogActions;
 }) {
-  const { base_name, formats, validation_error } = state;
+  const { base_name, chart_type, formats, validation_error } = state;
+  const static_chart = is_static_chart(chart_type);
   const { editing_focus } = flow;
   const { set_base_name, toggle_format, cancel_or_return, start_export } =
     actions;
@@ -115,17 +117,22 @@ function ExportEditor({
       </header>
       <fieldset className="export-format-options">
         <legend>选择格式</legend>
-        <label className="export-format-option">
+        <label
+          className={`export-format-option${static_chart ? " export-format-option--disabled" : ""}`}
+        >
           <input
             data-testid="export-format-mp4"
             checked={formats.includes("mp4")}
+            disabled={static_chart}
             type="checkbox"
             onChange={() => toggle_format("mp4")}
           />
           <WorkbenchIcon icon={Film} aria-hidden="true" size={17} />
           <span className="export-format-copy">
             <strong>MP4 动画</strong>
-            <small>4K · 60 FPS · H.264</small>
+            <small>
+              {static_chart ? "静态图表仅支持 PNG 静帧" : "4K · 60 FPS · H.264"}
+            </small>
           </span>
         </label>
         <label className="export-format-option">
@@ -138,7 +145,9 @@ function ExportEditor({
           <WorkbenchIcon icon={FileImage} aria-hidden="true" size={17} />
           <span className="export-format-copy">
             <strong>PNG 静帧</strong>
-            <small>3840×2160 · 动画终态</small>
+            <small>
+              {static_chart ? "3840×2160 · 静态画面" : "3840×2160 · 动画终态"}
+            </small>
           </span>
         </label>
       </fieldset>
@@ -335,7 +344,12 @@ export function ExportDialogContent({
             )}
             {formats.includes("png") && (
               <span className="export-png-status">
-                PNG：{flow.png_written ? "静帧已写入" : "等待动画完成帧"}
+                PNG：
+                {flow.png_written
+                  ? "静帧已写入"
+                  : is_static_chart(state.chart_type)
+                    ? "等待静帧写入"
+                    : "等待动画完成帧"}
               </span>
             )}
           </>
