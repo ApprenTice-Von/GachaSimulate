@@ -13,18 +13,13 @@ import {
 } from "../data/curve_model";
 import { validate_display_config } from "../data/validate_display_config";
 import type { Analysis } from "../types/analysis";
-import type { DisplayConfig } from "../types/display_config";
+import {
+  create_default_display_config,
+  type DisplayConfig,
+} from "../types/display_config";
 
 function make_display(result_item_name: string): DisplayConfig {
-  return {
-    display_version: 2,
-    title: "标题待填写",
-    target: "目标待填写",
-    result_item_name,
-    note: "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",
-    subtitle: "副标题待填写",
-    result_item_unit: "",
-  };
+  return create_default_display_config(result_item_name);
 }
 
 const LARGE_TOTAL_CANDIDATE_PATH = resolve(
@@ -57,6 +52,13 @@ test("prepare_curve_data and apply_curve_display preserve exact 9007199254740993
   assert.equal(model.total_result_display, "9007199254740993 积分");
   assert.equal(model.result_item.id, analysis.result_item.id);
   assert.equal(model.result_item.name, analysis.result_item.name);
+  assert.deepEqual(model.charts, display.charts);
+  assert.notEqual(model.charts, display.charts);
+  assert.notEqual(model.charts.cdf, display.charts.cdf);
+  assert.equal(model.note, display.charts.cdf.note);
+  assert.deepEqual(model.statistic, prepared.statistic);
+  assert.equal(model.statistic.MAX.value, 4503599627370497n);
+  assert.equal(model.statistic.MEAN_LEVEL, 0.5);
 
   for (const point of model.chart_points) {
     assert.ok(Number.isFinite(point.x_ratio));
@@ -161,11 +163,14 @@ test("apply_curve_display allows temporary empty result_item_name for edit previ
     ...make_display(analysis.result_item.name),
     result_item_name: "",
   };
+  draft_display.charts.cdf.note = "草稿 CDF 说明";
 
   const preview = apply_curve_display(prepared, draft_display);
   assert.equal(preview.result_item.id, analysis.result_item.id);
   assert.equal(preview.result_item.name, "");
   assert.equal(preview.axis_title, "结束时的");
+  assert.equal(preview.note, "草稿 CDF 说明");
+  assert.equal(preview.charts.cdf.note, "草稿 CDF 说明");
 
   assert.throws(
     () => validate_display_config(draft_display),

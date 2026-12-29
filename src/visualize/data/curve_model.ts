@@ -1,7 +1,11 @@
 import { parse_canonical_u64, validate_and_parse_analysis } from "./analysis";
 import type { Analysis, TerminationReason } from "../types/analysis";
 import type { MarkerKey, MarkerWeight, StatisticKey } from "../types/cdf";
-import type { DisplayConfig } from "../types/display_config";
+import {
+  clone_chart_display_configs,
+  type ChartDisplayConfigs,
+  type DisplayConfig,
+} from "../types/display_config";
 import { CDF_MARKER_VIEW_CONFIG } from "../view/cdf_view_config";
 import {
   STATISTIC_VIEW_CONFIG,
@@ -96,6 +100,8 @@ export interface CurveViewModel {
   readonly axis_title: string;
   readonly subtitle: string;
   readonly note: string;
+  readonly charts: ChartDisplayConfigs;
+  readonly statistic: ExactStatisticValues;
   readonly x_domain_min: bigint;
   readonly x_domain_max: bigint;
   readonly chart_points: readonly ExactCDFPoint[];
@@ -237,7 +243,9 @@ export function apply_curve_display(
     result_item_unit: display.result_item_unit,
     axis_title: `结束时的${result_item.name}`,
     subtitle: display.subtitle,
-    note: display.note,
+    note: display.charts.cdf.note,
+    charts: clone_chart_display_configs(display.charts),
+    statistic: data.statistic,
     x_domain_min: data.x_domain_min,
     x_domain_max: data.x_domain_max,
     chart_points: data.chart_points,

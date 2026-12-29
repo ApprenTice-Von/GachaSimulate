@@ -1,22 +1,229 @@
+use std::fmt;
 use std::io::{self, Write};
 
 use serde::{de, Deserialize, Deserializer, Serialize};
 
-use crate::simulation::{deserialize_object_only, safe_filename};
+use crate::simulation::{deserialize_object_only, safe_filename, MAX_SAFE_JSON_INTEGER};
 use crate::{Analysis, DesktopError, DesktopErrorCode};
 
-pub const DISPLAY_CONFIG_VERSION: u32 = 2;
+pub const DISPLAY_CONFIG_VERSION: u32 = 3;
 pub const DISPLAY_CONFIG_JSON_BYTE_LIMIT: usize = 16 * 1024 * 1024;
+pub const DISPLAY_CONFIG_MAX_BIN_WIDTH: u64 = MAX_SAFE_JSON_INTEGER;
+
+pub const DEFAULT_SUMMARY_NOTE: &str = "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。";
+pub const DEFAULT_HAZARD_NOTE: &str =
+    "条件达成率表示此前未达成时在当次或当前区间达成的概率；低幸存样本尾部波动较大。";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartXRange {
+    #[default]
+    All,
+    P995,
+    P99,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CdfMarkerMode {
+    #[default]
+    All,
+    Key,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct SummaryChartDisplayConfig {
+    pub note: String,
+}
+
+impl Default for SummaryChartDisplayConfig {
+    fn default() -> Self {
+        Self {
+            note: DEFAULT_SUMMARY_NOTE.into(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SummaryChartDisplayConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case", deny_unknown_fields)]
+        struct Fields {
+            note: String,
+        }
+
+        let fields: Fields = deserialize_object_only(deserializer)?;
+        Ok(Self { note: fields.note })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct CdfChartDisplayConfig {
+    pub note: String,
+    pub x_range: ChartXRange,
+    pub markers: CdfMarkerMode,
+}
+
+impl<'de> Deserialize<'de> for CdfChartDisplayConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case", deny_unknown_fields)]
+        struct Fields {
+            note: String,
+            x_range: ChartXRange,
+            markers: CdfMarkerMode,
+        }
+
+        let fields: Fields = deserialize_object_only(deserializer)?;
+        Ok(Self {
+            note: fields.note,
+            x_range: fields.x_range,
+            markers: fields.markers,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct PmfChartDisplayConfig {
+    pub note: String,
+    pub bin_width: Option<u64>,
+    pub x_range: ChartXRange,
+    pub show_reference_lines: bool,
+}
+
+impl Default for PmfChartDisplayConfig {
+    fn default() -> Self {
+        Self {
+            note: String::new(),
+            bin_width: None,
+            x_range: ChartXRange::All,
+            show_reference_lines: true,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PmfChartDisplayConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case", deny_unknown_fields)]
+        struct Fields {
+            note: String,
+            #[serde(deserialize_with = "deserialize_optional_bin_width")]
+            bin_width: Option<u64>,
+            x_range: ChartXRange,
+            show_reference_lines: bool,
+        }
+
+        let fields: Fields = deserialize_object_only(deserializer)?;
+        Ok(Self {
+            note: fields.note,
+            bin_width: fields.bin_width,
+            x_range: fields.x_range,
+            show_reference_lines: fields.show_reference_lines,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct HazardChartDisplayConfig {
+    pub note: String,
+    pub bin_width: Option<u64>,
+    pub show_confidence_band: bool,
+    pub show_low_sample_tail: bool,
+}
+
+impl Default for HazardChartDisplayConfig {
+    fn default() -> Self {
+        Self {
+            note: DEFAULT_HAZARD_NOTE.into(),
+            bin_width: None,
+            show_confidence_band: true,
+            show_low_sample_tail: false,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for HazardChartDisplayConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case", deny_unknown_fields)]
+        struct Fields {
+            note: String,
+            #[serde(deserialize_with = "deserialize_optional_bin_width")]
+            bin_width: Option<u64>,
+            show_confidence_band: bool,
+            show_low_sample_tail: bool,
+        }
+
+        let fields: Fields = deserialize_object_only(deserializer)?;
+        Ok(Self {
+            note: fields.note,
+            bin_width: fields.bin_width,
+            show_confidence_band: fields.show_confidence_band,
+            show_low_sample_tail: fields.show_low_sample_tail,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ChartDisplayConfigs {
+    pub summary: SummaryChartDisplayConfig,
+    pub cdf: CdfChartDisplayConfig,
+    pub pmf: PmfChartDisplayConfig,
+    pub hazard: HazardChartDisplayConfig,
+}
+
+impl<'de> Deserialize<'de> for ChartDisplayConfigs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case", deny_unknown_fields)]
+        struct Fields {
+            summary: SummaryChartDisplayConfig,
+            cdf: CdfChartDisplayConfig,
+            pmf: PmfChartDisplayConfig,
+            hazard: HazardChartDisplayConfig,
+        }
+
+        let fields: Fields = deserialize_object_only(deserializer)?;
+        Ok(Self {
+            summary: fields.summary,
+            cdf: fields.cdf,
+            pmf: fields.pmf,
+            hazard: fields.hazard,
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub struct DisplayFields {
     pub title: String,
+    pub subtitle: String,
     pub target: String,
     pub result_item_name: String,
-    pub note: String,
-    pub subtitle: String,
     pub result_item_unit: String,
+    pub charts: ChartDisplayConfigs,
 }
 
 impl<'de> Deserialize<'de> for DisplayFields {
@@ -28,37 +235,67 @@ impl<'de> Deserialize<'de> for DisplayFields {
         #[serde(rename_all = "snake_case", deny_unknown_fields)]
         struct Fields {
             title: String,
+            subtitle: String,
             target: String,
             result_item_name: String,
-            note: String,
-            subtitle: String,
             result_item_unit: String,
+            charts: ChartDisplayConfigs,
         }
 
         let fields: Fields = deserialize_object_only(deserializer)?;
         Ok(Self {
             title: fields.title,
+            subtitle: fields.subtitle,
             target: fields.target,
             result_item_name: fields.result_item_name,
-            note: fields.note,
-            subtitle: fields.subtitle,
             result_item_unit: fields.result_item_unit,
+            charts: fields.charts,
         })
     }
 }
 
 /// Uses the published DisplayConfig sidecar field names on disk and over IPC.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub struct DisplayConfig {
-    #[serde(deserialize_with = "deserialize_version")]
     pub display_version: u32,
     pub title: String,
+    pub subtitle: String,
     pub target: String,
     pub result_item_name: String,
-    pub note: String,
-    pub subtitle: String,
     pub result_item_unit: String,
+    pub charts: ChartDisplayConfigs,
+}
+
+impl<'de> Deserialize<'de> for DisplayConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case", deny_unknown_fields)]
+        struct Fields {
+            #[serde(deserialize_with = "deserialize_version")]
+            display_version: u32,
+            title: String,
+            subtitle: String,
+            target: String,
+            result_item_name: String,
+            result_item_unit: String,
+            charts: ChartDisplayConfigs,
+        }
+
+        let fields: Fields = deserialize_object_only(deserializer)?;
+        Ok(Self {
+            display_version: fields.display_version,
+            title: fields.title,
+            subtitle: fields.subtitle,
+            target: fields.target,
+            result_item_name: fields.result_item_name,
+            result_item_unit: fields.result_item_unit,
+            charts: fields.charts,
+        })
+    }
 }
 
 impl DisplayConfig {
@@ -66,11 +303,11 @@ impl DisplayConfig {
         Self {
             display_version: DISPLAY_CONFIG_VERSION,
             title: "标题待填写".into(),
+            subtitle: "副标题待填写".into(),
             target: "目标待填写".into(),
             result_item_name: result_item_name.into(),
-            note: "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。".into(),
-            subtitle: "副标题待填写".into(),
             result_item_unit: String::new(),
+            charts: ChartDisplayConfigs::default(),
         }
     }
 
@@ -78,22 +315,22 @@ impl DisplayConfig {
         Self {
             display_version: DISPLAY_CONFIG_VERSION,
             title: fields.title,
+            subtitle: fields.subtitle,
             target: fields.target,
             result_item_name: fields.result_item_name,
-            note: fields.note,
-            subtitle: fields.subtitle,
             result_item_unit: fields.result_item_unit,
+            charts: fields.charts,
         }
     }
 
     pub fn fields(&self) -> DisplayFields {
         DisplayFields {
             title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
             target: self.target.clone(),
             result_item_name: self.result_item_name.clone(),
-            note: self.note.clone(),
-            subtitle: self.subtitle.clone(),
             result_item_unit: self.result_item_unit.clone(),
+            charts: self.charts.clone(),
         }
     }
 
@@ -123,13 +360,26 @@ impl DisplayConfig {
 
     fn validate_fields(&self) -> Result<(), DesktopError> {
         if self.display_version != DISPLAY_CONFIG_VERSION {
-            return Err(sidecar_error("display_version must be 2"));
+            return Err(sidecar_error("display_version must be 3"));
         }
         if self.result_item_name.is_empty() {
             return Err(sidecar_error("result_item_name must be non-empty"));
         }
+        validate_bin_width("charts.pmf.bin_width", self.charts.pmf.bin_width)?;
+        validate_bin_width("charts.hazard.bin_width", self.charts.hazard.bin_width)?;
         Ok(())
     }
+}
+
+fn validate_bin_width(field: &str, value: Option<u64>) -> Result<(), DesktopError> {
+    if let Some(width) = value {
+        if !(1..=DISPLAY_CONFIG_MAX_BIN_WIDTH).contains(&width) {
+            return Err(sidecar_error(format!(
+                "{field} must be a safe positive integer in 1..={DISPLAY_CONFIG_MAX_BIN_WIDTH}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn sidecar_error(error: impl ToString) -> DesktopError {
@@ -137,7 +387,7 @@ fn sidecar_error(error: impl ToString) -> DesktopError {
 }
 
 fn deserialize_version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
-    // JSON Schema treats 2 and 2.0 as the same integer.
+    // JSON Schema treats 3 and 3.0 as the same integer.
     let number = f64::deserialize(deserializer)?;
     if number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&number) {
         Ok(number as u32)
@@ -146,6 +396,76 @@ fn deserialize_version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32
             "display_version must be an unsigned integer",
         ))
     }
+}
+
+fn deserialize_optional_bin_width<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    struct BinWidth(u64);
+
+    impl<'de> Deserialize<'de> for BinWidth {
+        fn deserialize<D2>(deserializer: D2) -> Result<Self, D2::Error>
+        where
+            D2: Deserializer<'de>,
+        {
+            struct BinWidthVisitor;
+
+            impl<'de> de::Visitor<'de> for BinWidthVisitor {
+                type Value = u64;
+
+                fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    formatter.write_str("a safe positive integer in 1..=9007199254740991")
+                }
+
+                fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    if (1..=DISPLAY_CONFIG_MAX_BIN_WIDTH).contains(&value) {
+                        Ok(value)
+                    } else {
+                        Err(E::custom(
+                            "bin_width must be a safe positive integer in 1..=9007199254740991",
+                        ))
+                    }
+                }
+
+                fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    if value >= 1 && (value as u64) <= DISPLAY_CONFIG_MAX_BIN_WIDTH {
+                        Ok(value as u64)
+                    } else {
+                        Err(E::custom(
+                            "bin_width must be a safe positive integer in 1..=9007199254740991",
+                        ))
+                    }
+                }
+
+                fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+                where
+                    E: de::Error,
+                {
+                    if value.is_finite()
+                        && value.fract() == 0.0
+                        && value >= 1.0
+                        && value <= DISPLAY_CONFIG_MAX_BIN_WIDTH as f64
+                    {
+                        Ok(value as u64)
+                    } else {
+                        Err(E::custom(
+                            "bin_width must be a safe positive integer in 1..=9007199254740991",
+                        ))
+                    }
+                }
+            }
+
+            deserializer.deserialize_any(BinWidthVisitor).map(BinWidth)
+        }
+    }
+
+    Option::<BinWidth>::deserialize(deserializer).map(|value| value.map(|width| width.0))
 }
 
 #[derive(Default)]

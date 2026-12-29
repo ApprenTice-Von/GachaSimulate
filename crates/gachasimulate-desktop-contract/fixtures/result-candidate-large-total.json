@@ -3,11 +3,32 @@
   "filename": "fixed-example.gsr",
   "fields": {
     "title": "标题待填写",
+    "subtitle": "副标题待填写",
     "target": "目标待填写",
     "result_item_name": "积分",
-    "note": "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",
-    "subtitle": "副标题待填写",
-    "result_item_unit": ""
+    "result_item_unit": "",
+    "charts": {
+      "summary": {
+        "note": "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。"
+      },
+      "cdf": {
+        "note": "",
+        "x_range": "all",
+        "markers": "all"
+      },
+      "pmf": {
+        "note": "",
+        "bin_width": null,
+        "x_range": "all",
+        "show_reference_lines": true
+      },
+      "hazard": {
+        "note": "条件达成率表示此前未达成时在当次或当前区间达成的概率；低幸存样本尾部波动较大。",
+        "bin_width": null,
+        "show_confidence_band": true,
+        "show_low_sample_tail": false
+      }
+    }
   },
   "analysis": {
     "result_item": {
@@ -45,12 +66,33 @@
     ]
   },
   "display": {
-    "display_version": 2,
+    "display_version": 3,
     "title": "标题待填写",
+    "subtitle": "副标题待填写",
     "target": "目标待填写",
     "result_item_name": "积分",
-    "note": "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",
-    "subtitle": "副标题待填写",
-    "result_item_unit": ""
+    "result_item_unit": "",
+    "charts": {
+      "summary": {
+        "note": "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。"
+      },
+      "cdf": {
+        "note": "",
+        "x_range": "all",
+        "markers": "all"
+      },
+      "pmf": {
+        "note": "",
+        "bin_width": null,
+        "x_range": "all",
+        "show_reference_lines": true
+      },
+      "hazard": {
+        "note": "条件达成率表示此前未达成时在当次或当前区间达成的概率；低幸存样本尾部波动较大。",
+        "bin_width": null,
+        "show_confidence_band": true,
+        "show_low_sample_tail": false
+      }
+    }
   }
 }

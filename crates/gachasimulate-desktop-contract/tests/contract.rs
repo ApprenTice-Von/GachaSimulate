@@ -479,19 +479,54 @@ fn candidate_uses_published_analysis_and_per_session_display_contract() {
 #[test]
 fn result_candidate_validation_rejects_invalid_display_and_mismatched_fields() {
     let mut candidate: ResultCandidateSession = round_trip(CANDIDATE);
-    candidate.fields.note = "A different note".into();
+    candidate.fields.charts.summary.note = "A different note".into();
     let mismatch = candidate.validate().unwrap_err();
     assert_eq!(mismatch.code, DesktopErrorCode::InvalidRequest);
     assert!(mismatch.message.contains("fields differ from display"));
 
     candidate.fields = candidate.display.fields();
-    candidate.display.display_version = 1;
+    for version in [1, 2, 4] {
+        candidate.display.display_version = version;
+        assert_eq!(
+            candidate.validate().unwrap_err().code,
+            DesktopErrorCode::Sidecar
+        );
+    }
+
+    candidate.display.display_version = DISPLAY_CONFIG_VERSION;
+    candidate.display.charts.pmf.bin_width = Some(0);
+    candidate.fields = candidate.display.fields();
     assert_eq!(
         candidate.validate().unwrap_err().code,
         DesktopErrorCode::Sidecar
     );
 
-    candidate.display.display_version = 2;
+    candidate.display.charts.pmf.bin_width = Some(DISPLAY_CONFIG_MAX_BIN_WIDTH + 1);
+    candidate.fields = candidate.display.fields();
+    assert_eq!(
+        candidate.validate().unwrap_err().code,
+        DesktopErrorCode::Sidecar
+    );
+
+    candidate.display.charts.pmf.bin_width = None;
+    candidate.display.charts.hazard.bin_width = Some(0);
+    candidate.fields = candidate.display.fields();
+    assert_eq!(
+        candidate.validate().unwrap_err().code,
+        DesktopErrorCode::Sidecar
+    );
+
+    candidate.display.charts.hazard.bin_width = Some(DISPLAY_CONFIG_MAX_BIN_WIDTH + 1);
+    candidate.fields = candidate.display.fields();
+    assert_eq!(
+        candidate.validate().unwrap_err().code,
+        DesktopErrorCode::Sidecar
+    );
+
+    candidate.display.charts.hazard.bin_width = Some(DISPLAY_CONFIG_MAX_BIN_WIDTH);
+    candidate.fields = candidate.display.fields();
+    candidate.validate_session_and_display().unwrap();
+
     candidate.analysis.totals.result = "not-a-number".into();
     candidate.validate_session_and_display().unwrap();
     assert_eq!(
@@ -515,20 +550,37 @@ fn result_candidate_validation_rejects_invalid_display_and_mismatched_fields() {
 }
 
 #[test]
-fn missing_sidecar_uses_the_v032_default_note() {
-    assert_eq!(
-        DisplayConfig::for_missing_sidecar("积分").note,
-        "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。"
-    );
+fn missing_sidecar_uses_the_v3_defaults() {
+    let display = DisplayConfig::for_missing_sidecar("积分");
+    assert_eq!(display.display_version, 3);
+    assert_eq!(display.title, "标题待填写");
+    assert_eq!(display.subtitle, "副标题待填写");
+    assert_eq!(display.target, "目标待填写");
+    assert_eq!(display.result_item_name, "积分");
+    assert_eq!(display.result_item_unit, "");
+    assert_eq!(display.charts.summary.note, DEFAULT_SUMMARY_NOTE);
+    assert_eq!(display.charts.cdf.note, "");
+    assert_eq!(display.charts.cdf.x_range, ChartXRange::All);
+    assert_eq!(display.charts.cdf.markers, CdfMarkerMode::All);
+    assert_eq!(display.charts.pmf.note, "");
+    assert_eq!(display.charts.pmf.bin_width, None);
+    assert_eq!(display.charts.pmf.x_range, ChartXRange::All);
+    assert!(display.charts.pmf.show_reference_lines);
+    assert_eq!(display.charts.hazard.note, DEFAULT_HAZARD_NOTE);
+    assert_eq!(display.charts.hazard.bin_width, None);
+    assert!(display.charts.hazard.show_confidence_band);
+    assert!(!display.charts.hazard.show_low_sample_tail);
 }
 
 #[test]
-fn sidecar_validates_schema_and_actual_utf8_byte_limits() {
+fn sidecar_validates_v3_schema_ranges_enums_unknown_fields_and_utf8_byte_limits() {
     let mut display = DisplayConfig::for_missing_sidecar("积分");
-    display.note.clear();
+    display.charts.summary.note.clear();
     let compact = serde_json::to_vec(&display).unwrap();
-    display.note = "字".repeat((DISPLAY_CONFIG_JSON_BYTE_LIMIT - compact.len()) / 3);
+    display.charts.summary.note = "字".repeat((DISPLAY_CONFIG_JSON_BYTE_LIMIT - compact.len()) / 3);
     display
+        .charts
+        .summary
         .note
         .push_str(&" ".repeat((DISPLAY_CONFIG_JSON_BYTE_LIMIT - compact.len()) % 3));
     assert_eq!(
@@ -536,7 +588,7 @@ fn sidecar_validates_schema_and_actual_utf8_byte_limits() {
         DISPLAY_CONFIG_JSON_BYTE_LIMIT
     );
     display.validate().unwrap();
-    display.note.push('字');
+    display.charts.summary.note.push('字');
     assert_eq!(
         display.validate().unwrap_err().code,
         DesktopErrorCode::Sidecar
@@ -548,17 +600,207 @@ fn sidecar_validates_schema_and_actual_utf8_byte_limits() {
     padded.push(b' ');
     assert!(DisplayConfig::from_sidecar_json(&padded).is_err());
 
-    for invalid in [
-        json!({"display_version": 1, "title": "", "target": "", "result_item_name": "积分", "note": "", "subtitle": "", "result_item_unit": ""}),
-        json!({"display_version": 2, "title": "", "target": "", "result_item_name": "", "note": "", "subtitle": "", "result_item_unit": ""}),
-        json!({"display_version": 2, "title": "", "target": "", "result_item_name": "积分", "note": "", "subtitle": ""}),
-        json!({"display_version": 2, "title": "", "target": "", "result_item_name": "积分", "note": "", "subtitle": "", "result_item_unit": "", "analysis": {}}),
-        json!([2, "title", "target", "积分", "", "", ""]),
+    let valid_base = serde_json::to_value(DisplayConfig::for_missing_sidecar("积分")).unwrap();
+
+    // Valid boundary bin_width values and all valid enum variants succeed.
+    for (x_range, markers, pmf_bw, hazard_bw) in [
+        ("all", "all", json!(null), json!(null)),
+        ("p995", "key", json!(1), json!(1)),
+        (
+            "p99",
+            "none",
+            json!(DISPLAY_CONFIG_MAX_BIN_WIDTH),
+            json!(DISPLAY_CONFIG_MAX_BIN_WIDTH),
+        ),
     ] {
-        assert!(DisplayConfig::from_sidecar_json(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        let mut candidate = valid_base.clone();
+        candidate["charts"]["cdf"]["x_range"] = json!(x_range);
+        candidate["charts"]["cdf"]["markers"] = json!(markers);
+        candidate["charts"]["pmf"]["x_range"] = json!(x_range);
+        candidate["charts"]["pmf"]["bin_width"] = pmf_bw;
+        candidate["charts"]["hazard"]["bin_width"] = hazard_bw;
+        DisplayConfig::from_sidecar_json(&serde_json::to_vec(&candidate).unwrap()).unwrap();
     }
-    let fractional_spelling = br#"{"display_version":2.0,"title":"","target":"","result_item_name":"score","note":"","subtitle":"","result_item_unit":""}"#;
-    DisplayConfig::from_sidecar_json(fractional_spelling).unwrap();
+
+    // Reject v1 and v2 sidecars (hard break, no migration).
+    let legacy_v1 = json!({
+        "display_version": 1,
+        "title": "",
+        "target": "",
+        "result_item_name": "积分",
+        "note": "",
+        "price": "",
+        "unit": ""
+    });
+    let legacy_v2 = json!({
+        "display_version": 2,
+        "title": "",
+        "target": "",
+        "result_item_name": "积分",
+        "note": "",
+        "subtitle": "",
+        "result_item_unit": ""
+    });
+    let mut wrong_version_1 = valid_base.clone();
+    wrong_version_1["display_version"] = json!(1);
+    let mut wrong_version_2 = valid_base.clone();
+    wrong_version_2["display_version"] = json!(2);
+    let mut wrong_version_4 = valid_base.clone();
+    wrong_version_4["display_version"] = json!(4);
+    let mut empty_name = valid_base.clone();
+    empty_name["result_item_name"] = json!("");
+    let mut missing_charts = valid_base.clone();
+    missing_charts.as_object_mut().unwrap().remove("charts");
+    let mut legacy_top_note = valid_base.clone();
+    legacy_top_note
+        .as_object_mut()
+        .unwrap()
+        .insert("note".into(), json!(""));
+    let mut unknown_top = valid_base.clone();
+    unknown_top
+        .as_object_mut()
+        .unwrap()
+        .insert("analysis".into(), json!({}));
+    let mut unknown_charts = valid_base.clone();
+    unknown_charts["charts"]
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!({}));
+    let mut unknown_summary = valid_base.clone();
+    unknown_summary["charts"]["summary"]
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
+    let mut unknown_cdf = valid_base.clone();
+    unknown_cdf["charts"]["cdf"]
+        .as_object_mut()
+        .unwrap()
+        .insert("bin_width".into(), json!(null));
+    let mut unknown_pmf = valid_base.clone();
+    unknown_pmf["charts"]["pmf"]
+        .as_object_mut()
+        .unwrap()
+        .insert("markers".into(), json!("all"));
+    let mut unknown_hazard = valid_base.clone();
+    unknown_hazard["charts"]["hazard"]
+        .as_object_mut()
+        .unwrap()
+        .insert("x_range".into(), json!("all"));
+    let mut missing_pmf_bin_width = valid_base.clone();
+    missing_pmf_bin_width["charts"]["pmf"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bin_width");
+    let mut missing_hazard_bin_width = valid_base.clone();
+    missing_hazard_bin_width["charts"]["hazard"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bin_width");
+    let mut missing_hazard_chart = valid_base.clone();
+    missing_hazard_chart["charts"]
+        .as_object_mut()
+        .unwrap()
+        .remove("hazard");
+    let mut positional_charts = valid_base.clone();
+    positional_charts["charts"] = json!([
+        [""],
+        ["", "all", "all"],
+        ["", null, "all", true],
+        ["", null, true, false]
+    ]);
+    let mut positional_summary = valid_base.clone();
+    positional_summary["charts"]["summary"] = json!([""]);
+
+    let mut invalid_cases = vec![
+        legacy_v1,
+        legacy_v2,
+        wrong_version_1,
+        wrong_version_2,
+        wrong_version_4,
+        empty_name,
+        missing_charts,
+        legacy_top_note,
+        unknown_top,
+        unknown_charts,
+        unknown_summary,
+        unknown_cdf,
+        unknown_pmf,
+        unknown_hazard,
+        missing_pmf_bin_width,
+        missing_hazard_bin_width,
+        missing_hazard_chart,
+        positional_charts,
+        positional_summary,
+        json!([3, "title", "subtitle", "target", "积分", "", {}]),
+    ];
+
+    for bad_enum in [
+        json!("p95"),
+        json!("ALL"),
+        json!(""),
+        json!(null),
+        json!(99),
+    ] {
+        let mut bad_cdf_range = valid_base.clone();
+        bad_cdf_range["charts"]["cdf"]["x_range"] = bad_enum.clone();
+        invalid_cases.push(bad_cdf_range);
+
+        let mut bad_pmf_range = valid_base.clone();
+        bad_pmf_range["charts"]["pmf"]["x_range"] = bad_enum.clone();
+        invalid_cases.push(bad_pmf_range);
+
+        let mut bad_markers = valid_base.clone();
+        bad_markers["charts"]["cdf"]["markers"] = bad_enum;
+        invalid_cases.push(bad_markers);
+    }
+
+    for bad_bin_width in [
+        json!(0),
+        json!(-1),
+        json!(-100),
+        json!(1.5),
+        json!(0.5),
+        json!("10"),
+        json!(true),
+        json!(DISPLAY_CONFIG_MAX_BIN_WIDTH + 1),
+        json!(u64::MAX),
+    ] {
+        let mut bad_pmf = valid_base.clone();
+        bad_pmf["charts"]["pmf"]["bin_width"] = bad_bin_width.clone();
+        invalid_cases.push(bad_pmf);
+
+        let mut bad_hazard = valid_base.clone();
+        bad_hazard["charts"]["hazard"]["bin_width"] = bad_bin_width;
+        invalid_cases.push(bad_hazard);
+    }
+
+    for bad_bool in [json!(1), json!(0), json!("true"), json!(null)] {
+        let mut bad_ref = valid_base.clone();
+        bad_ref["charts"]["pmf"]["show_reference_lines"] = bad_bool.clone();
+        invalid_cases.push(bad_ref);
+
+        let mut bad_band = valid_base.clone();
+        bad_band["charts"]["hazard"]["show_confidence_band"] = bad_bool.clone();
+        invalid_cases.push(bad_band);
+
+        let mut bad_tail = valid_base.clone();
+        bad_tail["charts"]["hazard"]["show_low_sample_tail"] = bad_bool;
+        invalid_cases.push(bad_tail);
+    }
+
+    for invalid in invalid_cases {
+        let result = DisplayConfig::from_sidecar_json(&serde_json::to_vec(&invalid).unwrap());
+        assert_eq!(
+            result.unwrap_err().code,
+            DesktopErrorCode::Sidecar,
+            "expected rejection for {invalid}"
+        );
+    }
+
+    let fractional_spelling = br#"{"display_version":3.0,"title":"","subtitle":"","target":"","result_item_name":"score","result_item_unit":"","charts":{"summary":{"note":""},"cdf":{"note":"","x_range":"all","markers":"all"},"pmf":{"note":"","bin_width":5.0,"x_range":"all","show_reference_lines":true},"hazard":{"note":"","bin_width":null,"show_confidence_band":true,"show_low_sample_tail":false}}}"#;
+    let decoded = DisplayConfig::from_sidecar_json(fractional_spelling).unwrap();
+    assert_eq!(decoded.display_version, 3);
+    assert_eq!(decoded.charts.pmf.bin_width, Some(5));
 }
 
 #[test]
