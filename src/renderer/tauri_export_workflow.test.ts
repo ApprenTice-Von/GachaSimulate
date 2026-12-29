@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import example_analysis from "../visualize/fixtures/example_analysis.json";
 import example_display from "../visualize/fixtures/example_display.json";
 import {
   EXPORT_FRAME_COUNT,
   EXPORT_PNG_FRAME,
   EXPORT_RAW_FRAME_BYTES,
+  validateExportBaseName,
   type DesktopExportEvent,
   type ExportCancelRequest,
   type ExportDestinationSelection,
@@ -17,12 +20,19 @@ import {
   type CurveViewModel,
 } from "../visualize/data/curve_model";
 import type { Analysis } from "../visualize/types/analysis";
-import type { DisplayConfig } from "../visualize/types/display_config";
+import type {
+  ChartType,
+  DisplayConfig,
+} from "../visualize/types/display_config";
 import { resolve_export_frame_state } from "../visualize/animation/export_frame";
 import {
   render_visualize_scene,
   type Canvas2DContext,
 } from "../visualize/canvas";
+import { extract_display_fields } from "../shared/result_editor";
+import type { ResultCandidateSession } from "../shared/tauri_desktop_contract";
+import { ExportDialogContent } from "./ExportDialogs";
+import { TauriResultSessionController } from "./tauri_result_session_controller";
 import {
   TauriExportRunner,
   type DetachedExportCanvas,
@@ -30,6 +40,7 @@ import {
   type SharedBufferRegistry,
 } from "./tauri_export_runner";
 import {
+  build_default_export_base_name,
   TauriExportWorkflowController,
   type ExportWorkflowState,
 } from "./tauri_export_workflow_controller";
@@ -86,7 +97,11 @@ function create_fake_harness() {
   let disposed_canvases = 0;
   let released_buffers = 0;
   const canvas_disposed = create_deferred();
-  const rendered_frames: Array<{ frame: number; title: string }> = [];
+  const rendered_frames: Array<{
+    frame: number;
+    title: string;
+    chart_type: ChartType;
+  }> = [];
   const pushed_video_frames: number[] = [];
   const pushed_png_frames: number[] = [];
   const finished_tasks: string[] = [];
@@ -232,9 +247,10 @@ function create_fake_harness() {
   };
 }
 
-test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and isolates snapshot across later edits", async () => {
+test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and isolates snapshot & chart_type across later edits", async () => {
   const h = create_fake_harness();
   let current_model = make_model("初始保存标题");
+  let current_chart: ChartType = "cdf";
   let save_waited = false;
   let in_flight = 0;
   let max_in_flight = 0;
@@ -262,8 +278,12 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
       createCanvas: h.createCanvas,
       waitForFonts: async () => {},
       sharedBuffers: h.sharedBuffers,
-      renderFrame: (_ctx, snapshot, _elapsed, frame) => {
-        h.rendered_frames.push({ frame, title: snapshot.title });
+      renderFrame: (_ctx, snapshot, _elapsed, frame, chartType) => {
+        h.rendered_frames.push({
+          frame,
+          title: snapshot.title,
+          chart_type: chartType,
+        });
       },
     },
   });
@@ -271,12 +291,17 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
 
   try {
     assert.equal(
-      controller.open({ session_id: "sess-1", default_base_name: "result" }),
+      controller.open({
+        session_id: "sess-1",
+        default_base_name: "result_cdf",
+        chart_type: current_chart,
+      }),
       true,
     );
     await controller.start_export({
       session_id: "sess-1",
-      default_base_name: "result",
+      default_base_name: "result_cdf",
+      chart_type: current_chart,
     });
     assert.equal(save_waited, true);
 
@@ -284,9 +309,11 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
     // Frame 1 MUST NOT have been rendered while frame 0 ack is pending!
     assert.equal(h.rendered_frames.length, 1);
     assert.equal(h.rendered_frames[0].frame, 0);
+    assert.equal(h.rendered_frames[0].chart_type, "cdf");
 
-    // Mutate live session model mid-export (simulating edits or page switch)
+    // Mutate live session model & active chart mid-export (simulating edits or chart/page switch)
     current_model = make_model("导出开始后修改的新标题");
+    current_chart = "hazard";
     release_frame_0();
 
     await h.canvas_disposed;
@@ -294,8 +321,9 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
     assert.equal(h.rendered_frames.length, EXPORT_FRAME_COUNT);
     assert.equal(h.pushed_video_frames.length, EXPORT_FRAME_COUNT);
     assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
-    // Every single rendered frame used the frozen original snapshot title!
+    // Every single rendered frame used the frozen original snapshot title AND frozen chart_type!
     assert.ok(h.rendered_frames.every((r) => r.title === "初始保存标题"));
+    assert.ok(h.rendered_frames.every((r) => r.chart_type === "cdf"));
     // Frame 57 was drawn exactly ONCE for dual-format export!
     assert.equal(
       h.rendered_frames.filter((r) => r.frame === EXPORT_PNG_FRAME).length,
@@ -309,8 +337,8 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
       type: "completed",
       taskId: "task-1",
       saved: [
-        { format: "mp4", fileName: "result.mp4" },
-        { format: "png", fileName: "result.png" },
+        { format: "mp4", fileName: "result_cdf.mp4" },
+        { format: "png", fileName: "result_cdf.png" },
       ],
       failed: [],
       residualFiles: [],
@@ -324,6 +352,114 @@ test("dual-format export draws frame 57 once, enforces 1-frame backpressure, and
   }
 });
 
+test("static summary export defaults to PNG-only, disables MP4 toggle/checkbox, and skips shared buffer allocation", async () => {
+  const h = create_fake_harness();
+  const controller = new TauriExportWorkflowController(h.client, {
+    get_saved_model: () => make_model("静态总览测试"),
+    runner_options: {
+      createCanvas: h.createCanvas,
+      waitForFonts: async () => {},
+      sharedBuffers: h.sharedBuffers,
+      renderFrame: (_ctx, snapshot, _elapsed, frame, chartType) => {
+        h.rendered_frames.push({
+          frame,
+          title: snapshot.title,
+          chart_type: chartType,
+        });
+      },
+    },
+  });
+  const disconnect = controller.connect();
+
+  try {
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "result_summary",
+      chart_type: "summary",
+    });
+    assert.deepEqual(controller.get_snapshot().formats, ["png"]);
+    assert.equal(controller.get_snapshot().chart_type, "summary");
+
+    // Attempting to enable MP4 on static chart is ignored
+    controller.toggle_format("mp4");
+    assert.deepEqual(controller.get_snapshot().formats, ["png"]);
+
+    // ExportDialogContent disables export-format-mp4 with inline static hint
+    const dialogHtml = renderToStaticMarkup(
+      createElement(ExportDialogContent, {
+        state: controller.get_snapshot(),
+        actions: {
+          set_base_name: controller.set_base_name,
+          toggle_format: controller.toggle_format,
+          start_export: () => {},
+          cancel_or_return: controller.cancel_or_return,
+          confirm_overwrite: controller.confirm_overwrite,
+          confirm_cancel: controller.confirm_cancel,
+        },
+      }),
+    );
+    assert.match(dialogHtml, /data-testid="export-format-mp4"[^>]*disabled/);
+    assert.match(dialogHtml, /静态图表仅支持 PNG 静帧/);
+
+    await controller.start_export({
+      session_id: "sess-1",
+      default_base_name: "result_summary",
+      chart_type: "summary",
+    });
+    await h.canvas_disposed;
+
+    assert.deepEqual(
+      h.rendered_frames.map((r) => ({ frame: r.frame, chart: r.chart_type })),
+      [{ frame: EXPORT_PNG_FRAME, chart: "summary" }],
+    );
+    assert.deepEqual(h.pushed_video_frames, []);
+    assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
+    assert.equal(h.released_buffers, 0);
+    assert.equal(h.disposed_canvases, 1);
+    assert.deepEqual(h.finished_tasks, ["task-1"]);
+  } finally {
+    disconnect();
+  }
+});
+
+test("build_default_export_base_name appends chart suffix and truncates overlong stems within 251-char limit", () => {
+  assert.equal(
+    build_default_export_base_name("banner-run.gsr", "summary"),
+    "banner-run_summary",
+  );
+  assert.equal(
+    build_default_export_base_name("banner-run.GSR", "cdf"),
+    "banner-run_cdf",
+  );
+  assert.equal(
+    build_default_export_base_name("banner-run.gsr", "pmf"),
+    "banner-run_pmf",
+  );
+  assert.equal(
+    build_default_export_base_name("banner-run.gsr", "hazard"),
+    "banner-run_hazard",
+  );
+
+  const long_stem = "a".repeat(250);
+  const truncated = build_default_export_base_name(
+    `${long_stem}.gsr`,
+    "summary",
+  );
+  assert.equal(truncated.length, 251);
+  assert.ok(truncated.endsWith("_summary"));
+  assert.equal(validateExportBaseName(truncated), truncated);
+
+  // Surrogate pair right at the truncation boundary is not split
+  const emoji_stem = "a".repeat(242) + "🎯" + "b".repeat(20);
+  const truncated_emoji = build_default_export_base_name(
+    `${emoji_stem}.gsr`,
+    "summary",
+  );
+  assert.ok(truncated_emoji.length <= 251);
+  assert.ok(truncated_emoji.endsWith("_summary"));
+  assert.equal(validateExportBaseName(truncated_emoji), truncated_emoji);
+});
+
 test("PNG-only export skips shared buffer allocation and renders only frame 57", async () => {
   const h = create_fake_harness();
   const controller = new TauriExportWorkflowController(h.client, {
@@ -332,20 +468,29 @@ test("PNG-only export skips shared buffer allocation and renders only frame 57",
       createCanvas: h.createCanvas,
       waitForFonts: async () => {},
       sharedBuffers: h.sharedBuffers,
-      renderFrame: (_ctx, snapshot, _elapsed, frame) => {
-        h.rendered_frames.push({ frame, title: snapshot.title });
+      renderFrame: (_ctx, snapshot, _elapsed, frame, chartType) => {
+        h.rendered_frames.push({
+          frame,
+          title: snapshot.title,
+          chart_type: chartType,
+        });
       },
     },
   });
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "frame" });
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "frame_cdf",
+      chart_type: "cdf",
+    });
     controller.toggle_format("mp4"); // leave only png
     assert.deepEqual(controller.get_snapshot().formats, ["png"]);
     await controller.start_export({
       session_id: "sess-1",
-      default_base_name: "frame",
+      default_base_name: "frame_cdf",
+      chart_type: "cdf",
     });
     await h.canvas_disposed;
 
@@ -383,18 +528,27 @@ test("cancel mid-export stops frame loop immediately, releases resources, and re
       createCanvas: h.createCanvas,
       waitForFonts: async () => {},
       sharedBuffers: h.sharedBuffers,
-      renderFrame: (_ctx, snapshot, _elapsed, frame) => {
-        h.rendered_frames.push({ frame, title: snapshot.title });
+      renderFrame: (_ctx, snapshot, _elapsed, frame, chartType) => {
+        h.rendered_frames.push({
+          frame,
+          title: snapshot.title,
+          chart_type: chartType,
+        });
       },
     },
   });
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "cancel" });
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "cancel",
+      chart_type: "cdf",
+    });
     await controller.start_export({
       session_id: "sess-1",
       default_base_name: "cancel",
+      chart_type: "cdf",
     });
     await frame_2_reached;
 
@@ -455,11 +609,16 @@ test("overwrite confirmation and renderer encoding failure report failExportTask
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "result" });
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "result",
+      chart_type: "cdf",
+    });
     controller.toggle_format("mp4");
     await controller.start_export({
       session_id: "sess-1",
       default_base_name: "result",
+      chart_type: "cdf",
     });
     assert.equal(controller.get_snapshot().flow.phase, "confirming_overwrite");
 
@@ -497,19 +656,28 @@ test("Started event arriving before selectExportDestination resolves does not la
       },
       waitForFonts: async () => {},
       sharedBuffers: h.sharedBuffers,
-      renderFrame: (_ctx, snapshot, _elapsed, frame) => {
-        h.rendered_frames.push({ frame, title: snapshot.title });
+      renderFrame: (_ctx, snapshot, _elapsed, frame, chartType) => {
+        h.rendered_frames.push({
+          frame,
+          title: snapshot.title,
+          chart_type: chartType,
+        });
       },
     },
   });
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "order" });
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "order",
+      chart_type: "cdf",
+    });
     controller.toggle_format("mp4"); // PNG only
     const start_promise = controller.start_export({
       session_id: "sess-1",
       default_base_name: "order",
+      chart_type: "cdf",
     });
     await destination_called.promise;
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
@@ -599,11 +767,16 @@ test("Strict Mode double-init and reconnect keeps single WebView2 SharedBuffer l
     assert.equal(listeners.size, 1);
 
     try {
-      surviving.open({ session_id: "sess-1", default_base_name: "strict-mp4" });
+      surviving.open({
+        session_id: "sess-1",
+        default_base_name: "strict-mp4",
+        chart_type: "pmf",
+      });
       surviving.toggle_format("png"); // MP4 only
       const start_promise = surviving.start_export({
         session_id: "sess-1",
         default_base_name: "strict-mp4",
+        chart_type: "pmf",
       });
       await start_promise;
       const shared_buf = new ArrayBuffer(EXPORT_RAW_FRAME_BYTES);
@@ -698,11 +871,16 @@ test("rejected cancelExport restores started flow and keeps active runner produc
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "keep-going" });
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "keep-going",
+      chart_type: "cdf",
+    });
     controller.toggle_format("mp4"); // PNG only
     await controller.start_export({
       session_id: "sess-1",
       default_base_name: "keep-going",
+      chart_type: "cdf",
     });
     await png_started;
 
@@ -760,19 +938,28 @@ test("cancel crossing task acceptance launches runner if task cancel rejects whi
       createCanvas: h.createCanvas,
       waitForFonts: async () => {},
       sharedBuffers: h.sharedBuffers,
-      renderFrame: (_ctx, snapshot, _elapsed, frame) => {
-        h.rendered_frames.push({ frame, title: snapshot.title });
+      renderFrame: (_ctx, snapshot, _elapsed, frame, chartType) => {
+        h.rendered_frames.push({
+          frame,
+          title: snapshot.title,
+          chart_type: chartType,
+        });
       },
     },
   });
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "handoff" });
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "handoff",
+      chart_type: "cdf",
+    });
     controller.toggle_format("mp4"); // PNG only
     const start_promise = controller.start_export({
       session_id: "sess-1",
       default_base_name: "handoff",
+      chart_type: "cdf",
     });
     await destination_called.promise;
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
@@ -826,10 +1013,15 @@ test("destination Returned during active cancellation closes as cancelled withou
   const disconnect = controller.connect();
 
   try {
-    controller.open({ session_id: "sess-1", default_base_name: "cancel-dir" });
+    controller.open({
+      session_id: "sess-1",
+      default_base_name: "cancel-dir",
+      chart_type: "cdf",
+    });
     const start_promise = controller.start_export({
       session_id: "sess-1",
       default_base_name: "cancel-dir",
+      chart_type: "cdf",
     });
     await destination_called.promise;
     assert.equal(controller.get_snapshot().flow.phase, "choosing_destination");
@@ -960,11 +1152,13 @@ test("TauriExportRunner default render path skips editable_rects and matches ful
     taskId: "task-default-render",
     formats: ["png"],
     snapshot: model,
+    chart_type: "cdf",
   });
 
   const reference_rec = create_recording_context();
   const frame_state = resolve_export_frame_state(EXPORT_PNG_FRAME);
   const reference_result = render_visualize_scene(reference_rec.ctx, model, {
+    chart_type: "cdf",
     elapsed_ms: frame_state.elapsed_ms,
     include_editable_rects: true,
   });
@@ -974,4 +1168,92 @@ test("TauriExportRunner default render path skips editable_rects and matches ful
   assert.equal(export_rec.measured.filter((t) => t === "模拟目标：").length, 1);
   assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
   assert.deepEqual(h.finished_tasks, ["task-default-render"]);
+});
+
+test("start_export awaits wait_for_saves to persist preview param drafts before freezing snapshot and chart_type", async () => {
+  const h = create_fake_harness();
+  const initial_display = example_display as DisplayConfig;
+  const candidate: ResultCandidateSession = {
+    sessionId: "sess-param-export",
+    filename: "param-export.gsr",
+    fields: extract_display_fields(initial_display),
+    analysis: example_analysis as Analysis,
+    display: initial_display,
+  };
+
+  const saved_bin_widths: Array<number | null> = [];
+  const session_controller = new TauriResultSessionController({
+    selectGsrResult: async () => candidate,
+    openSimulationResult: async () => candidate,
+    confirmResultSession: async () => ({
+      confirmed: true,
+      activeSessionId: candidate.sessionId,
+    }),
+    saveResultFields: async (req) => {
+      saved_bin_widths.push(req.fields.charts.pmf.bin_width);
+      return {
+        sessionId: req.sessionId,
+        display: {
+          display_version: 3,
+          ...req.fields,
+        },
+      };
+    },
+  });
+  assert.equal(await session_controller.select_result(), true);
+  session_controller.set_active_chart("pmf");
+  session_controller.change_chart_config("pmf", {
+    bin_width: 10,
+    x_range: "p99",
+  });
+  // Before export, committed model still has default null bin_width
+  assert.equal(
+    session_controller.get_snapshot().model?.charts.pmf.bin_width,
+    null,
+  );
+
+  const rendered_bin_widths: Array<{
+    bin_width: number | null;
+    chart: ChartType;
+  }> = [];
+  const export_controller = new TauriExportWorkflowController(h.client, {
+    before_prepare: session_controller.wait_for_saves,
+    get_saved_model: () => session_controller.get_snapshot().model,
+    runner_options: {
+      createCanvas: h.createCanvas,
+      waitForFonts: async () => {},
+      sharedBuffers: h.sharedBuffers,
+      renderFrame: (_ctx, snapshot, _elapsed, _frame, chartType) => {
+        rendered_bin_widths.push({
+          bin_width: snapshot.charts.pmf.bin_width,
+          chart: chartType,
+        });
+      },
+    },
+  });
+  const disconnect = export_controller.connect();
+
+  try {
+    const context = {
+      session_id: candidate.sessionId,
+      default_base_name: build_default_export_base_name(
+        candidate.filename,
+        session_controller.get_snapshot().active_chart,
+      ),
+      chart_type: session_controller.get_snapshot().active_chart,
+    };
+    export_controller.open(context);
+    export_controller.toggle_format("mp4"); // PNG only
+    await export_controller.start_export(context);
+    await h.canvas_disposed;
+
+    assert.deepEqual(saved_bin_widths, [10]);
+    assert.deepEqual(rendered_bin_widths, [{ bin_width: 10, chart: "pmf" }]);
+    assert.equal(
+      session_controller.get_snapshot().model?.charts.pmf.bin_width,
+      10,
+    );
+  } finally {
+    disconnect();
+  }
 });

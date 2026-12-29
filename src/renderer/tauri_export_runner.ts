@@ -14,6 +14,7 @@ import {
   type Canvas2DContext,
 } from "../visualize/canvas";
 import type { CurveViewModel } from "../visualize/data/curve_model";
+import type { ChartType } from "../visualize/types/display_config";
 import { DesktopCommandError } from "./desktop_client";
 
 export interface ExportRunnerApi {
@@ -293,6 +294,7 @@ export interface ExportRunInput {
   readonly taskId: string;
   readonly formats: readonly ExportFormat[];
   readonly snapshot: CurveViewModel;
+  readonly chart_type: ChartType;
 }
 
 export interface TauriExportRunnerOptions {
@@ -304,6 +306,7 @@ export interface TauriExportRunnerOptions {
     snapshot: CurveViewModel,
     elapsedMs: number,
     frameIndex: number,
+    chartType: ChartType,
   ) => void;
 }
 
@@ -329,6 +332,7 @@ export class TauriExportRunner {
     snapshot: CurveViewModel,
     elapsedMs: number,
     frameIndex: number,
+    chartType: ChartType,
   ) => void;
   private active: {
     taskId: string;
@@ -347,8 +351,9 @@ export class TauriExportRunner {
       options.sharedBuffers ?? createWebView2SharedBufferRegistry();
     this.render_frame =
       options.renderFrame ??
-      ((ctx, snapshot, elapsedMs) => {
+      ((ctx, snapshot, elapsedMs, _frameIndex, chartType) => {
         render_visualize_scene(ctx, snapshot, {
+          chart_type: chartType,
           elapsed_ms: elapsedMs,
           include_editable_rects: false,
         });
@@ -432,7 +437,13 @@ export class TauriExportRunner {
         for (let frame = 0; frame < EXPORT_FRAME_COUNT; frame += 1) {
           if (run.aborted) return;
           const frame_state = resolve_export_frame_state(frame);
-          this.render_frame(ctx, input.snapshot, frame_state.elapsed_ms, frame);
+          this.render_frame(
+            ctx,
+            input.snapshot,
+            frame_state.elapsed_ms,
+            frame,
+            input.chart_type,
+          );
 
           // Dual-format reuses the exact single draw of frame 57 for PNG and MP4.
           if (wants_png && frame === EXPORT_PNG_FRAME) {
@@ -477,6 +488,7 @@ export class TauriExportRunner {
           input.snapshot,
           frame_state.elapsed_ms,
           EXPORT_PNG_FRAME,
+          input.chart_type,
         );
         const png_bytes = await canvas.encodePng();
         if (run.aborted) return;

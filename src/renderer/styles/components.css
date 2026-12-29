@@ -384,6 +384,26 @@
     cursor: not-allowed;
   }
 
+  .segmented-control--compact {
+    height: 28px;
+  }
+
+  .segmented-control--compact > button {
+    padding: 0 7px;
+  }
+
+  .segmented-control--fill {
+    display: flex;
+    height: 28px;
+    width: 100%;
+  }
+
+  .segmented-control--fill > button {
+    flex: 1;
+    min-width: 0;
+    padding: 0 6px;
+  }
+
   /* AlertBanner */
   .workbench-alert {
     background: var(--workbench-danger-surface);

@@ -547,7 +547,7 @@ async function main() {
       }
       assert.ok(gsrPath, "Timed out waiting for completed GSR");
 
-      // 2. Open result visualization & inline edit + save
+      // 2. Open result visualization (default static summary) & inline edit + save DisplayConfig v3
       await app.page.getByTestId("simulation-view-result-button").click();
       await app.page.getByTestId("visualize-canvas").waitFor({
         timeout: 15_000,
@@ -555,6 +555,18 @@ async function main() {
       await app.page
         .locator('[data-testid="visualize-root"][data-animation-state="idle"]')
         .waitFor({ timeout: 10_000 });
+      assert.equal(
+        await app.page
+          .getByTestId("visualize-chart-summary")
+          .getAttribute("aria-pressed"),
+        "true",
+        "Expected default visualization chart to be summary",
+      );
+      assert.equal(
+        await app.page.getByTestId("visualize-replay-button").count(),
+        0,
+        "Expected replay button to be hidden on static summary chart",
+      );
 
       await app.page.getByTestId("visualize-edit-button").click();
       const titleInput = app.page.getByTestId("visualize-field-title");
@@ -590,8 +602,13 @@ async function main() {
         .waitFor({ timeout: 10_000 });
 
       const savedSidecar = JSON.parse(await fs.readFile(sidecarPath, "utf8"));
+      assert.equal(savedSidecar.display_version, 3);
       assert.equal(savedSidecar.title, "离线核心冒烟标题验收");
       assert.equal(savedSidecar.result_item_unit, "抽");
+      assert.equal(
+        savedSidecar.charts?.summary?.note,
+        "原位编辑保存验收说明。",
+      );
 
       if (captureDir) {
         await app.page.screenshot({
@@ -599,12 +616,78 @@ async function main() {
         });
       }
 
-      // 3. Single 4K export (MP4 + PNG) + ffprobe metadata verification
+      // 3a. Static summary 4K PNG-only export (MP4 disabled)
+      await app.page.getByTestId("visualize-export-button").click();
+      const summaryNameInput = app.page.getByTestId("export-base-name-input");
+      await summaryNameInput.waitFor({ timeout: 5_000 });
+      assert.ok(
+        (await summaryNameInput.inputValue()).endsWith("_summary"),
+        "Expected summary export base name suffix",
+      );
+      const summaryMp4Box = app.page.getByTestId("export-format-mp4");
+      const summaryPngBox = app.page.getByTestId("export-format-png");
+      assert.equal(
+        await summaryMp4Box.isDisabled(),
+        true,
+        "Expected MP4 export to be disabled for static summary chart",
+      );
+      assert.equal(await summaryMp4Box.isChecked(), false);
+      assert.equal(await summaryPngBox.isChecked(), true);
+      await summaryNameInput.fill("offline-smoke-4k-summary");
+
+      const summaryDlgPromise = driveNativeFileDialogAsync(
+        app.child.pid,
+        "选择导出目录",
+        exportDir,
+      );
+      await app.page.getByTestId("export-choose-directory-button").click();
+      await summaryDlgPromise;
+
+      await app.page
+        .locator('[data-testid="export-notice"][data-kind="success"]')
+        .waitFor({ timeout: 45_000 });
+      await app.page.getByTestId("export-notice-dismiss").click();
+
+      const exportedSummaryPngPath = path.join(
+        exportDir,
+        "offline-smoke-4k-summary.png",
+      );
+      const unexpectedSummaryMp4Path = path.join(
+        exportDir,
+        "offline-smoke-4k-summary.mp4",
+      );
+      assertPngDimensions(
+        await fs.readFile(exportedSummaryPngPath),
+        3840,
+        2160,
+      );
+      assert.equal(existsSync(unexpectedSummaryMp4Path), false);
+
+      // 3b. Switch to dynamic CDF chart and verify 4K MP4 + PNG export + ffprobe metadata
+      await app.page.getByTestId("visualize-chart-cdf").click();
+      assert.equal(
+        await app.page
+          .getByTestId("visualize-chart-cdf")
+          .getAttribute("aria-pressed"),
+        "true",
+      );
+      await app.page
+        .locator('[data-testid="visualize-canvas"][data-chart-type="cdf"]')
+        .waitFor({ timeout: 5_000 });
+      await app.page
+        .locator('[data-testid="visualize-root"][data-animation-state="idle"]')
+        .waitFor({ timeout: 10_000 });
+
       await app.page.getByTestId("visualize-export-button").click();
       const nameInput = app.page.getByTestId("export-base-name-input");
       await nameInput.waitFor({ timeout: 5_000 });
+      assert.ok(
+        (await nameInput.inputValue()).endsWith("_cdf"),
+        "Expected CDF export base name suffix",
+      );
       const mp4Box = app.page.getByTestId("export-format-mp4");
       const pngBox = app.page.getByTestId("export-format-png");
+      assert.equal(await mp4Box.isDisabled(), false);
       if (!(await mp4Box.isChecked())) await mp4Box.click();
       if (!(await pngBox.isChecked())) await pngBox.click();
       await nameInput.fill("offline-smoke-4k");

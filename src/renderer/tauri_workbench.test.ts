@@ -7,6 +7,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   DISPLAY_CONFIG_JSON_BYTE_LIMIT,
+  DISPLAY_CONFIG_MAX_BIN_WIDTH,
+  DISPLAY_CONFIG_VERSION,
   SIMULATION_EVENT_NAME,
   type DesktopCommand,
   type DisplayConfig,
@@ -17,12 +19,20 @@ import {
 } from "../shared/tauri_desktop_contract";
 import { EXPORT_EVENT_NAME } from "../shared/tauri_export_contract";
 import {
+  clone_chart_display_configs,
+  create_default_display_config,
+} from "../visualize/types/display_config";
+import {
   DesktopCommandError,
   createTauriDesktopClient,
   type TauriTransport,
 } from "./desktop_client";
 import { TauriSimulationController } from "./tauri_simulation_controller";
-import { TauriResultSessionController } from "./tauri_result_session_controller";
+import {
+  count_dirty_display_fields,
+  display_fields_equal,
+  TauriResultSessionController,
+} from "./tauri_result_session_controller";
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -87,15 +97,16 @@ function create_mock_transport(
   };
 }
 
-function make_display_config(result_item_name: string): DisplayConfig {
+function make_display_config(
+  result_item_name: string,
+  fields?: Partial<ResultCandidateSession["fields"]>,
+): DisplayConfig {
+  const base = create_default_display_config(result_item_name);
   return {
-    display_version: 2,
-    title: "标题待填写",
-    target: "目标待填写",
-    result_item_name,
-    note: "MEAN 受极端值影响，P50 表示一半结果不超过该值，P95 表示 95% 结果不超过该值。MIN、MAX 受模拟次数影响，不代表理论极限。",
-    subtitle: "副标题待填写",
-    result_item_unit: "",
+    ...base,
+    ...fields,
+    display_version: DISPLAY_CONFIG_VERSION,
+    charts: clone_chart_display_configs(fields?.charts ?? base.charts),
   };
 }
 
@@ -731,10 +742,7 @@ test("TauriResultSessionController confirms valid big-integer candidates and kee
       ).request;
       return {
         sessionId: req.sessionId,
-        display: {
-          ...make_display_config(req.fields.result_item_name),
-          ...req.fields,
-        },
+        display: make_display_config(req.fields.result_item_name, req.fields),
       };
     },
   });
@@ -834,10 +842,7 @@ test("TauriResultSessionController supports clearing result_item_name in edit mo
       ).request;
       return {
         sessionId: req.sessionId,
-        display: {
-          ...make_display_config(req.fields.result_item_name),
-          ...req.fields,
-        },
+        display: make_display_config(req.fields.result_item_name, req.fields),
       };
     },
   });
@@ -880,10 +885,13 @@ test("TauriResultSessionController supports clearing result_item_name in edit mo
     1,
   );
 
-  // 4. Exceeding 16 MiB UTF-8 byte limit does not throw in change_field, and fails at save submission without IPC.
-  controller.change_field("note", "a".repeat(DISPLAY_CONFIG_JSON_BYTE_LIMIT));
+  // 4. Exceeding 16 MiB UTF-8 byte limit does not throw in change_chart_note, and fails at save submission without IPC.
+  controller.change_chart_note(
+    "summary",
+    "a".repeat(DISPLAY_CONFIG_JSON_BYTE_LIMIT),
+  );
   assert.equal(
-    controller.get_snapshot().draft?.note.length,
+    controller.get_snapshot().draft?.charts.summary.note.length,
     DISPLAY_CONFIG_JSON_BYTE_LIMIT,
   );
   await assert.rejects(() => controller.save(), /16 MiB/);
@@ -894,6 +902,251 @@ test("TauriResultSessionController supports clearing result_item_name in edit mo
   );
   assert.equal(await controller.discard_draft(), true);
   assert.equal(controller.get_snapshot().save_error, null);
+});
+
+test("TauriResultSessionController tracks deep v3 DisplayFields immutably and manages non-persistent active_chart lifecycle", async () => {
+  const firstCandidate = load_fixture<ResultCandidateSession>(
+    "result-candidate-large-total.json",
+  );
+  const secondCandidate: ResultCandidateSession = {
+    ...firstCandidate,
+    sessionId: "session-99",
+    filename: "next.gsr",
+  };
+
+  let nextSelect: ResultCandidateSession | null = firstCandidate;
+  let nextOpenSim: ResultCandidateSession = secondCandidate;
+  let confirmResponse = {
+    confirmed: true,
+    activeSessionId: firstCandidate.sessionId as string | null,
+  };
+  const savedPayloads: ResultCandidateSession["fields"][] = [];
+
+  const mock = create_mock_transport({
+    select_gsr_result: () => nextSelect,
+    open_simulation_result: () => nextOpenSim,
+    confirm_result_session: () => confirmResponse,
+    save_result_fields: (args) => {
+      const req = (
+        args as {
+          request: {
+            sessionId: string;
+            fields: ResultCandidateSession["fields"];
+          };
+        }
+      ).request;
+      savedPayloads.push(req.fields);
+      return {
+        sessionId: req.sessionId,
+        display: make_display_config(req.fields.result_item_name, req.fields),
+      };
+    },
+  });
+  const client = createTauriDesktopClient(mock.transport);
+  const controller = new TauriResultSessionController(client);
+
+  // Default active_chart before load is "summary"
+  assert.equal(controller.get_snapshot().active_chart, "summary");
+
+  assert.equal(await controller.select_result(), true);
+  assert.equal(controller.get_snapshot().active_chart, "summary");
+
+  // Switching active_chart never marks dirty and never triggers IPC
+  const callsBeforeSwitch = mock.calls.length;
+  controller.set_active_chart("pmf");
+  assert.equal(controller.get_snapshot().active_chart, "pmf");
+  assert.equal(mock.calls.length, callsBeforeSwitch);
+  assert.equal(
+    display_fields_equal(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    true,
+  );
+
+  // Nested chart config & note edits update preview immutably without mutating committed result.fields
+  const committedBefore = controller.get_snapshot().result!.fields;
+  controller.change_chart_config("pmf", {
+    bin_width: 5,
+    x_range: "p99",
+    show_reference_lines: false,
+  });
+  controller.change_chart_note("hazard", "条件达成率自定义说明");
+  const snapAfterEdit = controller.get_snapshot();
+  assert.equal(
+    display_fields_equal(snapAfterEdit.draft!, snapAfterEdit.result!.fields),
+    false,
+  );
+  assert.equal(
+    count_dirty_display_fields(
+      snapAfterEdit.draft!,
+      snapAfterEdit.result!.fields,
+    ),
+    4,
+  );
+  assert.equal(committedBefore.charts.pmf.bin_width, null);
+  assert.equal(committedBefore.charts.pmf.x_range, "all");
+  assert.equal(committedBefore.charts.pmf.show_reference_lines, true);
+  assert.notEqual(committedBefore.charts.hazard.note, "条件达成率自定义说明");
+  assert.equal(snapAfterEdit.preview?.charts.pmf.bin_width, 5);
+  assert.equal(snapAfterEdit.preview?.charts.pmf.x_range, "p99");
+  assert.equal(snapAfterEdit.preview?.charts.pmf.show_reference_lines, false);
+  assert.equal(
+    snapAfterEdit.preview?.charts.hazard.note,
+    "条件达成率自定义说明",
+  );
+  // Committed model stays unchanged until save()
+  assert.equal(snapAfterEdit.model?.charts.pmf.bin_width, null);
+
+  // Save persists nested v3 fields and resets dirty count to 0
+  await controller.save();
+  assert.equal(savedPayloads.length, 1);
+  assert.equal(savedPayloads[0].charts.pmf.bin_width, 5);
+  assert.equal(savedPayloads[0].charts.pmf.x_range, "p99");
+  assert.equal(savedPayloads[0].charts.hazard.note, "条件达成率自定义说明");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    0,
+  );
+  assert.equal(controller.get_snapshot().model?.charts.pmf.bin_width, 5);
+
+  // Cancelled / stale / failed candidate loads preserve active_chart ("pmf")
+  nextSelect = null;
+  assert.equal(await controller.select_result(), false);
+  assert.equal(controller.get_snapshot().active_chart, "pmf");
+
+  nextSelect = secondCandidate;
+  confirmResponse = { confirmed: false, activeSessionId: "session-42" };
+  assert.equal(await controller.select_result(), false);
+  assert.equal(controller.get_snapshot().active_chart, "pmf");
+
+  nextSelect = {
+    ...secondCandidate,
+    sessionId: "session-bad-analysis",
+    analysis: {
+      ...secondCandidate.analysis,
+      totals: { ...secondCandidate.analysis.totals, runs: "invalid" },
+    },
+  };
+  confirmResponse = {
+    confirmed: true,
+    activeSessionId: "session-bad-analysis",
+  };
+  assert.equal(await controller.select_result(), false);
+  assert.equal(controller.get_snapshot().active_chart, "pmf");
+
+  // Confirmed select_result resets active_chart to "summary"
+  nextSelect = secondCandidate;
+  confirmResponse = { confirmed: true, activeSessionId: "session-99" };
+  assert.equal(await controller.select_result(), true);
+  assert.equal(controller.get_snapshot().active_chart, "summary");
+
+  // Confirmed open_simulation_result also resets active_chart to "summary"
+  controller.set_active_chart("hazard");
+  assert.equal(controller.get_snapshot().active_chart, "hazard");
+  nextOpenSim = {
+    ...firstCandidate,
+    sessionId: "session-100",
+    filename: "sim-open.gsr",
+  };
+  confirmResponse = { confirmed: true, activeSessionId: "session-100" };
+  assert.equal(await controller.open_simulation_result(), true);
+  assert.equal(controller.get_snapshot().active_chart, "summary");
+});
+
+test("TauriChartPreviewPage parses bin_width strictly and renders chart-specific controls and readings", async () => {
+  const { parse_bin_width_input, TauriChartPreviewPage } =
+    await import("./pages/TauriChartPreviewPage");
+
+  assert.deepEqual(parse_bin_width_input(""), { ok: true, value: null });
+  assert.deepEqual(parse_bin_width_input("   "), { ok: true, value: null });
+  assert.deepEqual(parse_bin_width_input("1"), { ok: true, value: 1 });
+  assert.deepEqual(parse_bin_width_input("10"), { ok: true, value: 10 });
+  assert.deepEqual(
+    parse_bin_width_input(String(DISPLAY_CONFIG_MAX_BIN_WIDTH)),
+    { ok: true, value: DISPLAY_CONFIG_MAX_BIN_WIDTH },
+  );
+  assert.equal(parse_bin_width_input("0").ok, false);
+  assert.equal(parse_bin_width_input("-3").ok, false);
+  assert.equal(parse_bin_width_input("2.5").ok, false);
+  assert.equal(parse_bin_width_input("abc").ok, false);
+  assert.equal(
+    parse_bin_width_input(
+      (BigInt(DISPLAY_CONFIG_MAX_BIN_WIDTH) + 1n).toString(),
+    ).ok,
+    false,
+  );
+
+  const candidate = load_fixture<ResultCandidateSession>(
+    "result-candidate-large-total.json",
+  );
+  const mock = create_mock_transport({
+    select_gsr_result: () => candidate,
+    confirm_result_session: () => ({
+      confirmed: true,
+      activeSessionId: candidate.sessionId,
+    }),
+  });
+  const client = createTauriDesktopClient(mock.transport);
+  const controller = new TauriResultSessionController(client);
+  assert.equal(await controller.select_result(), true);
+  const model = controller.get_snapshot().preview!;
+
+  // Summary hides Chart Parameters section
+  const summaryHtml = renderToStaticMarkup(
+    createElement(TauriChartPreviewPage, {
+      data: model,
+      chart_type: "summary",
+    }),
+  );
+  assert.match(summaryHtml, /preview-chart-summary/);
+  assert.match(summaryHtml, /preview-chart-cdf/);
+  assert.match(summaryHtml, /preview-chart-pmf/);
+  assert.match(summaryHtml, /preview-chart-hazard/);
+  assert.doesNotMatch(summaryHtml, /preview-chart-params/);
+  assert.match(summaryHtml, /data-chart-type="summary"/);
+
+  // CDF shows x_range + markers
+  const cdfHtml = renderToStaticMarkup(
+    createElement(TauriChartPreviewPage, {
+      data: model,
+      chart_type: "cdf",
+    }),
+  );
+  assert.match(cdfHtml, /preview-chart-params/);
+  assert.match(cdfHtml, /preview-cdf-xrange-p995/);
+  assert.match(cdfHtml, /preview-cdf-markers-key/);
+  assert.match(cdfHtml, /data-chart-type="cdf"/);
+
+  // PMF shows bin_width presets/input + x_range + reference lines toggle + MODE/IQR readings
+  const pmfHtml = renderToStaticMarkup(
+    createElement(TauriChartPreviewPage, {
+      data: model,
+      chart_type: "pmf",
+    }),
+  );
+  assert.match(pmfHtml, /preview-pmf-bin-preset-auto/);
+  assert.match(pmfHtml, /preview-pmf-bin-input/);
+  assert.match(pmfHtml, /preview-pmf-xrange-p99/);
+  assert.match(pmfHtml, /preview-pmf-reference-lines/);
+  assert.match(pmfHtml, /众数 \/ 峰值区间/);
+  assert.match(pmfHtml, /data-chart-type="pmf"/);
+
+  // Hazard shows bin_width + confidence band + low sample tail toggles
+  const hazardHtml = renderToStaticMarkup(
+    createElement(TauriChartPreviewPage, {
+      data: model,
+      chart_type: "hazard",
+    }),
+  );
+  assert.match(hazardHtml, /preview-hazard-bin-input/);
+  assert.match(hazardHtml, /preview-hazard-confidence-band/);
+  assert.match(hazardHtml, /preview-hazard-low-sample-tail/);
+  assert.match(hazardHtml, /前段基线率/);
+  assert.match(hazardHtml, /data-chart-type="hazard"/);
 });
 
 test("Tauri shell exposes visualization navigation and ChartPreviewPage preserves 9007199254740993 reading", async () => {
@@ -917,6 +1170,7 @@ test("Tauri shell exposes visualization navigation and ChartPreviewPage preserve
   const previewHtml = renderToStaticMarkup(
     createElement(TauriChartPreviewPage, {
       data: controller.get_snapshot().preview!,
+      chart_type: "summary",
     }),
   );
   assert.match(previewHtml, /class="num-group"/);

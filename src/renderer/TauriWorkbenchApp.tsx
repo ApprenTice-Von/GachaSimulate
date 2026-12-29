@@ -16,6 +16,10 @@ import { TauriConfigRepositoryPage } from "./pages/TauriConfigRepositoryPage";
 import { TauriResultVisualizePage } from "./pages/TauriResultVisualizePage";
 import { TauriSettingsPage } from "./pages/TauriSettingsPage";
 import { TauriSimulationPage } from "./pages/TauriSimulationPage";
+import {
+  build_default_export_base_name,
+  type TauriExportContext,
+} from "./tauri_export_workflow_controller";
 import { TauriExportWorkflow } from "./TauriExportWorkflow";
 import {
   display_fields_equal,
@@ -242,15 +246,19 @@ export function TauriWorkbenchApp({
   );
   const result_state = result_session.result;
 
-  const export_context = useMemo(
+  const export_context = useMemo<TauriExportContext>(
     () =>
       result_state
         ? {
             session_id: result_state.sessionId,
-            default_base_name: result_state.filename.replace(/\.gsr$/i, ""),
+            default_base_name: build_default_export_base_name(
+              result_state.filename,
+              result_session.active_chart,
+            ),
+            chart_type: result_session.active_chart,
           }
         : null,
-    [result_state],
+    [result_state, result_session.active_chart],
   );
 
   return (

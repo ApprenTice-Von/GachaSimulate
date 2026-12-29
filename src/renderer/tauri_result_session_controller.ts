@@ -1,9 +1,12 @@
 import {
-  DISPLAY_FIELD_KEYS,
+  clone_display_fields,
+  extract_display_fields,
   type DisplayFields,
 } from "../shared/result_editor";
 import {
   validateDisplayConfig,
+  type ChartDisplayConfigs,
+  type ChartType,
   type DisplayConfig,
   type ResultCandidateSession,
 } from "../shared/tauri_desktop_contract";
@@ -13,17 +16,34 @@ import {
   type CurveViewModel,
   type PreparedCurveData,
 } from "../visualize/data/curve_model";
+import { clone_chart_display_configs } from "../visualize/types/display_config";
 import {
   DesktopCommandError,
   toDesktopError,
   type TauriDesktopClient,
 } from "./desktop_client";
 
+export type TopLevelDisplayTextField =
+  | "title"
+  | "subtitle"
+  | "target"
+  | "result_item_name"
+  | "result_item_unit";
+
+const TOP_LEVEL_DISPLAY_TEXT_FIELDS: readonly TopLevelDisplayTextField[] = [
+  "title",
+  "subtitle",
+  "target",
+  "result_item_name",
+  "result_item_unit",
+];
+
 export type TauriResultSessionState = Readonly<{
   result: ResultCandidateSession | null;
   draft: DisplayFields | null;
   model: CurveViewModel | null;
   preview: CurveViewModel | null;
+  active_chart: ChartType;
   loading: boolean;
   saving: boolean;
   status?: string;
@@ -44,11 +64,67 @@ type ActiveSession = {
   error: Error | null;
 };
 
+export function count_dirty_display_fields(
+  left: DisplayFields,
+  right: DisplayFields,
+): number {
+  if (left === right) return 0;
+  let count = 0;
+  for (const key of TOP_LEVEL_DISPLAY_TEXT_FIELDS) {
+    if (left[key] !== right[key]) count += 1;
+  }
+
+  if (left.charts.summary.note !== right.charts.summary.note) count += 1;
+
+  if (left.charts.cdf.note !== right.charts.cdf.note) count += 1;
+  if (left.charts.cdf.x_range !== right.charts.cdf.x_range) count += 1;
+  if (left.charts.cdf.markers !== right.charts.cdf.markers) count += 1;
+
+  if (left.charts.pmf.note !== right.charts.pmf.note) count += 1;
+  if (left.charts.pmf.bin_width !== right.charts.pmf.bin_width) count += 1;
+  if (left.charts.pmf.x_range !== right.charts.pmf.x_range) count += 1;
+  if (
+    left.charts.pmf.show_reference_lines !==
+    right.charts.pmf.show_reference_lines
+  ) {
+    count += 1;
+  }
+
+  if (left.charts.hazard.note !== right.charts.hazard.note) count += 1;
+  if (left.charts.hazard.bin_width !== right.charts.hazard.bin_width) {
+    count += 1;
+  }
+  if (
+    left.charts.hazard.show_confidence_band !==
+    right.charts.hazard.show_confidence_band
+  ) {
+    count += 1;
+  }
+  if (
+    left.charts.hazard.show_low_sample_tail !==
+    right.charts.hazard.show_low_sample_tail
+  ) {
+    count += 1;
+  }
+
+  return count;
+}
+
 export function display_fields_equal(
   left: DisplayFields,
   right: DisplayFields,
 ): boolean {
-  return DISPLAY_FIELD_KEYS.every((key) => left[key] === right[key]);
+  return count_dirty_display_fields(left, right) === 0;
+}
+
+function build_display_config(
+  base: DisplayConfig,
+  fields: DisplayFields,
+): DisplayConfig {
+  return {
+    display_version: base.display_version,
+    ...clone_display_fields(fields),
+  };
 }
 
 function validate_save_display(display: DisplayConfig): void {
@@ -78,6 +154,7 @@ export class TauriResultSessionController {
     draft: null,
     model: null,
     preview: null,
+    active_chart: "summary",
     loading: false,
     saving: false,
     load_error: null,
@@ -105,6 +182,11 @@ export class TauriResultSessionController {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
+
+  set_active_chart = (chart: ChartType): void => {
+    if (this.state.active_chart === chart) return;
+    this.update({ active_chart: chart });
+  };
 
   select_result = (): Promise<boolean> =>
     this.load_candidate(() => this.client.selectGsrResult());
@@ -155,10 +237,17 @@ export class TauriResultSessionController {
           return false;
         }
 
+        const committed_fields = extract_display_fields(candidate.display);
+        const confirmed_result: ResultCandidateSession = {
+          ...candidate,
+          fields: committed_fields,
+        };
+        const initial_draft = clone_display_fields(committed_fields);
+
         this.session = {
-          result: candidate,
+          result: confirmed_result,
           prepared,
-          draft: candidate.fields,
+          draft: initial_draft,
           revision: 0,
           enqueued_revision: -1,
           save_id: 0,
@@ -167,10 +256,11 @@ export class TauriResultSessionController {
           error: null,
         };
         this.update({
-          result: candidate,
-          draft: candidate.fields,
+          result: confirmed_result,
+          draft: initial_draft,
           model,
           preview: model,
+          active_chart: "summary",
           saving: false,
           save_error: null,
           status: "分析完成，尚无未保存更改。",
@@ -197,19 +287,67 @@ export class TauriResultSessionController {
     return operation;
   }
 
-  change_field = (key: keyof DisplayFields, value: string): void => {
-    const session = this.session;
-    if (!session || this.state.loading || session.draft[key] === value) {
-      return;
-    }
-    session.draft = { ...session.draft, [key]: value };
+  private commit_draft(
+    session: ActiveSession,
+    next_draft: DisplayFields,
+  ): void {
+    session.draft = next_draft;
     session.revision += 1;
     this.update({
-      draft: session.draft,
-      preview: apply_curve_display(session.prepared, {
-        ...session.result.display,
-        ...session.draft,
-      }),
+      draft: next_draft,
+      preview: apply_curve_display(
+        session.prepared,
+        build_display_config(session.result.display, next_draft),
+      ),
+    });
+  }
+
+  change_field = (field: TopLevelDisplayTextField, value: string): void => {
+    const session = this.session;
+    if (!session || this.state.loading || session.draft[field] === value) {
+      return;
+    }
+    const next_draft: DisplayFields = {
+      ...session.draft,
+      [field]: value,
+      charts: clone_chart_display_configs(session.draft.charts),
+    };
+    this.commit_draft(session, next_draft);
+  };
+
+  change_chart_note = (chart_type: ChartType, note: string): void => {
+    this.change_chart_config(chart_type, {
+      note,
+    } as Partial<ChartDisplayConfigs[typeof chart_type]>);
+  };
+
+  change_chart_config = <K extends ChartType>(
+    chart_type: K,
+    patch: Partial<ChartDisplayConfigs[K]>,
+  ): void => {
+    const session = this.session;
+    if (!session || this.state.loading) {
+      return;
+    }
+    const current_chart = session.draft.charts[chart_type];
+    const next_chart: ChartDisplayConfigs[K] = { ...current_chart };
+    let changed = false;
+    for (const key of Object.keys(patch) as Array<
+      keyof ChartDisplayConfigs[K]
+    >) {
+      const value = patch[key];
+      if (value !== undefined && current_chart[key] !== value) {
+        next_chart[key] = value;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+
+    const next_charts = clone_chart_display_configs(session.draft.charts);
+    next_charts[chart_type] = next_chart;
+    this.commit_draft(session, {
+      ...session.draft,
+      charts: next_charts,
     });
   };
 
@@ -218,11 +356,12 @@ export class TauriResultSessionController {
     if (!session || session.pending || this.state.loading) {
       return false;
     }
-    session.draft = session.result.fields;
+    const restored_draft = clone_display_fields(session.result.fields);
+    session.draft = restored_draft;
     session.revision += 1;
     session.error = null;
     this.update({
-      draft: session.draft,
+      draft: restored_draft,
       preview: this.state.model,
       save_error: null,
       load_error: null,
@@ -245,7 +384,7 @@ export class TauriResultSessionController {
     ) {
       return Promise.resolve();
     }
-    const fields = session.draft;
+    const fields = clone_display_fields(session.draft);
     const revision = session.revision;
     const request = ++session.save_id;
     session.enqueued_revision = revision;
@@ -260,10 +399,9 @@ export class TauriResultSessionController {
         if (this.session !== session) {
           throw new Error("result session has changed");
         }
-        validate_save_display({
-          ...session.result.display,
-          ...fields,
-        });
+        validate_save_display(
+          build_display_config(session.result.display, fields),
+        );
         const saved = await this.client.saveResultFields({
           sessionId: session.result.sessionId,
           fields,
@@ -273,13 +411,13 @@ export class TauriResultSessionController {
           throw new Error("result session has changed");
         }
         const display = saved.display;
-        const saved_fields = Object.fromEntries(
-          DISPLAY_FIELD_KEYS.map((key) => [key, display[key]]),
-        ) as DisplayFields;
+        const saved_fields = extract_display_fields(display);
         session.result = { ...session.result, display, fields: saved_fields };
         session.error = null;
         const model = apply_curve_display(session.prepared, display);
-        if (session.revision === revision) session.draft = saved_fields;
+        if (session.revision === revision) {
+          session.draft = clone_display_fields(saved_fields);
+        }
         this.update({
           result: session.result,
           model,
