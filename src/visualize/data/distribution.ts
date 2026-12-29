@@ -8,8 +8,9 @@ import {
   type ExactStatisticValues,
 } from "./curve_model";
 import type { MarkerKey, StatisticKey } from "../types/cdf";
+import type { ChartXRange } from "../types/display_config";
 
-export type ChartXRange = "all" | "p995" | "p99";
+export type { ChartXRange };
 
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
