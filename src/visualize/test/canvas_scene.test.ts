@@ -671,6 +671,14 @@ test("PMF scene supports discrete/binned modes, x_range truncation without renor
   assert.ok(disc_texts.includes("MEAN / P50"));
   assert.ok(disc_texts.some((t) => t.includes("精确离散")));
   assert.ok(disc_texts.includes("MODE "));
+  // Regression: full-range PMF footer must NOT truncate with ellipsis
+  const disc_footer = disc_texts.find((t) => t.startsWith("完整范围："));
+  assert.ok(disc_footer, "PMF full-range footer line should render");
+  assert.equal(
+    disc_footer.includes("…"),
+    false,
+    `PMF full-range footer truncated: "${disc_footer}"`,
+  );
 
   // 2. Manual bin_width = 10 + x_range = "p99" + show_reference_lines toggle
   const bin_on_display = clone_display_config(disc_display);
@@ -689,6 +697,14 @@ test("PMF scene supports discrete/binned modes, x_range truncation without renor
     rec_bin_on.texts.some(
       (t) => t.text.includes("显示至 P99") && t.text.includes("尾外 1%"),
     ),
+  );
+  // Regression: truncated PMF footer disclaimer must NOT truncate with ellipsis
+  const p99_footer = rec_bin_on.texts.find((t) => t.text.startsWith("截断至 "));
+  assert.ok(p99_footer, "PMF truncated footer line should render");
+  assert.ok(
+    p99_footer.text.includes("（未重归一化）") &&
+      !p99_footer.text.includes("…"),
+    `PMF truncated footer clipped disclaimer: "${p99_footer.text}"`,
   );
   // Reference lines draw P50/MEAN/P95 top pills inside plot when enabled
   const bin_off_display = clone_display_config(bin_on_display);
@@ -792,6 +808,44 @@ test("Hazard scene omits unit/total_result, supports CI & tail toggles, enforces
   assert.equal(rec_tail.gradient_calls, 0);
   assert.ok(rec_tail.texts.some((t) => t.text.includes("箱宽 = 5")));
   assert.ok(rec_tail.texts.some((t) => t.text === "低样本尾部起点"));
+
+  // Regression: when cutoff is near plot.right (e.g. 90-draw soft-pity step mode),
+  // the "低样本尾部起点" badge flips cleanly left of cutoff_x and never straddles it
+  const step_tail_display = clone_display_config(display);
+  step_tail_display.charts.hazard.show_low_sample_tail = true;
+  step_tail_display.charts.hazard.bin_width = null;
+  const step_tail_model = build_curve_view_model(soft_pity, step_tail_display);
+  const step_tail_preview = create_mock_canvas_context();
+  render_chart_preview(step_tail_preview.ctx, step_tail_model, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  const hazard_data = get_cached_hazard_model(step_tail_model, {
+    bin_width: null,
+  });
+  const preview_plot = get_chart_plot_box(
+    0,
+    0,
+    CHART_PREVIEW_SIZE.width,
+    CHART_PREVIEW_SIZE.height,
+    72,
+  );
+  const cutoff_x =
+    preview_plot.left +
+    (hazard_data.reliable_cutoff_x_ratio ?? 0) * preview_plot.width;
+  const tail_badge_text = step_tail_preview.texts.find(
+    (t) => t.text === "低样本尾部起点",
+  );
+  assert.ok(tail_badge_text, "tail start badge should render");
+  step_tail_preview.ctx.font = tail_badge_text.font;
+  const badge_half_w =
+    (step_tail_preview.ctx.measureText(tail_badge_text.text).width + 28) / 2;
+  const badge_left = tail_badge_text.x - badge_half_w;
+  const badge_right = tail_badge_text.x + badge_half_w;
+  assert.ok(
+    badge_right <= cutoff_x - 10 || badge_left >= cutoff_x + 10,
+    `Hazard tail badge [${badge_left.toFixed(1)}, ${badge_right.toFixed(1)}] straddled cutoff_x=${cutoff_x.toFixed(1)}`,
+  );
 
   // Toggle show_confidence_band off removes Wilson CI polygon fill
   const no_ci_display = clone_display_config(tail_display);

@@ -583,11 +583,11 @@ export function draw_hazard_chart(
       const text_w = ctx.measureText(badge_text).width;
       const bw = text_w + 28;
       const bh = 44;
-      const bx = clamp(
-        show_tail ? cutoff_x + 12 : cutoff_x - bw - 12,
-        plot.left + 12,
-        plot.right - 12 - bw,
-      );
+      const preferred_bx =
+        show_tail && cutoff_x + 12 + bw <= plot.right - 12
+          ? cutoff_x + 12
+          : cutoff_x - bw - 12;
+      const bx = clamp(preferred_bx, plot.left + 12, plot.right - 12 - bw);
       const by = plot.top + 10;
       cutoff_badge_rect = { x: bx, y: by, width: bw, height: bh };
 
