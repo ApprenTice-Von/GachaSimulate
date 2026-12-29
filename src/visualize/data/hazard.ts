@@ -632,10 +632,11 @@ export function derive_hazard_model(
   }
 
   const last_entry = raw_entries[raw_entries.length - 1];
+  const half_step = mode === "step" ? (effective_bin_width + 1n) / 2n : 0n;
   const full_edge =
     mode === "binned" && anchor === 0n
       ? last_entry.bin_end + 1n
-      : last_entry.bin_end;
+      : last_entry.bin_end + half_step;
   const full_x_domain_max = compute_x_domain_max(full_edge);
 
   let last_reliable_entry: RawHazardEntry | null = null;
@@ -651,7 +652,7 @@ export function derive_hazard_model(
       ? full_edge
       : mode === "binned" && anchor === 0n
         ? last_reliable_entry.bin_end + 1n
-        : last_reliable_entry.bin_end;
+        : last_reliable_entry.bin_end + half_step;
   const reliable_x_domain_max = compute_x_domain_max(reliable_edge);
 
   const mapped_points: HazardPoint[] = raw_entries.map((entry) => {

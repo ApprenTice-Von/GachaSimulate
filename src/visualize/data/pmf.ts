@@ -236,7 +236,8 @@ export function derive_pmf_model(
   let visible_mass: number;
 
   if (mode === "discrete") {
-    x_domain_max = compute_x_domain_max(max_visible);
+    const max_visual_edge = max_visible + (step_width + 1n) / 2n;
+    x_domain_max = compute_x_domain_max(max_visual_edge);
     const domain_2 = x_domain_max * 2n;
     bars = new Array<PMFBar>(visible_points.length);
 
