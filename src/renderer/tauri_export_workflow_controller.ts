@@ -7,16 +7,46 @@ import {
   type ExportTaskProgress,
   type ExportTerminalDetails,
 } from "../shared/tauri_export_contract";
+import { is_static_chart } from "../visualize/canvas";
 import type { CurveViewModel } from "../visualize/data/curve_model";
+import type { ChartType } from "../visualize/types/display_config";
 import type { TauriDesktopClient, TauriUnlisten } from "./desktop_client";
 import {
   TauriExportRunner,
   type TauriExportRunnerOptions,
 } from "./tauri_export_runner";
 
+export const EXPORT_BASE_NAME_MAX_LENGTH = 251;
+
+/**
+ * Builds `<stem>_<chart_type>` while cleanly truncating `<stem>` if the
+ * combined base name would exceed `validateExportBaseName`'s 251-char limit.
+ */
+export function build_default_export_base_name(
+  filename: string,
+  chart_type: ChartType,
+): string {
+  const stem = filename.replace(/\.gsr$/i, "");
+  const suffix = `_${chart_type}`;
+  const max_stem_len = Math.max(0, EXPORT_BASE_NAME_MAX_LENGTH - suffix.length);
+  let truncated = stem;
+  if (truncated.length > max_stem_len) {
+    truncated = truncated.slice(0, max_stem_len);
+    if (
+      truncated.length > 0 &&
+      truncated.charCodeAt(truncated.length - 1) >= 0xd800 &&
+      truncated.charCodeAt(truncated.length - 1) <= 0xdbff
+    ) {
+      truncated = truncated.slice(0, -1);
+    }
+  }
+  return `${truncated}${suffix}`;
+}
+
 export type TauriExportContext = Readonly<{
   session_id: string;
   default_base_name: string;
+  chart_type: ChartType;
 }> | null;
 
 export type ExportNotice = Readonly<{
@@ -53,6 +83,7 @@ export type ExportFlow =
 
 export type ExportWorkflowState = Readonly<{
   flow: ExportFlow;
+  chart_type: ChartType;
   formats: readonly ExportFormat[];
   base_name: string;
   validation_error: string | null;
@@ -126,7 +157,8 @@ function task_of(flow: ExportFlow): string | null {
 export class TauriExportWorkflowController {
   private state: ExportWorkflowState = {
     flow: { phase: "closed" },
-    formats: ["mp4", "png"],
+    chart_type: "summary",
+    formats: ["png"],
     base_name: "",
     validation_error: null,
     notice: null,
@@ -136,7 +168,8 @@ export class TauriExportWorkflowController {
   private generation = 0;
   private readonly early_terminals = new Map<string, TerminalExportEvent>();
   private frozen_snapshot: CurveViewModel | null = null;
-  private active_formats: readonly ExportFormat[] = ["mp4", "png"];
+  private frozen_chart_type: ChartType | null = null;
+  private active_formats: readonly ExportFormat[] = ["png"];
   private readonly runner: TauriExportRunner;
 
   constructor(
@@ -207,6 +240,7 @@ export class TauriExportWorkflowController {
     this.generation += 1;
     this.early_terminals.clear();
     this.frozen_snapshot = null;
+    this.frozen_chart_type = null;
     this.transition({ phase: "closed" }, { notice, live_message: "" });
   }
 
@@ -215,12 +249,22 @@ export class TauriExportWorkflowController {
     this.generation += 1;
     this.early_terminals.clear();
     this.frozen_snapshot = null;
+    this.frozen_chart_type = null;
+    const initial_formats: readonly ExportFormat[] = is_static_chart(
+      context.chart_type,
+    )
+      ? ["png"]
+      : ["mp4", "png"];
     this.transition(
       { phase: "editing", editing_focus: "name" },
       {
-        formats: ["mp4", "png"],
+        chart_type: context.chart_type,
+        formats: initial_formats,
         base_name: context.default_base_name,
-        validation_error: null,
+        validation_error: this.validation_error(
+          context.default_base_name,
+          initial_formats,
+        ),
         notice: null,
         live_message: "",
       },
@@ -251,6 +295,7 @@ export class TauriExportWorkflowController {
 
   toggle_format = (format: ExportFormat): void => {
     if (this.state.flow.phase !== "editing") return;
+    if (format === "mp4" && is_static_chart(this.state.chart_type)) return;
     const formats = this.state.formats.includes(format)
       ? this.state.formats.filter((value) => value !== format)
       : [...this.state.formats, format];
@@ -262,14 +307,22 @@ export class TauriExportWorkflowController {
 
   start_export = async (context: TauriExportContext): Promise<void> => {
     if (!context || this.state.flow.phase !== "editing") return;
-    const { base_name, formats } = this.state;
-    const validation_error = this.validation_error(base_name, formats);
+    const { base_name, formats, chart_type } = this.state;
+    const effective_formats: readonly ExportFormat[] = is_static_chart(
+      chart_type,
+    )
+      ? formats.filter((format) => format !== "mp4")
+      : formats;
+    const validation_error = this.validation_error(
+      base_name,
+      effective_formats,
+    );
     if (validation_error) {
       this.update({ validation_error });
       return;
     }
     const run = ++this.generation;
-    this.active_formats = [...formats];
+    this.active_formats = [...effective_formats];
     this.early_terminals.clear();
     this.transition(
       { phase: "choosing_destination" },
@@ -284,18 +337,19 @@ export class TauriExportWorkflowController {
           return;
         }
       }
-      // Freeze the saved CurveViewModel snapshot AFTER all pending saves finish.
+      // Freeze BOTH the saved CurveViewModel snapshot and chart_type AFTER all pending saves finish.
       const saved_model = this.options.get_saved_model();
       if (!saved_model) {
         throw new Error("当前结果会话不可导出，请重新选择结果。");
       }
       this.frozen_snapshot = saved_model;
+      this.frozen_chart_type = chart_type;
       this.update({ live_message: "请在系统窗口中选择导出目录" });
 
       const result = await this.client.selectExportDestination({
         sessionId: context.session_id,
         baseName: base_name,
-        formats: [...formats],
+        formats: [...effective_formats],
       });
       if (run !== this.generation) return;
 
@@ -392,7 +446,8 @@ export class TauriExportWorkflowController {
   private launch_runner(task_id: string): void {
     if (this.runner.is_active(task_id)) return;
     const snapshot = this.frozen_snapshot;
-    if (!snapshot) {
+    const chart_type = this.frozen_chart_type;
+    if (!snapshot || !chart_type) {
       void this.client
         .failExportTask({
           taskId: task_id,
@@ -405,6 +460,7 @@ export class TauriExportWorkflowController {
       taskId: task_id,
       formats: this.active_formats,
       snapshot,
+      chart_type,
     });
   }
 
