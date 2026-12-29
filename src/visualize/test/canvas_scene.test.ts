@@ -18,17 +18,21 @@ import {
 } from "../types/display_config";
 import {
   CDF_CHART_SIZE,
+  CHART_PREVIEW_SIZE,
   compute_bigint_x_ticks,
   compute_canvas_marker_views,
   compute_editable_field_rects,
   draw_cdf_chart,
   fit_text_ellipsis,
   get_chart_plot_box,
+  get_chart_preview_size,
   get_staircase_geometry,
+  is_static_chart,
   measure_grouped_number_width,
   NUMBER_GROUP_GAP_EM,
   quantile_reveal_frames_curve,
   render_cdf_preview,
+  render_chart_preview,
   render_visualize_scene,
   SCENE_GEOMETRY,
   split_integer_groups,
@@ -230,6 +234,7 @@ test("Canvas scene renders full 3840x2160 fixture with exact editable field rect
     "title",
   ]);
   for (const rect of Object.values(result.editable_rects)) {
+    assert.ok(rect);
     assert.ok(rect.x >= 0 && rect.y >= 0);
     assert.ok(rect.width > 0 && rect.height > 0);
     assert.ok(rect.x + rect.width <= CANVAS_WIDTH);
@@ -566,7 +571,10 @@ test("result_item_name edit rect stays >= 120px and Y-axis separates 5%/95% righ
 
   // result_item_name rect has generous width (>= 120 design px) for edit overlay
   assert.ok(res.editable_rects);
-  assert.ok(res.editable_rects.result_item_name.width >= 120);
+  assert.ok(
+    res.editable_rects.result_item_name &&
+      res.editable_rects.result_item_name.width >= 120,
+  );
 
   // Check standalone preview Y-axis labels
   const preview = create_mock_canvas_context();
@@ -1050,4 +1058,53 @@ test("staircase decimation edge cases: full [0,1] span worst-case bound and sing
     low_card_geo.vertices.length,
     low_card_model.chart_points.length * 2 - 1,
   );
+});
+
+test("multi-chart canvas interface exposes static summary check, preview sizing, and hazard partial editable rects", () => {
+  const model = build_curve_view_model(
+    example_analysis as Analysis,
+    example_display as DisplayConfig,
+  );
+  assert.equal(is_static_chart("summary"), true);
+  assert.equal(is_static_chart("cdf"), false);
+  assert.equal(is_static_chart("pmf"), false);
+  assert.equal(is_static_chart("hazard"), false);
+
+  for (const chart_type of ["summary", "cdf", "pmf", "hazard"] as const) {
+    assert.deepEqual(get_chart_preview_size(chart_type), CHART_PREVIEW_SIZE);
+  }
+
+  const hazard_ctx = create_mock_canvas_context();
+  const hazard_res = render_visualize_scene(hazard_ctx.ctx, model, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.ok(hazard_res.editable_rects);
+  assert.equal(hazard_res.editable_rects.result_item_unit, undefined);
+  assert.deepEqual(Object.keys(hazard_res.editable_rects).sort(), [
+    "note",
+    "result_item_name",
+    "subtitle",
+    "target",
+    "title",
+  ]);
+
+  const summary_start = create_mock_canvas_context();
+  const summary_end = create_mock_canvas_context();
+  render_visualize_scene(summary_start.ctx, model, {
+    chart_type: "summary",
+    elapsed_ms: 0,
+  });
+  render_visualize_scene(summary_end.ctx, model, {
+    chart_type: "summary",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.deepEqual(summary_start.texts, summary_end.texts);
+
+  const preview_ctx = create_mock_canvas_context();
+  const preview_markers = render_chart_preview(preview_ctx.ctx, model, {
+    chart_type: "summary",
+    elapsed_ms: 0,
+  });
+  assert.equal(preview_markers.length, 8);
 });

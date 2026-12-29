@@ -3,7 +3,7 @@ import {
   type AnimationProgress,
 } from "../animation/progress";
 import { ANIMATION_TOTAL_MS } from "../animation/timeline";
-import type { DisplayField } from "../types/display_config";
+import type { ChartType, DisplayField } from "../types/display_config";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
 import type { CurveViewModel, ExactStatisticMetric } from "../data/curve_model";
 import {
@@ -15,6 +15,7 @@ import {
   CDF_CHART_SIZE,
   compute_editable_field_rects,
   compute_top_meta_layout,
+  is_static_chart,
   quantile_reveal_frames_curve,
   SCENE_GEOMETRY,
   type EditableFieldRectMap,
@@ -35,6 +36,8 @@ import {
 } from "./theme";
 
 export interface RenderVisualizeSceneOptions {
+  /** Chart scene to render. Defaults to "cdf" until multi-chart renderers land. */
+  readonly chart_type?: ChartType;
   /** Animation elapsed time in milliseconds. Defaults to terminal idle state. */
   readonly elapsed_ms?: number;
   /** Optional fields whose text is currently overlaid by React `<input>` controls. */
@@ -43,6 +46,8 @@ export interface RenderVisualizeSceneOptions {
   readonly scale?: number;
   /** Whether to construct editable overlay field rects. Defaults to true. */
   readonly include_editable_rects?: boolean;
+  /** Reserves the bottom note area in edit mode even when the active chart note is empty. */
+  readonly reserve_note_slot?: boolean;
 }
 
 export interface RenderVisualizeSceneResult {
@@ -51,6 +56,12 @@ export interface RenderVisualizeSceneResult {
 }
 
 export interface RenderCDFPreviewOptions {
+  readonly elapsed_ms?: number;
+  readonly scale?: number;
+}
+
+export interface RenderChartPreviewOptions {
+  readonly chart_type?: ChartType;
   readonly elapsed_ms?: number;
   readonly scale?: number;
 }
@@ -691,11 +702,11 @@ function draw_statistic_panel(
 
 function draw_page_note(
   ctx: Canvas2DContext,
-  data: CurveViewModel,
+  note_text: string,
   progress: AnimationProgress,
   hidden_fields?: ReadonlySet<DisplayField>,
 ): void {
-  if (!data.note || hidden_fields?.has("note") || progress.note.opacity <= 0) {
+  if (!note_text || hidden_fields?.has("note") || progress.note.opacity <= 0) {
     return;
   }
   const note = SCENE_GEOMETRY.note;
@@ -706,7 +717,7 @@ function draw_page_note(
   ctx.fillStyle = VISUALIZE_COLORS.text_muted;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  const fitted = fit_text_ellipsis(ctx, data.note, note.width);
+  const fitted = fit_text_ellipsis(ctx, note_text, note.width);
   ctx.fillText(fitted, note.x, note.y + note.height / 2);
   ctx.restore();
 }
@@ -721,7 +732,10 @@ export function render_visualize_scene(
   data: CurveViewModel,
   options: RenderVisualizeSceneOptions = {},
 ): RenderVisualizeSceneResult {
-  const elapsed_ms = options.elapsed_ms ?? ANIMATION_TOTAL_MS;
+  const chart_type = options.chart_type ?? "cdf";
+  const elapsed_ms = is_static_chart(chart_type)
+    ? ANIMATION_TOTAL_MS
+    : (options.elapsed_ms ?? ANIMATION_TOTAL_MS);
   const scale = options.scale ?? 1;
   const quantiles = quantile_reveal_frames_curve(data);
   const progress = build_animation_progress(elapsed_ms, quantiles);
@@ -747,7 +761,13 @@ export function render_visualize_scene(
   const editable_rects =
     options.include_editable_rects === false
       ? null
-      : compute_editable_field_rects(ctx, data, meta_layout);
+      : compute_editable_field_rects(
+          ctx,
+          data,
+          meta_layout,
+          chart_type,
+          options.reserve_note_slot,
+        );
   draw_top_bar(ctx, data, progress, meta_layout, options.hidden_fields);
   const marker_views = draw_cdf_chart(
     ctx,
@@ -758,7 +778,12 @@ export function render_visualize_scene(
   );
   draw_termination_region(ctx, data, progress);
   draw_statistic_panel(ctx, data, progress);
-  draw_page_note(ctx, data, progress, options.hidden_fields);
+  draw_page_note(
+    ctx,
+    data.charts[chart_type].note,
+    progress,
+    options.hidden_fields,
+  );
 
   ctx.restore();
 
@@ -787,4 +812,22 @@ export function render_cdf_preview(
   const marker_views = draw_cdf_chart(ctx, data, progress, 0, 0);
   ctx.restore();
   return marker_views;
+}
+
+/**
+ * Renders the standalone preview canvas for the requested chart type.
+ */
+export function render_chart_preview(
+  ctx: Canvas2DContext,
+  data: CurveViewModel,
+  options: RenderChartPreviewOptions = {},
+): readonly CanvasMarkerView[] {
+  const chart_type = options.chart_type ?? "cdf";
+  const elapsed_ms = is_static_chart(chart_type)
+    ? ANIMATION_TOTAL_MS
+    : (options.elapsed_ms ?? ANIMATION_TOTAL_MS);
+  return render_cdf_preview(ctx, data, {
+    elapsed_ms,
+    scale: options.scale,
+  });
 }

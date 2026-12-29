@@ -33,9 +33,12 @@ export {
   CDF_CHART_SIZE,
   CDF_X_AXIS_HEIGHT,
   CDF_Y_AXIS_WIDTH,
+  CHART_PREVIEW_SIZE,
   compute_editable_field_rects,
   compute_top_meta_layout,
   get_chart_plot_box,
+  get_chart_preview_size,
+  is_static_chart,
   quantile_reveal_frames_curve,
   SCENE_GEOMETRY,
   type ChartPlotBox,
@@ -55,8 +58,10 @@ export {
 } from "./cdf_chart";
 export {
   render_cdf_preview,
+  render_chart_preview,
   render_visualize_scene,
   type RenderCDFPreviewOptions,
+  type RenderChartPreviewOptions,
   type RenderVisualizeSceneOptions,
   type RenderVisualizeSceneResult,
 } from "./scene";
