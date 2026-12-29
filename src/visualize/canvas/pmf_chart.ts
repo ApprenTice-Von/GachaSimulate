@@ -907,10 +907,10 @@ export function draw_pmf_sidebar(
           : "分箱口径：精确离散（单点统计）"
         : `分箱口径：等宽直方图（箱宽 ${pmf_model.effective_bin_width.toString()}）`;
     const line2 = pmf_model.is_truncated
-      ? `截断范围：至 ${format_x_range_label(pmf_model.x_range)} · 尾外 ${format_tail_percent(pmf_model.tail_ratio)}（未重归一化）`
-      : `完整范围：覆盖 100% 观测样本（${pmf_model.bars.length} 个柱体）`;
+      ? `截断至 ${format_x_range_label(pmf_model.x_range)} · 尾外 ${format_tail_percent(pmf_model.tail_ratio)}（未重归一化）`
+      : `完整范围：100% 样本（${pmf_model.bars.length} 柱）`;
 
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
+    ctx.font = make_font(400, 28, "ui");
     ctx.fillStyle = VISUALIZE_COLORS.text_faint;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
@@ -922,7 +922,7 @@ export function draw_pmf_sidebar(
     ctx.fillText(
       fit_text_ellipsis(ctx, line2, sidebar_rect.width),
       sidebar_rect.x,
-      foot_y + 52,
+      foot_y + 44,
     );
 
     ctx.restore();

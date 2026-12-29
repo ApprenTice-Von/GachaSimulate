@@ -19,17 +19,17 @@
     box-sizing: border-box;
     display: grid;
     flex-shrink: 0;
-    gap: 8px;
+    gap: 6px;
     grid-template-columns: auto minmax(0, 1fr) auto;
     height: var(--workbench-header-height, 52px);
-    padding: 0 12px;
+    padding: 0 10px;
     width: 100%;
   }
 
   .viz-toolbar-left {
     align-items: center;
     display: flex;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
 
@@ -73,13 +73,14 @@
     color: var(--workbench-text-muted);
     display: flex;
     font-size: var(--workbench-font-meta);
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
     overflow: hidden;
   }
 
   .viz-toolbar-file {
     color: var(--workbench-text-muted);
+    flex: 1 1 0;
     font-family: var(--workbench-font-mono);
     min-width: 0;
     overflow: hidden;
@@ -90,12 +91,9 @@
   .viz-toolbar-runs {
     border-left: 1px solid var(--workbench-border);
     color: var(--workbench-text-faint);
-    flex-shrink: 1;
+    flex: 0 0 auto;
     font-family: var(--workbench-font-mono);
-    min-width: 0;
-    overflow: hidden;
-    padding-left: 8px;
-    text-overflow: ellipsis;
+    padding-left: 6px;
     white-space: nowrap;
   }
 
@@ -103,7 +101,7 @@
     align-items: center;
     display: flex;
     flex-shrink: 0;
-    gap: 6px;
+    gap: 5px;
   }
 
   .viz-toolbar-actions .workbench-button--compact {
