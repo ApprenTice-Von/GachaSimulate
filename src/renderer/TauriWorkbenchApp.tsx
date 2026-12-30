@@ -3,12 +3,14 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
 } from "react";
+import type { DisplayTheme } from "../shared/tauri_desktop_contract";
 import { ResultErrorBoundary } from "./components/ResultErrorBoundary";
 import { WorkbenchIcon } from "./components/WorkbenchIcon";
 import type { TauriDesktopClient } from "./desktop_client";
@@ -27,7 +29,12 @@ import {
   type TauriResultSessionState,
 } from "./tauri_result_session_controller";
 import { TauriSimulationController } from "./tauri_simulation_controller";
-import { save_theme, watch_theme, type WorkbenchTheme } from "./theme";
+import {
+  resolve_workbench_theme,
+  save_theme,
+  watch_theme,
+  type WorkbenchTheme,
+} from "./theme";
 
 type TauriWorkbenchPage =
   | "simulation"
@@ -214,9 +221,19 @@ export function TauriWorkbenchApp({
   initial_theme: WorkbenchTheme;
 }) {
   const [theme, set_theme] = useState(initial_theme);
-  useLayoutEffect(() => watch_theme(theme), [theme]);
+  const resolved_theme_ref = useRef<DisplayTheme>(
+    resolve_workbench_theme(initial_theme),
+  );
+  useLayoutEffect(
+    () =>
+      watch_theme(theme, (resolved) => {
+        resolved_theme_ref.current = resolved;
+      }),
+    [theme],
+  );
   const [theme_error, set_theme_error] = useState<string | null>(null);
   const change_theme = (next: WorkbenchTheme) => {
+    resolved_theme_ref.current = resolve_workbench_theme(next);
     set_theme(next);
     set_theme_error(
       save_theme(next)
@@ -231,7 +248,11 @@ export function TauriWorkbenchApp({
     () => new TauriSimulationController(client),
   );
   const [result_controller] = useState(
-    () => new TauriResultSessionController(client),
+    () =>
+      new TauriResultSessionController(
+        client,
+        () => resolved_theme_ref.current,
+      ),
   );
 
   useEffect(() => {

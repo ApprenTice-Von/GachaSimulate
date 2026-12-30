@@ -1,25 +1,50 @@
+import type { DisplayTheme } from "../shared/tauri_desktop_contract";
+
 export type WorkbenchTheme = "light" | "dark" | "system";
 
 const theme_storage_key = "gachasimulate.workbench-theme";
 
 const dark_scheme = "(prefers-color-scheme: dark)";
 
-function apply_theme(theme: WorkbenchTheme) {
-  document.body.dataset.workbenchTheme =
-    theme === "system"
-      ? window.matchMedia(dark_scheme).matches
-        ? "dark"
-        : "light"
-      : theme;
+export function resolve_workbench_theme(theme: WorkbenchTheme): DisplayTheme {
+  if (theme === "dark" || theme === "light") {
+    return theme;
+  }
+  if (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(dark_scheme).matches
+  ) {
+    return "dark";
+  }
+  return "light";
 }
 
-export function watch_theme(theme: WorkbenchTheme) {
-  const apply = () => apply_theme(theme);
+function apply_theme(theme: WorkbenchTheme): DisplayTheme {
+  const resolved = resolve_workbench_theme(theme);
+  if (typeof document !== "undefined" && document.body?.dataset) {
+    document.body.dataset.workbenchTheme = resolved;
+  }
+  return resolved;
+}
+
+export function watch_theme(
+  theme: WorkbenchTheme,
+  on_resolve?: (resolved: DisplayTheme) => void,
+) {
+  const apply = () => {
+    const resolved = apply_theme(theme);
+    on_resolve?.(resolved);
+  };
   apply();
-  if (theme === "system") {
+  if (
+    theme === "system" &&
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function"
+  ) {
     const system_dark = window.matchMedia(dark_scheme);
-    system_dark.addEventListener("change", apply);
-    return () => system_dark.removeEventListener("change", apply);
+    system_dark.addEventListener?.("change", apply);
+    return () => system_dark.removeEventListener?.("change", apply);
   }
 }
 

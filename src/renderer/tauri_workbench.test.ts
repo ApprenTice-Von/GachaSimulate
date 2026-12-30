@@ -12,6 +12,7 @@ import {
   SIMULATION_EVENT_NAME,
   type DesktopCommand,
   type DisplayConfig,
+  type DisplayTheme,
   type ResultCandidateSession,
   type SimulationCommandRequest,
   type SimulationTaskEvent,
@@ -33,6 +34,7 @@ import {
   display_fields_equal,
   TauriResultSessionController,
 } from "./tauri_result_session_controller";
+import { resolve_workbench_theme, watch_theme } from "./theme";
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -1240,4 +1242,253 @@ test("TauriDesktopClient forwards wire events directly and propagates listener e
     (err) => err === exportError,
   );
   assert.equal(exportReceived, 1);
+});
+
+test("resolve_workbench_theme handles explicit themes, missing window/matchMedia, and watch_theme system changes", () => {
+  assert.equal(resolve_workbench_theme("light"), "light");
+  assert.equal(resolve_workbench_theme("dark"), "dark");
+
+  const g = globalThis as Record<string, unknown>;
+  const prev_window = g.window;
+  const prev_document = g.document;
+  try {
+    // Missing window -> system cleanly falls back to "light"
+    delete g.window;
+    assert.equal(resolve_workbench_theme("system"), "light");
+
+    // window without matchMedia -> system cleanly falls back to "light"
+    g.window = {};
+    assert.equal(resolve_workbench_theme("system"), "light");
+
+    // window.matchMedia dark -> light live updates via watch_theme
+    let matches = true;
+    const change_listeners = new Set<() => void>();
+    const body_dataset: Record<string, string> = {};
+    g.document = { body: { dataset: body_dataset } };
+    g.window = {
+      matchMedia: () => ({
+        get matches() {
+          return matches;
+        },
+        addEventListener(event: string, listener: () => void) {
+          if (event === "change") change_listeners.add(listener);
+        },
+        removeEventListener(event: string, listener: () => void) {
+          if (event === "change") change_listeners.delete(listener);
+        },
+      }),
+    };
+
+    assert.equal(resolve_workbench_theme("system"), "dark");
+    const observed: DisplayTheme[] = [];
+    const stop = watch_theme("system", (resolved) => observed.push(resolved));
+    assert.deepEqual(observed, ["dark"]);
+    assert.equal(body_dataset.workbenchTheme, "dark");
+    assert.equal(change_listeners.size, 1);
+
+    matches = false;
+    for (const listener of change_listeners) listener();
+    assert.deepEqual(observed, ["dark", "light"]);
+    assert.equal(body_dataset.workbenchTheme, "light");
+
+    stop?.();
+    assert.equal(change_listeners.size, 0);
+  } finally {
+    if (prev_window === undefined) delete g.window;
+    else g.window = prev_window;
+    if (prev_document === undefined) delete g.document;
+    else g.document = prev_document;
+  }
+});
+
+test("TauriDesktopClient forwards optional defaultTheme and TauriResultSessionController manages canvas theme dirty/save/discard lifecycle", async () => {
+  const baseCandidate = load_fixture<ResultCandidateSession>(
+    "result-candidate-large-total.json",
+  );
+  const makeCandidate = (
+    sessionId: string,
+    theme: DisplayTheme,
+  ): ResultCandidateSession => {
+    const display = make_display_config(baseCandidate.fields.result_item_name, {
+      ...baseCandidate.fields,
+      theme,
+    });
+    return {
+      ...baseCandidate,
+      sessionId,
+      display,
+      fields: {
+        ...baseCandidate.fields,
+        theme,
+        charts: clone_chart_display_configs(baseCandidate.fields.charts),
+      },
+    };
+  };
+
+  let persistedSidecarTheme: DisplayTheme | null = null;
+  let activeConfirmId = "session-fresh-light";
+  const savedThemes: DisplayTheme[] = [];
+
+  const mock = create_mock_transport({
+    select_gsr_result: (args) => {
+      const requested = args?.defaultTheme as DisplayTheme | undefined;
+      const resolvedTheme: DisplayTheme =
+        persistedSidecarTheme ?? requested ?? "dark";
+      return makeCandidate(activeConfirmId, resolvedTheme);
+    },
+    open_simulation_result: (args) => {
+      const requested = args?.defaultTheme as DisplayTheme | undefined;
+      const resolvedTheme: DisplayTheme =
+        persistedSidecarTheme ?? requested ?? "dark";
+      return makeCandidate(activeConfirmId, resolvedTheme);
+    },
+    confirm_result_session: () => ({
+      confirmed: true,
+      activeSessionId: activeConfirmId,
+    }),
+    save_result_fields: (args) => {
+      const req = (
+        args as {
+          request: {
+            sessionId: string;
+            fields: ResultCandidateSession["fields"];
+          };
+        }
+      ).request;
+      savedThemes.push(req.fields.theme);
+      return {
+        sessionId: req.sessionId,
+        display: make_display_config(req.fields.result_item_name, req.fields),
+      };
+    },
+  });
+  const client = createTauriDesktopClient(mock.transport);
+
+  // Direct client checks: undefined omits args, explicit theme passes { defaultTheme }
+  await client.selectGsrResult();
+  await client.selectGsrResult("light");
+  await client.openSimulationResult();
+  await client.openSimulationResult("dark");
+  assert.deepEqual(mock.calls.slice(0, 4), [
+    { command: "select_gsr_result", args: undefined },
+    { command: "select_gsr_result", args: { defaultTheme: "light" } },
+    { command: "open_simulation_result", args: undefined },
+    { command: "open_simulation_result", args: { defaultTheme: "dark" } },
+  ]);
+
+  let currentWorkbenchTheme: DisplayTheme = "light";
+  const controller = new TauriResultSessionController(
+    client,
+    () => currentWorkbenchTheme,
+  );
+
+  // 1. Fresh select_result without sidecar passes defaultTheme="light" and opens clean (dirty === 0)
+  activeConfirmId = "session-fresh-light";
+  persistedSidecarTheme = null;
+  assert.equal(await controller.select_result(), true);
+  assert.deepEqual(
+    mock.calls.filter((c) => c.command === "select_gsr_result").at(-1)?.args,
+    { defaultTheme: "light" },
+  );
+  assert.equal(controller.get_snapshot().draft?.theme, "light");
+  assert.equal(controller.get_snapshot().preview?.theme, "light");
+  assert.equal(controller.get_snapshot().model?.theme, "light");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    0,
+  );
+
+  // Changing workbench theme later must NOT mutate already-open session
+  currentWorkbenchTheme = "dark";
+  assert.equal(controller.get_snapshot().draft?.theme, "light");
+  assert.equal(controller.get_snapshot().preview?.theme, "light");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    0,
+  );
+
+  // 2. change_theme updates draft & preview immutably, marks dirty === 1, and discard reverts without IPC
+  const committedBefore = controller.get_snapshot().result!.fields;
+  controller.change_theme("dark");
+  assert.equal(committedBefore.theme, "light");
+  assert.equal(controller.get_snapshot().draft?.theme, "dark");
+  assert.equal(controller.get_snapshot().preview?.theme, "dark");
+  assert.equal(controller.get_snapshot().model?.theme, "light");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    1,
+  );
+  assert.equal(
+    display_fields_equal(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    false,
+  );
+
+  assert.equal(controller.discard_draft(), true);
+  assert.equal(savedThemes.length, 0);
+  assert.equal(controller.get_snapshot().draft?.theme, "light");
+  assert.equal(controller.get_snapshot().preview?.theme, "light");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    0,
+  );
+
+  // 3. change_theme + save persists theme and resets dirty count to 0
+  controller.change_theme("dark");
+  await controller.save();
+  assert.deepEqual(savedThemes, ["dark"]);
+  assert.equal(controller.get_snapshot().model?.theme, "dark");
+  assert.equal(controller.get_snapshot().result?.fields.theme, "dark");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    0,
+  );
+
+  // 4. open_simulation_result passes latest get_default_theme() ("dark") and opens clean
+  activeConfirmId = "session-sim-dark";
+  persistedSidecarTheme = null;
+  assert.equal(await controller.open_simulation_result(), true);
+  assert.deepEqual(
+    mock.calls.filter((c) => c.command === "open_simulation_result").at(-1)
+      ?.args,
+    { defaultTheme: "dark" },
+  );
+  assert.equal(controller.get_snapshot().preview?.theme, "dark");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    0,
+  );
+
+  // 5. Existing sidecar keeps its persisted theme ("light") even when workbench theme is "dark"
+  activeConfirmId = "session-existing-sidecar";
+  persistedSidecarTheme = "light";
+  assert.equal(await controller.select_result(), true);
+  assert.equal(controller.get_snapshot().preview?.theme, "light");
+  assert.equal(
+    count_dirty_display_fields(
+      controller.get_snapshot().draft!,
+      controller.get_snapshot().result!.fields,
+    ),
+    0,
+  );
 });

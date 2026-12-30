@@ -567,6 +567,27 @@ async function main() {
         0,
         "Expected replay button to be hidden on static summary chart",
       );
+      const expectedCanvasTheme = await app.page.evaluate(
+        () => document.body.dataset.workbenchTheme,
+      );
+      assert.ok(
+        expectedCanvasTheme === "light" || expectedCanvasTheme === "dark",
+        `Expected valid workbench theme, got: ${expectedCanvasTheme}`,
+      );
+      assert.equal(
+        await app.page
+          .getByTestId("visualize-root")
+          .getAttribute("data-canvas-theme"),
+        expectedCanvasTheme,
+        "Expected fresh result canvas theme to default to active workbench theme",
+      );
+      assert.equal(
+        await app.page
+          .getByTestId(`viz-theme-${expectedCanvasTheme}`)
+          .getAttribute("aria-pressed"),
+        "true",
+        "Expected toolbar canvas theme toggle to match default canvas theme",
+      );
 
       await app.page.getByTestId("visualize-edit-button").click();
       const titleInput = app.page.getByTestId("visualize-field-title");
@@ -603,6 +624,7 @@ async function main() {
 
       const savedSidecar = JSON.parse(await fs.readFile(sidecarPath, "utf8"));
       assert.equal(savedSidecar.display_version, 3);
+      assert.equal(savedSidecar.theme, expectedCanvasTheme);
       assert.equal(savedSidecar.title, "离线核心冒烟标题验收");
       assert.equal(savedSidecar.result_item_unit, "抽");
       assert.equal(

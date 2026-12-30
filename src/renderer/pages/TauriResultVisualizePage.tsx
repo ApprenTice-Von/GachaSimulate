@@ -4,13 +4,16 @@ import {
   Check,
   Download,
   FolderOpen,
+  Moon,
   Pencil,
   RotateCcw,
   Save,
+  Sun,
 } from "lucide-react";
 import type { DisplayFields } from "../../shared/result_editor";
 import {
   is_static_chart,
+  SCENE_GEOMETRY,
   type EditableFieldRectMap,
 } from "../../visualize/canvas";
 import type {
@@ -226,6 +229,13 @@ export function TauriResultVisualizePage({
     const error_anchor_field: DisplayField | null = rects[last_field]
       ? last_field
       : (visible_fields[0] ?? null);
+    const meta_row_step =
+      SCENE_GEOMETRY.meta_rows[1].y - SCENE_GEOMETRY.meta_rows[0].y;
+    const title_rect = rects.title ?? SCENE_GEOMETRY.title_rect;
+    const title_scaled_h = title_rect.height * scale;
+    const title_box_h = Math.max(22, title_scaled_h);
+    const title_box_bottom =
+      title_rect.y * scale + (title_scaled_h + title_box_h) / 2;
 
     return visible_fields.map((field) => {
       const rect = rects[field];
@@ -250,8 +260,21 @@ export function TauriResultVisualizePage({
         session.result && session.draft && field_value !== saved_value,
       );
       const scaled_h = rect.height * scale;
-      const box_h = Math.max(22, scaled_h);
-      const box_top = rect.y * scale + (scaled_h - box_h) / 2;
+      let box_h: number;
+      let box_top: number;
+      if (field === "target" || field === "result_item_name") {
+        const max_meta_h = Math.max(14, Math.floor(meta_row_step * scale) - 1);
+        box_h = Math.max(scaled_h, Math.min(20, max_meta_h));
+        box_top = rect.y * scale + (scaled_h - box_h) / 2;
+      } else if (field === "subtitle") {
+        box_h = Math.max(18, scaled_h);
+        const centered_top = rect.y * scale + (scaled_h - box_h) / 2;
+        box_top = Math.max(title_box_bottom + 3, centered_top);
+      } else {
+        box_h = Math.max(22, scaled_h);
+        box_top = rect.y * scale + (scaled_h - box_h) / 2;
+      }
+      const font_size = Math.max(11, rect.font_size * scale);
 
       return (
         <span
@@ -288,10 +311,10 @@ export function TauriResultVisualizePage({
             style={{
               width: "100%",
               height: "100%",
-              fontSize: `${Math.max(12, rect.font_size * scale)}px`,
+              fontSize: `${font_size}px`,
               fontWeight: rect.font_weight,
               fontFamily: rect.font_family,
-              lineHeight: rect.line_height,
+              lineHeight: box_h <= 18 ? 1 : rect.line_height,
               color: rect.color,
               textAlign: rect.text_align,
               boxSizing: "border-box",
@@ -412,6 +435,35 @@ export function TauriResultVisualizePage({
                   </button>
                 ))}
               </div>
+            </div>
+            <span className="viz-toolbar-divider" aria-hidden="true" />
+            <div
+              className="segmented-control segmented-control--compact viz-theme-toggle"
+              role="group"
+              aria-label="画布主题"
+            >
+              <button
+                type="button"
+                data-testid="viz-theme-light"
+                aria-label="浅色画布"
+                aria-pressed={input.theme === "light"}
+                title="浅色画布"
+                disabled={finishing || loading || export_active}
+                onClick={() => controller.change_theme("light")}
+              >
+                <WorkbenchIcon icon={Sun} size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="viz-theme-dark"
+                aria-label="深色画布"
+                aria-pressed={input.theme === "dark"}
+                title="深色画布"
+                disabled={finishing || loading || export_active}
+                onClick={() => controller.change_theme("dark")}
+              >
+                <WorkbenchIcon icon={Moon} size={14} aria-hidden="true" />
+              </button>
             </div>
           </div>
 

@@ -55,7 +55,7 @@ export function TauriSettingsPage({
               <div className="settings-appearance-meta">
                 <h3 className="settings-label">工作台主题</h3>
                 <p className="settings-description settings-theme-note">
-                  主题仅用于工作台。结果图表与导出素材始终使用深色。
+                  工作台主题同时作为新建结果画布的默认主题；在结果可视化顶栏可独立切换画布深浅并随结果保存。
                 </p>
               </div>
               <fieldset className="settings-theme-options">

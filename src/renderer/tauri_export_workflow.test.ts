@@ -23,6 +23,7 @@ import type { Analysis } from "../visualize/types/analysis";
 import type {
   ChartType,
   DisplayConfig,
+  DisplayTheme,
 } from "../visualize/types/display_config";
 import { resolve_export_frame_state } from "../visualize/animation/export_frame";
 import {
@@ -1253,6 +1254,106 @@ test("start_export awaits wait_for_saves to persist preview param drafts before 
       session_controller.get_snapshot().model?.charts.pmf.bin_width,
       10,
     );
+  } finally {
+    disconnect();
+  }
+});
+
+test("toggling canvas theme mid-export does not mutate frozen snapshot.theme across frames", async () => {
+  const h = create_fake_harness();
+  const initial_display = {
+    ...(example_display as DisplayConfig),
+    theme: "dark" as DisplayTheme,
+  };
+  const candidate: ResultCandidateSession = {
+    sessionId: "sess-theme-export",
+    filename: "theme-export.gsr",
+    fields: extract_display_fields(initial_display),
+    analysis: example_analysis as Analysis,
+    display: initial_display,
+  };
+
+  const saved_themes: DisplayTheme[] = [];
+  const session_controller = new TauriResultSessionController({
+    selectGsrResult: async () => candidate,
+    openSimulationResult: async () => candidate,
+    confirmResultSession: async () => ({
+      confirmed: true,
+      activeSessionId: candidate.sessionId,
+    }),
+    saveResultFields: async (req) => {
+      saved_themes.push(req.fields.theme);
+      return {
+        sessionId: req.sessionId,
+        display: {
+          display_version: 3,
+          ...req.fields,
+        },
+      };
+    },
+  });
+  assert.equal(await session_controller.select_result(), true);
+  session_controller.set_active_chart("cdf");
+  // Unsaved theme switch dark -> light should be flushed before export freezes snapshot
+  session_controller.change_theme("light");
+
+  let release_frame_0!: () => void;
+  const frame_0_started = new Promise<void>((resolve) => {
+    h.set_video_frame_gate(async (frame) => {
+      if (frame === 0) {
+        resolve();
+        await new Promise<void>((done) => {
+          release_frame_0 = done;
+        });
+      }
+    });
+  });
+
+  const rendered_themes: Array<{ frame: number; theme: DisplayTheme }> = [];
+  const export_controller = new TauriExportWorkflowController(h.client, {
+    before_prepare: session_controller.wait_for_saves,
+    get_saved_model: () => session_controller.get_snapshot().model,
+    runner_options: {
+      createCanvas: h.createCanvas,
+      waitForFonts: async () => {},
+      sharedBuffers: h.sharedBuffers,
+      renderFrame: (_ctx, snapshot, _elapsed, frame) => {
+        rendered_themes.push({ frame, theme: snapshot.theme });
+      },
+    },
+  });
+  const disconnect = export_controller.connect();
+
+  try {
+    const context = {
+      session_id: candidate.sessionId,
+      default_base_name: build_default_export_base_name(
+        candidate.filename,
+        "cdf",
+      ),
+      chart_type: "cdf" as ChartType,
+    };
+    export_controller.open(context);
+    await export_controller.start_export(context);
+    await frame_0_started;
+
+    // Pending theme switch was flushed before export started
+    assert.deepEqual(saved_themes, ["light"]);
+    assert.deepEqual(rendered_themes, [{ frame: 0, theme: "light" }]);
+
+    // Toggle theme back to dark AND save mid-export -> frozen snapshot MUST remain "light"
+    session_controller.change_theme("dark");
+    await session_controller.save();
+    assert.equal(session_controller.get_snapshot().preview?.theme, "dark");
+    assert.equal(session_controller.get_snapshot().model?.theme, "dark");
+
+    release_frame_0();
+    await h.canvas_disposed;
+
+    assert.equal(rendered_themes.length, EXPORT_FRAME_COUNT);
+    assert.ok(rendered_themes.every((entry) => entry.theme === "light"));
+    assert.deepEqual(h.pushed_png_frames, [EXPORT_PNG_FRAME]);
+    assert.deepEqual(h.finished_tasks, ["task-1"]);
   } finally {
     disconnect();
   }

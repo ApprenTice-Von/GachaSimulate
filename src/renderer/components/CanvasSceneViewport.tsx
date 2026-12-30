@@ -246,6 +246,7 @@ export function CanvasSceneViewport({
       ref={container_ref}
       data-testid="visualize-root"
       data-animation-state={is_animating ? "playing" : "idle"}
+      data-canvas-theme={data.theme}
     >
       <div
         className="canvas-scene-stage"
