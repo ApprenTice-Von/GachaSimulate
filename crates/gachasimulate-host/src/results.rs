@@ -13,7 +13,7 @@ use std::{
 
 use gachasimulate_desktop_contract::{
     Analysis, ConfirmResultSessionRequest, ConfirmResultSessionResponse, DesktopError,
-    DesktopErrorCode, DisplayConfig, ResultCandidateSession, SaveResultFieldsRequest,
+    DesktopErrorCode, DisplayConfig, DisplayTheme, ResultCandidateSession, SaveResultFieldsRequest,
     SavedResultFields, DISPLAY_CONFIG_JSON_BYTE_LIMIT,
 };
 use gachasimulate_types::{CancelToken, MAX_ANALYSIS_JSON_BYTES};
@@ -56,6 +56,25 @@ impl ResultSessionHost {
             .map(|session| session.id.clone())
     }
 
+    /// Resolves the initial directory for the GSR file picker.
+    /// Uses the currently active result's parent directory when still present;
+    /// otherwise ensures and returns the default `results` directory.
+    pub fn default_picker_directory(&self) -> Result<PathBuf, DesktopError> {
+        let active_dir = {
+            let state = self.state.lock().unwrap();
+            state
+                .active
+                .as_ref()
+                .and_then(|session| session.sidecar.parent().map(Path::to_path_buf))
+        };
+        if let Some(dir) = active_dir.filter(|dir| dir.is_dir()) {
+            return Ok(dir);
+        }
+        fs::create_dir_all(&self.config.results_dir)
+            .map_err(|error| desktop_error(DesktopErrorCode::Io, error))?;
+        Ok(self.config.results_dir.clone())
+    }
+
     pub(crate) fn new(config: Arc<HostConfig>, simulation: SimulationHost) -> Self {
         Self {
             config,
@@ -71,10 +90,28 @@ impl ResultSessionHost {
         &self,
         path: Option<&Path>,
     ) -> Result<Option<ResultCandidateSession>, DesktopError> {
-        path.map(|path| self.open_gsr_path(path)).transpose()
+        self.select_gsr_result_with_default_theme(path, None)
+    }
+
+    /// Accepts the path returned by the shell's file picker and applies
+    /// `default_theme` only when no sidecar exists on disk.
+    pub fn select_gsr_result_with_default_theme(
+        &self,
+        path: Option<&Path>,
+        default_theme: Option<DisplayTheme>,
+    ) -> Result<Option<ResultCandidateSession>, DesktopError> {
+        path.map(|path| self.open_gsr_path_with_default_theme(path, default_theme))
+            .transpose()
     }
 
     pub fn open_simulation_result(&self) -> Result<ResultCandidateSession, DesktopError> {
+        self.open_simulation_result_with_default_theme(None)
+    }
+
+    pub fn open_simulation_result_with_default_theme(
+        &self,
+        default_theme: Option<DisplayTheme>,
+    ) -> Result<ResultCandidateSession, DesktopError> {
         let path = self
             .simulation
             .last_completed_result_path()
@@ -84,12 +121,22 @@ impl ResultSessionHost {
                     "No simulation result has been committed",
                 )
             })?;
-        self.open_gsr_path(&path)
+        self.open_gsr_path_with_default_theme(&path, default_theme)
     }
 
     /// Runs the analyzer synchronously for the caller. Shell commands can run
     /// this on their blocking pool. New requests cancel any previous open.
     pub fn open_gsr_path(&self, path: &Path) -> Result<ResultCandidateSession, DesktopError> {
+        self.open_gsr_path_with_default_theme(path, None)
+    }
+
+    /// Runs the analyzer synchronously for the caller, applying `default_theme`
+    /// only when the GSR has no persisted DisplayConfig sidecar on disk.
+    pub fn open_gsr_path_with_default_theme(
+        &self,
+        path: &Path,
+        default_theme: Option<DisplayTheme>,
+    ) -> Result<ResultCandidateSession, DesktopError> {
         if !path.is_absolute()
             || !path
                 .extension()
@@ -132,8 +179,12 @@ impl ResultSessionHost {
         check_open(&cancel)?;
 
         let sidecar = sidecar_path(path);
-        let display = read_sidecar(&sidecar)?
-            .unwrap_or_else(|| DisplayConfig::for_missing_sidecar(&analysis.result_item.name));
+        let display = read_sidecar(&sidecar)?.unwrap_or_else(|| {
+            DisplayConfig::for_missing_sidecar_with_theme(
+                &analysis.result_item.name,
+                default_theme.unwrap_or_default(),
+            )
+        });
         let candidate = ResultCandidateSession {
             session_id: unique_id()
                 .map_err(|error| desktop_error(DesktopErrorCode::Internal, error))?,

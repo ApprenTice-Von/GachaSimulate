@@ -9,7 +9,7 @@ use std::{
 use gachasimulate_config_store::{ConfigStore, ConfigStoreOptions};
 use gachasimulate_desktop_contract::{
     AppLink, CancelSimulationRequest, ConfigRepositoryState, ConfirmResultSessionRequest,
-    ConfirmResultSessionResponse, DesktopError, DesktopErrorCode, InstalledConfig,
+    ConfirmResultSessionResponse, DesktopError, DesktopErrorCode, DisplayTheme, InstalledConfig,
     ResultCandidateSession, SaveResultFieldsRequest, SavedResultFields, SimulationCommandRequest,
     SimulationStatus, SimulationTaskSnapshot, EXPORT_EVENT_NAME, SIMULATION_EVENT_NAME,
 };
@@ -283,19 +283,26 @@ async fn open_results_directory(state: State<'_, AppState>) -> Result<(), Deskto
 
 #[tauri::command]
 async fn select_gsr_result(
-    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    default_theme: Option<DisplayTheme>,
 ) -> Result<Option<ResultCandidateSession>, DesktopError> {
     let host = state.host.clone();
     run_blocking(move || {
-        let picked = app
+        let mut dialog = window
             .dialog()
             .file()
+            .set_parent(&window)
             .set_title("选择 GSR 结果文件")
-            .add_filter("GachaSimulate 结果文件", &["gsr"])
-            .blocking_pick_file();
+            .add_filter("GachaSimulate 结果文件", &["gsr"]);
+        if let Ok(initial_dir) = host.results.default_picker_directory() {
+            dialog = dialog.set_directory(initial_dir);
+        }
+        let picked = dialog.blocking_pick_file();
         match picked {
-            Some(FilePath::Path(path)) => host.results.select_gsr_result(Some(&path)),
+            Some(FilePath::Path(path)) => host
+                .results
+                .select_gsr_result_with_default_theme(Some(&path), default_theme),
             Some(FilePath::Url(_)) => Err(DesktopError::new(
                 DesktopErrorCode::InvalidRequest,
                 "Selected result file is not a local filesystem path",
@@ -309,9 +316,14 @@ async fn select_gsr_result(
 #[tauri::command]
 async fn open_simulation_result(
     state: State<'_, AppState>,
+    default_theme: Option<DisplayTheme>,
 ) -> Result<ResultCandidateSession, DesktopError> {
     let host = state.host.clone();
-    run_blocking(move || host.results.open_simulation_result()).await
+    run_blocking(move || {
+        host.results
+            .open_simulation_result_with_default_theme(default_theme)
+    })
+    .await
 }
 
 #[tauri::command]

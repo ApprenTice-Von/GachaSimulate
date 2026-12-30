@@ -2,6 +2,7 @@
   "sessionId": "session-42",
   "filename": "fixed-example.gsr",
   "fields": {
+    "theme": "dark",
     "title": "标题待填写",
     "subtitle": "副标题待填写",
     "target": "目标待填写",
@@ -67,6 +68,7 @@
   },
   "display": {
     "display_version": 3,
+    "theme": "dark",
     "title": "标题待填写",
     "subtitle": "副标题待填写",
     "target": "目标待填写",

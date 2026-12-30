@@ -7,6 +7,7 @@ import display_fixture from "../fixtures/example_display.json";
 import {
   clone_display_config,
   create_default_display_config,
+  DEFAULT_DISPLAY_THEME,
   DISPLAY_CONFIG_MAX_BIN_WIDTH,
   DISPLAY_CONFIG_VERSION,
   type DisplayConfig,
@@ -50,10 +51,13 @@ test("shared fixtures satisfy Analysis and DisplayConfig v3 contracts", () => {
     analysis_fixture,
   );
   assert.deepEqual(validate_display_config(display_fixture), display_fixture);
-  assert.deepEqual(
-    validate_display_config(create_default_display_config("抽数")),
-    create_default_display_config("抽数"),
-  );
+  const default_display = create_default_display_config("抽数");
+  assert.equal(default_display.theme, DEFAULT_DISPLAY_THEME);
+  assert.deepEqual(validate_display_config(default_display), default_display);
+  const light_display = create_default_display_config("抽数", "light");
+  assert.equal(light_display.theme, "light");
+  assert.deepEqual(validate_display_config(light_display), light_display);
+  assert.deepEqual(clone_display_config(light_display), light_display);
 });
 
 test("DisplayConfig v3 accepts all valid enums, empty non-required strings, and boundary bin_width values", () => {
@@ -67,19 +71,22 @@ test("DisplayConfig v3 accepts all valid enums, empty non-required strings, and 
   base.charts.pmf.note = "";
   base.charts.hazard.note = "";
 
-  for (const x_range of ["all", "p995", "p99"] as const) {
-    for (const markers of ["all", "key", "none"] as const) {
-      for (const bin_width of [null, 1, 10, DISPLAY_CONFIG_MAX_BIN_WIDTH]) {
-        const candidate = clone_display_config(base);
-        candidate.charts.cdf.x_range = x_range;
-        candidate.charts.cdf.markers = markers;
-        candidate.charts.pmf.x_range = x_range;
-        candidate.charts.pmf.bin_width = bin_width;
-        candidate.charts.pmf.show_reference_lines = bin_width === null;
-        candidate.charts.hazard.bin_width = bin_width;
-        candidate.charts.hazard.show_confidence_band = x_range === "all";
-        candidate.charts.hazard.show_low_sample_tail = markers === "none";
-        assert.deepEqual(validate_display_config(candidate), candidate);
+  for (const theme of ["dark", "light"] as const) {
+    for (const x_range of ["all", "p995", "p99"] as const) {
+      for (const markers of ["all", "key", "none"] as const) {
+        for (const bin_width of [null, 1, 10, DISPLAY_CONFIG_MAX_BIN_WIDTH]) {
+          const candidate = clone_display_config(base);
+          candidate.theme = theme;
+          candidate.charts.cdf.x_range = x_range;
+          candidate.charts.cdf.markers = markers;
+          candidate.charts.pmf.x_range = x_range;
+          candidate.charts.pmf.bin_width = bin_width;
+          candidate.charts.pmf.show_reference_lines = bin_width === null;
+          candidate.charts.hazard.bin_width = bin_width;
+          candidate.charts.hazard.show_confidence_band = x_range === "all";
+          candidate.charts.hazard.show_low_sample_tail = markers === "none";
+          assert.deepEqual(validate_display_config(candidate), candidate);
+        }
       }
     }
   }
@@ -192,6 +199,34 @@ test("DisplayConfig v3 rejects v1, v2, legacy fields, unknown/missing fields, in
   };
   delete without_charts.charts;
   assert.throws(() => validate_display_config(without_charts));
+
+  const without_theme = {
+    ...(clone_display_config(valid_v3) as unknown as Record<string, unknown>),
+  };
+  delete without_theme.theme;
+  assert.throws(() => validate_display_config(without_theme));
+
+  for (const bad_theme of [
+    "system",
+    "DARK",
+    "LIGHT",
+    "",
+    null,
+    undefined,
+    0,
+    1,
+    true,
+    {},
+  ]) {
+    assert.throws(
+      () =>
+        validate_display_config({
+          ...clone_display_config(valid_v3),
+          theme: bad_theme,
+        }),
+      /theme/,
+    );
+  }
 
   const without_pmf_bw = clone_display_config(valid_v3);
   delete (without_pmf_bw.charts.pmf as unknown as Record<string, unknown>)

@@ -14,9 +14,10 @@ use std::{
 
 use gachasimulate_desktop_contract::{
     CancelSimulationRequest, ConfigSnapshotProvider, ConfigSource, ConfirmResultSessionRequest,
-    DesktopError, DesktopErrorCode, DisplayConfig, ResolvedConfigSnapshot, ResultCandidateSession,
-    SaveResultFieldsRequest, SimulationCommandRequest, SimulationStatus, SimulationTaskEvent,
-    SimulationTaskSnapshot, WorkerSimulationEvent, WorkerSimulationJob, WorkerSimulationOptions,
+    DesktopError, DesktopErrorCode, DisplayConfig, DisplayTheme, ResolvedConfigSnapshot,
+    ResultCandidateSession, SaveResultFieldsRequest, SimulationCommandRequest, SimulationStatus,
+    SimulationTaskEvent, SimulationTaskSnapshot, WorkerSimulationEvent, WorkerSimulationJob,
+    WorkerSimulationOptions,
 };
 use gachasimulate_host::{DesktopHost, HostConfig, WorkerKiller};
 use gachasimulate_types::fixtures::config_package;
@@ -800,5 +801,130 @@ fn blocked_gsr_replacement_restores_the_old_sidecar() {
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read(&sidecar).unwrap(), saved);
     assert_eq!(result_files(&host).len(), 2);
+    host.shutdown();
+}
+
+#[test]
+fn result_picker_starts_in_default_results_dir_when_empty_and_follows_active_dir() {
+    let root = tempdir().unwrap();
+    let (host, _events) = host(root.path());
+
+    // Without an active result, the picker creates and opens the default results directory.
+    assert!(!host.results_dir().exists());
+    let initial_dir = host.results.default_picker_directory().unwrap();
+    assert_eq!(initial_dir, host.results_dir());
+    assert!(initial_dir.is_dir());
+
+    // Once a result from another directory is active, the picker opens that directory.
+    let custom_dir = root.path().join("custom-results");
+    fs::create_dir_all(&custom_dir).unwrap();
+    let custom_gsr = custom_dir.join("known.gsr");
+    fs::write(&custom_gsr, KNOWN).unwrap();
+    let candidate = host.results.open_gsr_path(&custom_gsr).unwrap();
+    confirm(&host, &candidate);
+    assert_eq!(host.results.default_picker_directory().unwrap(), custom_dir);
+
+    // If that custom directory is later removed, fall back cleanly to the default results dir.
+    fs::remove_dir_all(&custom_dir).unwrap();
+    assert_eq!(
+        host.results.default_picker_directory().unwrap(),
+        host.results_dir()
+    );
+    host.shutdown();
+}
+
+#[test]
+fn missing_sidecar_honors_default_theme_and_persisted_sidecar_preserves_saved_theme() {
+    let root = tempdir().unwrap();
+    let (host, events) = host(root.path());
+    let gsr = root.path().join("theme-test.gsr");
+    let sidecar = gsr.with_extension("visualize.json");
+    fs::write(&gsr, KNOWN).unwrap();
+
+    // Missing sidecar with None defaults to Dark.
+    let opened_default = host
+        .results
+        .open_gsr_path_with_default_theme(&gsr, None)
+        .unwrap();
+    assert_eq!(opened_default.display.theme, DisplayTheme::Dark);
+    assert_eq!(opened_default.fields.theme, DisplayTheme::Dark);
+
+    // Missing sidecar honors requested Light theme via both open and select APIs.
+    let opened_light = host
+        .results
+        .open_gsr_path_with_default_theme(&gsr, Some(DisplayTheme::Light))
+        .unwrap();
+    assert_eq!(opened_light.display.theme, DisplayTheme::Light);
+    assert_eq!(opened_light.fields.theme, DisplayTheme::Light);
+
+    let selected_light = host
+        .results
+        .select_gsr_result_with_default_theme(Some(&gsr), Some(DisplayTheme::Light))
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected_light.display.theme, DisplayTheme::Light);
+    assert_eq!(selected_light.fields.theme, DisplayTheme::Light);
+    assert!(!sidecar.exists());
+
+    // Save as "light", then re-open with Dark and None default_theme: persisted "light" wins.
+    confirm(&host, &selected_light);
+    let saved_light = host
+        .results
+        .save_result_fields(save_request(&selected_light, "light saved"))
+        .unwrap();
+    assert_eq!(saved_light.display.theme, DisplayTheme::Light);
+    assert!(sidecar.is_file());
+
+    let reopened_as_dark_default = host
+        .results
+        .open_gsr_path_with_default_theme(&gsr, Some(DisplayTheme::Dark))
+        .unwrap();
+    assert_eq!(reopened_as_dark_default.display.theme, DisplayTheme::Light);
+    assert_eq!(reopened_as_dark_default.fields.theme, DisplayTheme::Light);
+
+    let reopened_as_none_default = host
+        .results
+        .select_gsr_result_with_default_theme(Some(&gsr), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(reopened_as_none_default.display.theme, DisplayTheme::Light);
+
+    // Save as "dark", then re-open with Light default_theme: persisted "dark" wins.
+    let mut to_dark = save_request(&selected_light, "dark saved");
+    to_dark.fields.theme = DisplayTheme::Dark;
+    let saved_dark = host.results.save_result_fields(to_dark).unwrap();
+    assert_eq!(saved_dark.display.theme, DisplayTheme::Dark);
+
+    let reopened_as_light_default = host
+        .results
+        .open_gsr_path_with_default_theme(&gsr, Some(DisplayTheme::Light))
+        .unwrap();
+    assert_eq!(reopened_as_light_default.display.theme, DisplayTheme::Dark);
+    assert_eq!(reopened_as_light_default.fields.theme, DisplayTheme::Dark);
+
+    // Verify open_simulation_result_with_default_theme follows the same rules.
+    host.simulation.start_simulation(request(3)).unwrap();
+    status(&events, SimulationStatus::Completed);
+    let sim_none = host
+        .results
+        .open_simulation_result_with_default_theme(None)
+        .unwrap();
+    assert_eq!(sim_none.display.theme, DisplayTheme::Dark);
+    let sim_light = host
+        .results
+        .open_simulation_result_with_default_theme(Some(DisplayTheme::Light))
+        .unwrap();
+    assert_eq!(sim_light.display.theme, DisplayTheme::Light);
+
+    confirm(&host, &sim_light);
+    host.results
+        .save_result_fields(save_request(&sim_light, "sim light"))
+        .unwrap();
+    let sim_reopened = host
+        .results
+        .open_simulation_result_with_default_theme(Some(DisplayTheme::Dark))
+        .unwrap();
+    assert_eq!(sim_reopened.display.theme, DisplayTheme::Light);
+
     host.shutdown();
 }

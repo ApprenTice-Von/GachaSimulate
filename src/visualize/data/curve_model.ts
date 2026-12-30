@@ -5,6 +5,7 @@ import {
   clone_chart_display_configs,
   type ChartDisplayConfigs,
   type DisplayConfig,
+  type DisplayTheme,
 } from "../types/display_config";
 import { CDF_MARKER_VIEW_CONFIG } from "../view/cdf_view_config";
 import {
@@ -88,6 +89,7 @@ export interface PreparedCurveData {
 }
 
 export interface CurveViewModel {
+  readonly theme: DisplayTheme;
   readonly title: string;
   readonly target: string;
   readonly result_item: { readonly id: string; readonly name: string };
@@ -232,6 +234,7 @@ export function apply_curve_display(
       : exact_text;
 
   return {
+    theme: display.theme,
     title: display.title,
     target: display.target,
     result_item,

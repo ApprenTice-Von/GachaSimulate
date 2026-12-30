@@ -553,6 +553,7 @@ fn result_candidate_validation_rejects_invalid_display_and_mismatched_fields() {
 fn missing_sidecar_uses_the_v3_defaults() {
     let display = DisplayConfig::for_missing_sidecar("积分");
     assert_eq!(display.display_version, 3);
+    assert_eq!(display.theme, DisplayTheme::Dark);
     assert_eq!(display.title, "标题待填写");
     assert_eq!(display.subtitle, "副标题待填写");
     assert_eq!(display.target, "目标待填写");
@@ -570,6 +571,11 @@ fn missing_sidecar_uses_the_v3_defaults() {
     assert_eq!(display.charts.hazard.bin_width, None);
     assert!(display.charts.hazard.show_confidence_band);
     assert!(!display.charts.hazard.show_low_sample_tail);
+
+    let light = DisplayConfig::for_missing_sidecar_with_theme("积分", DisplayTheme::Light);
+    assert_eq!(light.theme, DisplayTheme::Light);
+    assert_eq!(light.fields().theme, DisplayTheme::Light);
+    assert_eq!(DisplayConfig::from_fields(light.fields()), light);
 }
 
 #[test]
@@ -601,6 +607,26 @@ fn sidecar_validates_v3_schema_ranges_enums_unknown_fields_and_utf8_byte_limits(
     assert!(DisplayConfig::from_sidecar_json(&padded).is_err());
 
     let valid_base = serde_json::to_value(DisplayConfig::for_missing_sidecar("积分")).unwrap();
+
+    // Valid theme values round-trip in both DisplayConfig and DisplayFields.
+    for (wire_theme, expected_theme) in
+        [("dark", DisplayTheme::Dark), ("light", DisplayTheme::Light)]
+    {
+        let mut candidate = valid_base.clone();
+        candidate["theme"] = json!(wire_theme);
+        let bytes = serde_json::to_vec(&candidate).unwrap();
+        let decoded = DisplayConfig::from_sidecar_json(&bytes).unwrap();
+        assert_eq!(decoded.theme, expected_theme);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), candidate);
+
+        let fields = decoded.fields();
+        let fields_value = serde_json::to_value(&fields).unwrap();
+        assert_eq!(fields_value["theme"], json!(wire_theme));
+        assert_eq!(
+            serde_json::from_value::<DisplayFields>(fields_value).unwrap(),
+            fields
+        );
+    }
 
     // Valid boundary bin_width values and all valid enum variants succeed.
     for (x_range, markers, pmf_bw, hazard_bw) in [
@@ -651,6 +677,8 @@ fn sidecar_validates_v3_schema_ranges_enums_unknown_fields_and_utf8_byte_limits(
     empty_name["result_item_name"] = json!("");
     let mut missing_charts = valid_base.clone();
     missing_charts.as_object_mut().unwrap().remove("charts");
+    let mut missing_theme = valid_base.clone();
+    missing_theme.as_object_mut().unwrap().remove("theme");
     let mut legacy_top_note = valid_base.clone();
     legacy_top_note
         .as_object_mut()
@@ -719,6 +747,7 @@ fn sidecar_validates_v3_schema_ranges_enums_unknown_fields_and_utf8_byte_limits(
         wrong_version_4,
         empty_name,
         missing_charts,
+        missing_theme,
         legacy_top_note,
         unknown_top,
         unknown_charts,
@@ -732,7 +761,33 @@ fn sidecar_validates_v3_schema_ranges_enums_unknown_fields_and_utf8_byte_limits(
         positional_charts,
         positional_summary,
         json!([3, "title", "subtitle", "target", "积分", "", {}]),
+        json!([3, "dark", "title", "subtitle", "target", "积分", "", {}]),
     ];
+
+    for bad_theme in [
+        json!("system"),
+        json!("DARK"),
+        json!(""),
+        json!(null),
+        json!(0),
+        json!(1),
+    ] {
+        let mut candidate = valid_base.clone();
+        candidate["theme"] = bad_theme.clone();
+        invalid_cases.push(candidate);
+
+        let mut fields_value =
+            serde_json::to_value(DisplayConfig::for_missing_sidecar("积分").fields()).unwrap();
+        fields_value["theme"] = bad_theme;
+        assert!(serde_json::from_value::<DisplayFields>(fields_value).is_err());
+    }
+    let mut fields_missing_theme =
+        serde_json::to_value(DisplayConfig::for_missing_sidecar("积分").fields()).unwrap();
+    fields_missing_theme
+        .as_object_mut()
+        .unwrap()
+        .remove("theme");
+    assert!(serde_json::from_value::<DisplayFields>(fields_missing_theme).is_err());
 
     for bad_enum in [
         json!("p95"),
@@ -797,9 +852,10 @@ fn sidecar_validates_v3_schema_ranges_enums_unknown_fields_and_utf8_byte_limits(
         );
     }
 
-    let fractional_spelling = br#"{"display_version":3.0,"title":"","subtitle":"","target":"","result_item_name":"score","result_item_unit":"","charts":{"summary":{"note":""},"cdf":{"note":"","x_range":"all","markers":"all"},"pmf":{"note":"","bin_width":5.0,"x_range":"all","show_reference_lines":true},"hazard":{"note":"","bin_width":null,"show_confidence_band":true,"show_low_sample_tail":false}}}"#;
+    let fractional_spelling = br#"{"display_version":3.0,"theme":"dark","title":"","subtitle":"","target":"","result_item_name":"score","result_item_unit":"","charts":{"summary":{"note":""},"cdf":{"note":"","x_range":"all","markers":"all"},"pmf":{"note":"","bin_width":5.0,"x_range":"all","show_reference_lines":true},"hazard":{"note":"","bin_width":null,"show_confidence_band":true,"show_low_sample_tail":false}}}"#;
     let decoded = DisplayConfig::from_sidecar_json(fractional_spelling).unwrap();
     assert_eq!(decoded.display_version, 3);
+    assert_eq!(decoded.theme, DisplayTheme::Dark);
     assert_eq!(decoded.charts.pmf.bin_width, Some(5));
 }
 

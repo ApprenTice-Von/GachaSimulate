@@ -6,6 +6,9 @@ export const DEFAULT_SUMMARY_NOTE =
 export const DEFAULT_HAZARD_NOTE =
   "条件达成率表示此前未达成时在当次或当前区间达成的概率；低幸存样本尾部波动较大。";
 
+export type DisplayTheme = "dark" | "light";
+export const DEFAULT_DISPLAY_THEME: DisplayTheme = "dark";
+
 export type ChartType = "summary" | "cdf" | "pmf" | "hazard";
 export type ChartXRange = "all" | "p995" | "p99";
 export type CdfMarkerMode = "all" | "key" | "none";
@@ -43,6 +46,7 @@ export interface ChartDisplayConfigs {
 
 export interface DisplayConfig {
   display_version: typeof DISPLAY_CONFIG_VERSION;
+  theme: DisplayTheme;
   title: string;
   subtitle: string;
   target: string;
@@ -86,9 +90,11 @@ export function create_default_chart_display_configs(): ChartDisplayConfigs {
 
 export function create_default_display_config(
   result_item_name: string,
+  theme: DisplayTheme = DEFAULT_DISPLAY_THEME,
 ): DisplayConfig {
   return {
     display_version: DISPLAY_CONFIG_VERSION,
+    theme,
     title: "标题待填写",
     subtitle: "副标题待填写",
     target: "目标待填写",
@@ -112,6 +118,7 @@ export function clone_chart_display_configs(
 export function clone_display_config(display: DisplayConfig): DisplayConfig {
   return {
     display_version: display.display_version,
+    theme: display.theme,
     title: display.title,
     subtitle: display.subtitle,
     target: display.target,

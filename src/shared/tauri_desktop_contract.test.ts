@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { prepare_curve_data } from "../visualize/data/curve_model";
 import {
+  DEFAULT_DISPLAY_THEME,
   DISPLAY_CONFIG_JSON_BYTE_LIMIT,
   DISPLAY_CONFIG_MAX_BIN_WIDTH,
   DISPLAY_CONFIG_VERSION,
@@ -16,6 +17,7 @@ import {
   type DesktopError,
   type DesktopEvents,
   type DesktopResponse,
+  type DisplayTheme,
   type ResultCandidateSession,
   type SimulationTaskEvent,
   type SimulationTaskSnapshot,
@@ -93,9 +95,24 @@ test("start request validates user-input limits and safe filenames", () => {
 });
 
 test("result candidate and display save fixtures preserve BigInt totals and enforce v3 / 16 MiB save rules", () => {
+  const default_theme: DisplayTheme = DEFAULT_DISPLAY_THEME;
+  assert.equal(default_theme, "dark");
+  const select_args_default: DesktopArgs<"select_gsr_result"> = undefined;
+  const select_args_light: DesktopArgs<"select_gsr_result"> = {
+    defaultTheme: "light",
+  };
+  const open_sim_args_dark: DesktopArgs<"open_simulation_result"> = {
+    defaultTheme: "dark",
+  };
+  assert.equal(select_args_default, undefined);
+  assert.equal(select_args_light.defaultTheme, "light");
+  assert.equal(open_sim_args_dark.defaultTheme, "dark");
+
   const candidate: DesktopResponse<"open_simulation_result"> =
     fixture<ResultCandidateSession>("result-candidate-large-total.json");
   assert.deepEqual(JSON.parse(JSON.stringify(candidate)), candidate);
+  assert.equal(candidate.fields.theme, "dark");
+  assert.equal(candidate.display.theme, "dark");
   const prepared = prepare_curve_data(candidate.analysis);
   assert.equal(prepared.total_result, 9007199254740993n);
   assert.equal(prepared.total_result_text, "9007199254740993");
@@ -117,6 +134,23 @@ test("result candidate and display save fixtures preserve BigInt totals and enfo
   });
 
   const display = clone_display_config(candidate.display);
+  for (const theme of ["dark", "light"] as const) {
+    const themed = { ...clone_display_config(display), theme };
+    assert.deepEqual(validateDisplayConfig(themed), themed);
+  }
+  const missing_theme = {
+    ...(clone_display_config(display) as unknown as Record<string, unknown>),
+  };
+  delete missing_theme.theme;
+  assert.throws(() => validateDisplayConfig(missing_theme));
+  for (const bad_theme of ["system", "DARK", "", null, 1]) {
+    assert.throws(() =>
+      validateDisplayConfig({
+        ...clone_display_config(display),
+        theme: bad_theme,
+      }),
+    );
+  }
   assert.throws(() =>
     validateDisplayConfig({
       ...clone_display_config(display),

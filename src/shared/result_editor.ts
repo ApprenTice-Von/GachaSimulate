@@ -4,6 +4,7 @@ import {
 } from "../visualize/types/display_config";
 
 export const DISPLAY_FIELD_KEYS = [
+  "theme",
   "title",
   "subtitle",
   "target",
@@ -16,6 +17,7 @@ export type DisplayFields = Omit<DisplayConfig, "display_version">;
 
 export function extract_display_fields(display: DisplayConfig): DisplayFields {
   return {
+    theme: display.theme,
     title: display.title,
     subtitle: display.subtitle,
     target: display.target,
@@ -27,6 +29,7 @@ export function extract_display_fields(display: DisplayConfig): DisplayFields {
 
 export function clone_display_fields(fields: DisplayFields): DisplayFields {
   return {
+    theme: fields.theme,
     title: fields.title,
     subtitle: fields.subtitle,
     target: fields.target,

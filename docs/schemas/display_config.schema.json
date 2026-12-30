@@ -5,6 +5,7 @@
   "additionalProperties": false,
   "required": [
     "display_version",
+    "theme",
     "title",
     "subtitle",
     "target",
@@ -14,6 +15,7 @@
   ],
   "properties": {
     "display_version": { "const": 3 },
+    "theme": { "$ref": "#/$defs/display_theme" },
     "title": { "type": "string" },
     "subtitle": { "type": "string" },
     "target": { "type": "string" },
@@ -76,6 +78,10 @@
     }
   },
   "$defs": {
+    "display_theme": {
+      "type": "string",
+      "enum": ["dark", "light"]
+    },
     "chart_x_range": {
       "type": "string",
       "enum": ["all", "p995", "p99"]

@@ -47,6 +47,7 @@ test("prepare_curve_data and apply_curve_display preserve exact 9007199254740993
   assert.equal(prepared.runs_text, analysis.totals.runs);
 
   const model = apply_curve_display(prepared, display);
+  assert.equal(model.theme, "dark");
   assert.equal(model.total_result, 9007199254740993n);
   assert.equal(model.total_result_text, "9007199254740993");
   assert.equal(model.total_result_display, "9007199254740993 积分");
@@ -176,4 +177,25 @@ test("apply_curve_display allows temporary empty result_item_name for edit previ
     () => validate_display_config(draft_display),
     /result_item_name/,
   );
+});
+
+test("apply_curve_display propagates DisplayConfig theme onto CurveViewModel", () => {
+  const analysis = load_large_total_analysis();
+  const prepared = prepare_curve_data(analysis);
+
+  const dark_model = apply_curve_display(
+    prepared,
+    create_default_display_config(analysis.result_item.name, "dark"),
+  );
+  assert.equal(dark_model.theme, "dark");
+
+  const light_display = create_default_display_config(
+    analysis.result_item.name,
+    "light",
+  );
+  const light_model = apply_curve_display(prepared, light_display);
+  assert.equal(light_model.theme, "light");
+
+  const built_light = build_curve_view_model(analysis, light_display);
+  assert.equal(built_light.theme, "light");
 });

@@ -1,6 +1,7 @@
 {
   "sessionId": "session-42",
   "fields": {
+    "theme": "dark",
     "title": "积分分布",
     "subtitle": "固定种子",
     "target": "累计积分",

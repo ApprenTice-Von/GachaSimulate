@@ -1,6 +1,7 @@
 import { validate_display_config } from "../visualize/data/validate_display_config";
 import type { Analysis } from "../visualize/types/analysis";
 import {
+  DEFAULT_DISPLAY_THEME,
   DISPLAY_CONFIG_MAX_BIN_WIDTH,
   DISPLAY_CONFIG_VERSION,
   type CdfChartDisplayConfig,
@@ -9,6 +10,7 @@ import {
   type ChartType,
   type ChartXRange,
   type DisplayConfig,
+  type DisplayTheme,
   type HazardChartDisplayConfig,
   type PmfChartDisplayConfig,
   type SummaryChartDisplayConfig,
@@ -35,7 +37,11 @@ import type {
 } from "./tauri_export_contract";
 import { EXPORT_EVENT_NAME } from "./tauri_export_contract";
 
-export { DISPLAY_CONFIG_MAX_BIN_WIDTH, DISPLAY_CONFIG_VERSION };
+export {
+  DEFAULT_DISPLAY_THEME,
+  DISPLAY_CONFIG_MAX_BIN_WIDTH,
+  DISPLAY_CONFIG_VERSION,
+};
 export type {
   Analysis,
   AppLink,
@@ -48,6 +54,7 @@ export type {
   ConfigSource,
   DisplayConfig,
   DisplayFields,
+  DisplayTheme,
   HazardChartDisplayConfig,
   InstalledConfig,
   PmfChartDisplayConfig,
@@ -182,8 +189,14 @@ export type DesktopCommands = {
     result: SimulationTaskSnapshot;
   };
   open_results_directory: { args: undefined; result: void };
-  select_gsr_result: { args: undefined; result: ResultCandidateSession | null };
-  open_simulation_result: { args: undefined; result: ResultCandidateSession };
+  select_gsr_result: {
+    args: { defaultTheme?: DisplayTheme } | undefined;
+    result: ResultCandidateSession | null;
+  };
+  open_simulation_result: {
+    args: { defaultTheme?: DisplayTheme } | undefined;
+    result: ResultCandidateSession;
+  };
   confirm_result_session: {
     args: { request: ConfirmResultSessionRequest };
     result: ConfirmResultSessionResponse;

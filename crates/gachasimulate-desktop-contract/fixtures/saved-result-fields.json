@@ -2,6 +2,7 @@
   "sessionId": "session-42",
   "display": {
     "display_version": 3,
+    "theme": "dark",
     "title": "积分分布",
     "subtitle": "固定种子",
     "target": "累计积分",
