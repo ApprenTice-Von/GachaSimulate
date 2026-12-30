@@ -219,3 +219,104 @@ export function fit_number_font_size(
   }
   return candidate;
 }
+
+/**
+ * Measures the rendered horizontal width of a single integer (`start === end`)
+ * or integer interval (`start–end`) using thin-gap 3-digit grouping on endpoints.
+ */
+export function measure_grouped_interval_width(
+  ctx: Pick<Canvas2DContext, "measureText">,
+  start: bigint,
+  end: bigint,
+  font_size: number,
+): number {
+  const start_text = start.toString();
+  if (start === end) {
+    return measure_grouped_number_width(ctx, start_text, font_size);
+  }
+  const end_text = end.toString();
+  return (
+    measure_grouped_number_width(ctx, start_text, font_size) +
+    ctx.measureText("–").width +
+    measure_grouped_number_width(ctx, end_text, font_size)
+  );
+}
+
+/**
+ * Computes a shrunk font size for a single grouped integer or grouped interval
+ * (`start–end`) so extreme BigInt ranges (up to u64::MAX) never overflow.
+ */
+export function fit_interval_font_size(
+  ctx: Pick<Canvas2DContext, "font" | "measureText">,
+  start: bigint,
+  end: bigint,
+  base_size: number,
+  max_width: number,
+  build_font: (size: number) => string,
+  min_size = 16,
+): number {
+  if (max_width <= 0) return base_size;
+  ctx.font = build_font(base_size);
+  const measured = measure_grouped_interval_width(ctx, start, end, base_size);
+  if (measured <= max_width || measured <= 0) {
+    return base_size;
+  }
+  const scaled = Math.floor((base_size * max_width) / measured);
+  let candidate = Math.max(min_size, Math.min(base_size, scaled));
+  ctx.font = build_font(candidate);
+  while (
+    candidate > min_size &&
+    measure_grouped_interval_width(ctx, start, end, candidate) > max_width
+  ) {
+    candidate -= 1;
+    ctx.font = build_font(candidate);
+  }
+  return candidate;
+}
+
+/**
+ * Draws a single integer or integer interval (`start–end`) using thin-gap
+ * 3-digit grouping on each endpoint. Returns the rendered horizontal width.
+ */
+export function draw_grouped_interval(
+  ctx: Pick<Canvas2DContext, "fillText" | "measureText" | "textAlign">,
+  start: bigint,
+  end: bigint,
+  x: number,
+  y: number,
+  font_size: number,
+  align: "left" | "center" | "right" = "left",
+): number {
+  const start_text = start.toString();
+  if (start === end) {
+    return draw_grouped_number(ctx, start_text, x, y, font_size, align);
+  }
+  const end_text = end.toString();
+  const start_w = measure_grouped_number_width(ctx, start_text, font_size);
+  const sep = "–";
+  const sep_w = ctx.measureText(sep).width;
+  const end_w = measure_grouped_number_width(ctx, end_text, font_size);
+  const total_w = start_w + sep_w + end_w;
+
+  let cursor_x = x;
+  if (align === "center") {
+    cursor_x = x - total_w / 2;
+  } else if (align === "right") {
+    cursor_x = x - total_w;
+  }
+
+  const prev_align = ctx.textAlign;
+  ctx.textAlign = "left";
+  draw_grouped_number(ctx, start_text, cursor_x, y, font_size, "left");
+  ctx.fillText(sep, cursor_x + start_w, y);
+  draw_grouped_number(
+    ctx,
+    end_text,
+    cursor_x + start_w + sep_w,
+    y,
+    font_size,
+    "left",
+  );
+  ctx.textAlign = prev_align;
+  return total_w;
+}

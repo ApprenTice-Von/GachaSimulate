@@ -17,13 +17,17 @@ import {
   type ChartType,
   type DisplayConfig,
   type DisplayField,
+  type DisplayTheme,
 } from "../types/display_config";
 import {
   CDF_CHART_SIZE,
   CHART_PREVIEW_SIZE,
   compute_bigint_x_ticks,
   compute_canvas_marker_views,
+  compute_crystal_yaw,
   compute_editable_field_rects,
+  DARK_VISUALIZE_PALETTE,
+  DEFAULT_CRYSTAL_YAW,
   draw_cdf_chart,
   fit_text_ellipsis,
   get_cached_cdf_range_model,
@@ -33,7 +37,9 @@ import {
   get_chart_preview_size,
   get_scene_body_layout,
   get_staircase_geometry,
+  get_visualize_palette,
   is_static_chart,
+  LIGHT_VISUALIZE_PALETTE,
   measure_grouped_number_width,
   NUMBER_GROUP_GAP_EM,
   quantile_reveal_frames_curve,
@@ -53,6 +59,8 @@ interface DrawnTextCall {
   readonly y: number;
   readonly font: string;
   readonly alpha: number;
+  readonly textAlign: CanvasTextAlign;
+  readonly fillStyle: string;
 }
 
 interface FillRectCall {
@@ -281,6 +289,8 @@ function create_mock_canvas_context() {
         y,
         font: this.font,
         alpha: this.globalAlpha,
+        textAlign: this.textAlign,
+        fillStyle: String(this.fillStyle),
       });
       ops.push(
         `fillText:${text}@${x.toFixed(2)},${y.toFixed(2)}:${this.font}:${this.globalAlpha.toFixed(3)}`,
@@ -470,6 +480,8 @@ test("Summary (default) scene renders static 3-tier overview with zero gradients
   assert.ok(drawn.includes("P50"));
   assert.ok(drawn.includes("MEAN"));
   assert.ok(drawn.includes("P95"));
+  assert.ok(drawn.includes("至少 50% 结果不超过该值"));
+  assert.ok(drawn.includes("至少 95% 结果不超过该值"));
   assert.ok(drawn.includes("≤ 均值占比 "));
   assert.ok(drawn.includes("MIN"));
   assert.ok(drawn.includes("MAX"));
@@ -668,11 +680,17 @@ test("PMF scene supports discrete/binned modes, x_range truncation without renor
   assert.ok(disc_texts.includes("分布形态"));
   assert.ok(disc_texts.includes("MODE"));
   assert.ok(disc_texts.includes("IQR"));
-  assert.ok(disc_texts.includes("MEAN / P50"));
+  assert.ok(disc_texts.includes("STD"));
+  assert.ok(disc_texts.includes("标准差"));
+  assert.ok(disc_texts.includes("相对波动 CV"));
+  assert.equal(disc_texts.includes("MEAN / P50"), false);
+  assert.equal(
+    disc_texts.some((t) => t.includes("PEAK 10")),
+    false,
+  );
   assert.ok(disc_texts.some((t) => t.includes("精确离散")));
-  assert.ok(disc_texts.includes("MODE "));
   // Regression: full-range PMF footer must NOT truncate with ellipsis
-  const disc_footer = disc_texts.find((t) => t.startsWith("完整范围："));
+  const disc_footer = disc_texts.find((t) => t.startsWith("100% 完整样本"));
   assert.ok(disc_footer, "PMF full-range footer line should render");
   assert.equal(
     disc_footer.includes("…"),
@@ -699,7 +717,7 @@ test("PMF scene supports discrete/binned modes, x_range truncation without renor
     ),
   );
   // Regression: truncated PMF footer disclaimer must NOT truncate with ellipsis
-  const p99_footer = rec_bin_on.texts.find((t) => t.text.startsWith("截断至 "));
+  const p99_footer = rec_bin_on.texts.find((t) => t.text.startsWith("至 P99"));
   assert.ok(p99_footer, "PMF truncated footer line should render");
   assert.ok(
     p99_footer.text.includes("（未重归一化）") &&
@@ -785,6 +803,10 @@ test("Hazard scene omits unit/total_result, supports CI & tail toggles, enforces
   assert.ok(hidden_texts.includes("可靠段峰值"));
   assert.ok(hidden_texts.includes("可靠分析上限"));
   assert.ok(hidden_texts.includes("低样本尾部已隐藏"));
+  assert.ok(hidden_texts.includes("PEAK"));
+  assert.ok(hidden_texts.includes("幸存样本"));
+  // Override #2: Hazard has a SINGLE plot area ONLY (no upper-left local zoom inset)
+  assert.equal(hidden_texts.includes("前段细节放大"), false);
   // total_result must NOT appear on hazard header
   const hidden_nums = reconstruct_grouped_numbers(
     rec_hidden.ctx,
@@ -828,7 +850,7 @@ test("Hazard scene omits unit/total_result, supports CI & tail toggles, enforces
     0,
     CHART_PREVIEW_SIZE.width,
     CHART_PREVIEW_SIZE.height,
-    72,
+    86,
   );
   const cutoff_x =
     preview_plot.left +
@@ -857,7 +879,9 @@ test("Hazard scene omits unit/total_result, supports CI & tail toggles, enforces
     elapsed_ms: ANIMATION_TOTAL_MS,
   });
   const has_ci_fill = (r: ReturnType<typeof create_mock_canvas_context>) =>
-    r.fills.some((f) => f.fillStyle === "rgba(34, 211, 238, 0.14)");
+    r.fills.some(
+      (f) => f.fillStyle === DARK_VISUALIZE_PALETTE.colors.hazard_ci_fill,
+    );
   assert.equal(has_ci_fill(rec_tail), true);
   assert.equal(has_ci_fill(rec_no_ci), false);
 
@@ -874,7 +898,9 @@ test("Hazard scene omits unit/total_result, supports CI & tail toggles, enforces
     return frame_rec;
   };
   const has_tail_stroke = (r: ReturnType<typeof create_mock_canvas_context>) =>
-    r.strokes.some((s) => s.strokeStyle === "rgba(155, 167, 185, 0.65)");
+    r.strokes.some(
+      (s) => s.strokeStyle === DARK_VISUALIZE_PALETTE.colors.hazard_tail_line,
+    );
 
   const f30 = render_hazard_frame(30);
   const f48 = render_hazard_frame(48);
@@ -1217,7 +1243,7 @@ test("large exact X-axis ticks stay within plot and canvas bounds in preview and
   const preview_plot = get_chart_plot_box(0, 0);
   const preview_tick_calls = preview.texts.filter(
     (t) =>
-      /^\d+$/.test(t.text) && Math.abs(t.y - (preview_plot.bottom + 14)) < 1,
+      /^\d+$/.test(t.text) && Math.abs(t.y - (preview_plot.bottom + 20)) < 1,
   );
   const preview_ticks = reconstruct_grouped_numbers(
     preview.ctx,
@@ -1255,7 +1281,7 @@ test("large exact X-axis ticks stay within plot and canvas bounds in preview and
     cdf_layout.chart_rect.height,
   );
   const scene_tick_calls = scene.texts.filter(
-    (t) => /^\d+$/.test(t.text) && Math.abs(t.y - (scene_plot.bottom + 14)) < 1,
+    (t) => /^\d+$/.test(t.text) && Math.abs(t.y - (scene_plot.bottom + 20)) < 1,
   );
   const scene_ticks = reconstruct_grouped_numbers(scene.ctx, scene_tick_calls);
   assert.ok(scene_ticks.length >= 2);
@@ -1418,7 +1444,7 @@ test("staircase geometry caches per (points, plot), skips hidden curve frames, a
       current_path.push({ x, y });
     };
     ctx.stroke = () => {
-      if (ctx.lineWidth === 7) {
+      if (ctx.lineWidth === 7.5) {
         strokes.push(current_path);
       }
     };
@@ -1626,7 +1652,7 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column a
       current_path.push({ x, y });
     };
     ctx.stroke = () => {
-      if (ctx.lineWidth === 7) {
+      if (ctx.lineWidth === 7.5) {
         strokes.push(current_path);
       }
     };
@@ -1663,7 +1689,7 @@ test("high-cardinality CDF (60,000 distinct values) decimates per 0.5px column a
 test("staircase decimation edge cases: full [0,1] span worst-case bound and single-column datasets", () => {
   const plot = get_chart_plot_box(0, 0);
   const max_vertices = (Math.floor(plot.width * 2) + 1) * 2;
-  assert.equal(max_vertices, 9954);
+  assert.equal(max_vertices, 9826);
 
   const dense_count = 50_000;
   const dense_points: ExactCDFPoint[] = new Array(dense_count);
@@ -1823,7 +1849,7 @@ test("all 4 charts emit only bundled font weights, grow result_item_name edit re
   assert.equal(gcd_rec.gradient_calls, 0);
   assert.ok(gcd_rec.texts.some((t) => t.text.includes("步长 = 160")));
 
-  // 4. Hazard small-sample (runs = 100) and u64::MAX sparse fallback (bin_width = 1)
+  // 4. Hazard small-sample (runs = 100) with hidden low-sample tail MUST show BOTH warnings
   const small_analysis = build_analysis_from_counts(
     Array.from({ length: 10 }, (_, i) => [BigInt(i + 1), 10] as const),
   );
@@ -1834,7 +1860,61 @@ test("all 4 charts emit only bundled font weights, grow result_item_name edit re
     elapsed_ms: ANIMATION_TOTAL_MS,
   });
   assert.equal(small_rec.gradient_calls, 0);
-  assert.ok(small_rec.texts.some((t) => t.text.includes("小样本参考")));
+  const small_pill_text = small_rec.texts.find((t) =>
+    t.text.includes("小样本参考"),
+  );
+  const hidden_tail_pill_text = small_rec.texts.find((t) =>
+    t.text.includes("低样本尾部已隐藏"),
+  );
+  assert.ok(small_pill_text, "expected small-sample warning pill in scene");
+  assert.ok(
+    hidden_tail_pill_text,
+    "expected hidden-tail warning pill alongside small-sample pill in scene",
+  );
+  // Both pills sit cleanly side-by-side without overlapping
+  small_rec.ctx.font = small_pill_text.font;
+  const small_pill_half_w =
+    small_rec.ctx.measureText(small_pill_text.text).width / 2 + 17;
+  small_rec.ctx.font = hidden_tail_pill_text.font;
+  const tail_pill_half_w =
+    small_rec.ctx.measureText(hidden_tail_pill_text.text).width / 2 + 17;
+  assert.ok(
+    small_pill_text.x + small_pill_half_w <
+      hidden_tail_pill_text.x - tail_pill_half_w,
+    "small-sample and hidden-tail header pills must not overlap",
+  );
+
+  // Standalone chart preview (no sidebar!) must also display BOTH warnings
+  const small_prev_rec = create_mock_canvas_context();
+  render_chart_preview(small_prev_rec.ctx, small_model, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.ok(
+    small_prev_rec.texts.some((t) => t.text.includes("小样本参考")),
+    "expected small-sample warning pill in chart preview",
+  );
+  assert.ok(
+    small_prev_rec.texts.some((t) => t.text.includes("低样本尾部已隐藏")),
+    "expected hidden-tail warning pill in chart preview",
+  );
+
+  // Enabling show_low_sample_tail retains small-sample warning and removes hidden-tail pill
+  const small_tail_shown_display = clone_display_config(short_display);
+  small_tail_shown_display.charts.hazard.show_low_sample_tail = true;
+  const small_tail_shown_rec = create_mock_canvas_context();
+  render_chart_preview(
+    small_tail_shown_rec.ctx,
+    build_curve_view_model(small_analysis, small_tail_shown_display),
+    { chart_type: "hazard", elapsed_ms: ANIMATION_TOTAL_MS },
+  );
+  assert.ok(
+    small_tail_shown_rec.texts.some((t) => t.text.includes("小样本参考")),
+  );
+  assert.equal(
+    small_tail_shown_rec.texts.some((t) => t.text.includes("低样本尾部已隐藏")),
+    false,
+  );
 
   const u64_sparse_analysis: Analysis = {
     result_item: { id: "score", name: "积分" },
@@ -1901,7 +1981,7 @@ test("u64::MAX (20-digit) sidebar values and dual-endpoint intervals fit strictl
   const sidebar_right = sidebar_left + SCENE_GEOMETRY.statistic.width;
 
   const assert_sidebar_bounds = (
-    chart_type: "cdf" | "pmf",
+    chart_type: "cdf" | "pmf" | "hazard",
     rec: ReturnType<typeof create_mock_canvas_context>,
   ) => {
     const sidebar_calls = rec.texts.filter(
@@ -1911,21 +1991,36 @@ test("u64::MAX (20-digit) sidebar values and dual-endpoint intervals fit strictl
     for (const call of sidebar_calls) {
       rec.ctx.font = call.font;
       const w = rec.ctx.measureText(call.text).width;
-      // Right-aligned unit slot starts at sidebar_right; left-aligned content starts inside sidebar
-      if (call.text.startsWith("单位：")) {
-        assert.ok(call.x <= sidebar_right + 1);
-        assert.ok(call.x - w >= sidebar_left - 1);
-      } else {
-        assert.ok(
-          call.x + w <= sidebar_right + 2,
-          `${chart_type} sidebar text "${call.text}" (${call.font}) right=${(call.x + w).toFixed(1)} exceeded sidebar_right=${sidebar_right}`,
-        );
-      }
+      const left =
+        call.textAlign === "right"
+          ? call.x - w
+          : call.textAlign === "center"
+            ? call.x - w / 2
+            : call.x;
+      const right =
+        call.textAlign === "right"
+          ? call.x
+          : call.textAlign === "center"
+            ? call.x + w / 2
+            : call.x + w;
+      assert.ok(
+        left >= sidebar_left - 2,
+        `${chart_type} sidebar text "${call.text}" (${call.font}, align=${call.textAlign}) left=${left.toFixed(1)} fell below sidebar_left=${sidebar_left}`,
+      );
+      assert.ok(
+        right <= sidebar_right + 2,
+        `${chart_type} sidebar text "${call.text}" (${call.font}, align=${call.textAlign}) right=${right.toFixed(1)} exceeded sidebar_right=${sidebar_right}`,
+      );
+      assert.equal(
+        call.text.includes("NaN") || call.text.includes("Infinity"),
+        false,
+        `${chart_type} sidebar emitted invalid numeric text "${call.text}"`,
+      );
     }
     return sidebar_calls;
   };
 
-  // PMF sidebar: IQR interval, 20-digit IQR span, and side-by-side MEAN/P50
+  // PMF sidebar: MODE, IQR interval, 20-digit IQR span, and 19-digit STD (relocating compact crystal safely!)
   const pmf_rec = create_mock_canvas_context();
   render_visualize_scene(pmf_rec.ctx, model, {
     chart_type: "pmf",
@@ -1934,16 +2029,8 @@ test("u64::MAX (20-digit) sidebar values and dual-endpoint intervals fit strictl
   const pmf_sidebar_calls = assert_sidebar_bounds("pmf", pmf_rec);
   const pmf_nums = reconstruct_grouped_numbers(pmf_rec.ctx, pmf_sidebar_calls);
   assert.ok(pmf_nums.some((n) => n.value === span_20));
-
-  const mean_num = pmf_nums.find((n) => n.value === "15223372036854775808");
-  const p50_num = pmf_nums.find(
-    (n) => n.value === mid_20 && mean_num && Math.abs(n.y - mean_num.y) < 1,
-  );
-  assert.ok(mean_num && p50_num, "PMF MEAN and P50 side-by-side values drawn");
-  assert.ok(
-    mean_num.right < p50_num.left,
-    `PMF MEAN right (${mean_num.right.toFixed(1)}) collided with P50 left (${p50_num.left.toFixed(1)})`,
-  );
+  assert.ok(pmf_sidebar_calls.some((t) => t.text === "STD"));
+  assert.ok(pmf_sidebar_calls.some((t) => t.text === "标准差"));
 
   // CDF sidebar: MIN–MAX dual 20-digit interval + P50/MEAN/P95
   const cdf_rec = create_mock_canvas_context();
@@ -1952,4 +2039,314 @@ test("u64::MAX (20-digit) sidebar values and dual-endpoint intervals fit strictl
     elapsed_ms: ANIMATION_TOTAL_MS,
   });
   assert_sidebar_bounds("cdf", cdf_rec);
+
+  // Hazard sidebar: 可靠段峰值 / 前段基线率 / 20-digit 可靠分析上限
+  const haz_rec = create_mock_canvas_context();
+  render_visualize_scene(haz_rec.ctx, model, {
+    chart_type: "hazard",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert_sidebar_bounds("hazard", haz_rec);
+});
+
+test("v3 Light and Dark dual themes render deterministically across all 4 scenes and previews with zero gradients and distinct theme palettes", () => {
+  const soft_pity = build_soft_pity_analysis(100_000);
+  const themes: readonly DisplayTheme[] = ["dark", "light"];
+
+  // 1. 3D crystal yaw helper animates smoothly across frames 30-48 and locks identically at 25deg for 48-59
+  assert.ok(compute_crystal_yaw(0) < DEFAULT_CRYSTAL_YAW);
+  assert.ok(compute_crystal_yaw(39) > compute_crystal_yaw(30));
+  assert.ok(compute_crystal_yaw(39) < DEFAULT_CRYSTAL_YAW);
+  assert.equal(compute_crystal_yaw(48), DEFAULT_CRYSTAL_YAW);
+  assert.equal(compute_crystal_yaw(57), DEFAULT_CRYSTAL_YAW);
+  assert.equal(compute_crystal_yaw(58), DEFAULT_CRYSTAL_YAW);
+  assert.equal(compute_crystal_yaw(59), DEFAULT_CRYSTAL_YAW);
+
+  // 2. Flush-left title & subtitle geometry and note center_y > 2050
+  assert.equal(SCENE_GEOMETRY.title_rect.x, SCENE_GEOMETRY.left_x);
+  assert.equal(SCENE_GEOMETRY.subtitle_rect.x, SCENE_GEOMETRY.left_x);
+  assert.ok(SCENE_GEOMETRY.note.y + SCENE_GEOMETRY.note.height / 2 > 2050);
+
+  for (const chart_type of ALL_CHART_TYPES) {
+    const by_theme: Record<
+      DisplayTheme,
+      {
+        readonly rec: ReturnType<typeof create_mock_canvas_context>;
+        readonly res: ReturnType<typeof render_visualize_scene>;
+      }
+    > = {} as Record<
+      DisplayTheme,
+      {
+        readonly rec: ReturnType<typeof create_mock_canvas_context>;
+        readonly res: ReturnType<typeof render_visualize_scene>;
+      }
+    >;
+
+    for (const theme of themes) {
+      const palette = get_visualize_palette(theme);
+      const display = clone_display_config(example_display as DisplayConfig);
+      display.theme = theme;
+      display.charts.hazard.show_low_sample_tail = true;
+      const model = build_curve_view_model(soft_pity, display);
+
+      // Full scene across frames 0, 30, 57, 58, 59: zero gradients & exact 57 === 58 === 59 determinism
+      const frame_ops = [0, 30, 57, 58, 59].map((frame) => {
+        const state = resolve_export_frame_state(frame);
+        const rec = create_mock_canvas_context();
+        const res = render_visualize_scene(rec.ctx, model, {
+          chart_type,
+          elapsed_ms: state.elapsed_ms,
+        });
+        assert.equal(
+          rec.gradient_calls,
+          0,
+          `${theme}:${chart_type}:f${frame} must emit zero gradients`,
+        );
+        if (frame === 57) {
+          by_theme[theme] = { rec, res };
+        }
+        return JSON.stringify(rec.ops);
+      });
+      assert.equal(
+        frame_ops[2],
+        frame_ops[3],
+        `${theme}:${chart_type} frame 57 !== 58`,
+      );
+      assert.equal(
+        frame_ops[3],
+        frame_ops[4],
+        `${theme}:${chart_type} frame 58 !== 59`,
+      );
+      if (chart_type === "summary") {
+        assert.equal(frame_ops[0], frame_ops[2]);
+      } else {
+        assert.notEqual(frame_ops[0], frame_ops[1]);
+        assert.notEqual(frame_ops[1], frame_ops[2]);
+      }
+
+      // Canvas backdrop uses exact palette canvas hex and panel uses exact palette panel hex
+      const backdrop = by_theme[theme].rec.fill_rects[0];
+      assert.equal(backdrop.fillStyle, palette.colors.canvas);
+      assert.ok(
+        by_theme[theme].rec.fill_rects.some(
+          (r) => r.fillStyle === palette.colors.panel,
+        ),
+        `${theme}:${chart_type} should render panel fill ${palette.colors.panel}`,
+      );
+      assert.ok(
+        by_theme[theme].rec.texts.some(
+          (t) => t.fillStyle === palette.colors.text_primary,
+        ),
+        `${theme}:${chart_type} should render primary text ink ${palette.colors.text_primary}`,
+      );
+
+      // Theme-aware editable_rects resolve ink colors from active palette
+      const rects = by_theme[theme].res.editable_rects!;
+      assert.equal(rects.title?.color, palette.colors.text_primary);
+      assert.equal(rects.subtitle?.color, palette.colors.text_secondary);
+      assert.equal(rects.note?.color, palette.colors.text_secondary);
+      assert.equal(rects.title?.x, SCENE_GEOMETRY.left_x);
+      assert.equal(rects.subtitle?.x, SCENE_GEOMETRY.left_x);
+      assert_valid_non_overlapping_editable_rects(
+        rects,
+        chart_type === "hazard"
+          ? ["title", "subtitle", "target", "result_item_name", "note"]
+          : [
+              "title",
+              "subtitle",
+              "target",
+              "result_item_name",
+              "result_item_unit",
+              "note",
+            ],
+      );
+
+      // Standalone 2800x1400 preview in both themes: zero gradients & exact palette canvas backdrop
+      const prev_rec = create_mock_canvas_context();
+      render_chart_preview(prev_rec.ctx, model, {
+        chart_type,
+        elapsed_ms: ANIMATION_TOTAL_MS,
+      });
+      assert.equal(
+        prev_rec.gradient_calls,
+        0,
+        `preview ${theme}:${chart_type} must emit zero gradients`,
+      );
+      assert.equal(prev_rec.fill_rects[0].fillStyle, palette.colors.canvas);
+    }
+
+    // Dark and Light palettes must produce clearly distinct canvas, panel, and ink colors
+    assert.notEqual(
+      by_theme.dark.rec.fill_rects[0].fillStyle,
+      by_theme.light.rec.fill_rects[0].fillStyle,
+    );
+    assert.notEqual(
+      by_theme.dark.res.editable_rects!.title!.color,
+      by_theme.light.res.editable_rects!.title!.color,
+    );
+    assert.equal(
+      by_theme.dark.res.editable_rects!.title!.color,
+      DARK_VISUALIZE_PALETTE.colors.text_primary,
+    );
+    assert.equal(
+      by_theme.light.res.editable_rects!.title!.color,
+      LIGHT_VISUALIZE_PALETTE.colors.text_primary,
+    );
+  }
+
+  // Light theme Hazard verifies frame 48-54 CI & tail reveal with Light palette tokens
+  const light_haz_display = clone_display_config(
+    example_display as DisplayConfig,
+  );
+  light_haz_display.theme = "light";
+  light_haz_display.charts.hazard.show_confidence_band = true;
+  light_haz_display.charts.hazard.show_low_sample_tail = true;
+  const light_haz_model = build_curve_view_model(soft_pity, light_haz_display);
+
+  const haz_f48 = create_mock_canvas_context();
+  render_visualize_scene(haz_f48.ctx, light_haz_model, {
+    chart_type: "hazard",
+    elapsed_ms: resolve_export_frame_state(48).elapsed_ms,
+  });
+  const haz_f51 = create_mock_canvas_context();
+  render_visualize_scene(haz_f51.ctx, light_haz_model, {
+    chart_type: "hazard",
+    elapsed_ms: resolve_export_frame_state(51).elapsed_ms,
+  });
+  assert.equal(
+    haz_f48.fills.some(
+      (f) => f.fillStyle === LIGHT_VISUALIZE_PALETTE.colors.hazard_ci_fill,
+    ),
+    false,
+  );
+  assert.equal(
+    haz_f51.fills.some(
+      (f) => f.fillStyle === LIGHT_VISUALIZE_PALETTE.colors.hazard_ci_fill,
+    ),
+    true,
+  );
+  assert.equal(
+    haz_f51.strokes.some(
+      (s) => s.strokeStyle === LIGHT_VISUALIZE_PALETTE.colors.hazard_tail_line,
+    ),
+    true,
+  );
+
+  // PMF zero-mean degenerate distribution renders "分布无波动" when cv === null
+  const zero_analysis = build_analysis_from_counts([[0n, 1_000]]);
+  const zero_display = clone_display_config(example_display as DisplayConfig);
+  zero_display.theme = "light";
+  const zero_model = build_curve_view_model(zero_analysis, zero_display);
+  const zero_rec = create_mock_canvas_context();
+  render_visualize_scene(zero_rec.ctx, zero_model, {
+    chart_type: "pmf",
+    elapsed_ms: ANIMATION_TOTAL_MS,
+  });
+  assert.equal(zero_rec.gradient_calls, 0);
+  assert.ok(zero_rec.texts.some((t) => t.text === "STD"));
+  assert.ok(zero_rec.texts.some((t) => t.text === "分布无波动"));
+});
+
+test("manually binned u64::MAX 20-digit peak intervals fit strictly inside Hazard PEAK and PMF MODE hero callout cards", () => {
+  // Cluster observations near u64::MAX with bin_width = 100 so both endpoints of the
+  // winning peak interval are 20-digit integers (18446744073709551500–18446744073709551599).
+  const base = 18_446_744_073_709_551_200n;
+  const v0 = (base + 10n).toString();
+  const v1 = (base + 110n).toString();
+  const v2 = (base + 210n).toString();
+  const v3 = (base + 320n).toString();
+  const v4 = (base + 410n).toString();
+  const analysis: Analysis = {
+    result_item: { id: "score", name: "积分" },
+    totals: { runs: "10000", result: "18446744073709551615" },
+    values: [v0, v1, v2, v3, v4],
+    cumulative: [0.1, 0.25, 0.45, 0.9, 1],
+    statistic: {
+      P5: v0,
+      P25: v1,
+      P50: v3,
+      P75: v3,
+      P95: v4,
+      MIN: v0,
+      MEAN: (base + 250n).toString(),
+      MEAN_LEVEL: 0.45,
+      MAX: v4,
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const display = clone_display_config(example_display as DisplayConfig);
+  display.result_item_unit = "分";
+  display.charts.hazard.bin_width = 100;
+  display.charts.pmf.bin_width = 100;
+  const model = build_curve_view_model(analysis, display);
+
+  const gold_main = DARK_VISUALIZE_PALETTE.rarity.gold.main;
+
+  const assert_callout_bounds = (
+    chart_type: "hazard" | "pmf",
+    hero_key: "PEAK" | "MODE",
+  ) => {
+    const rec = create_mock_canvas_context();
+    render_visualize_scene(rec.ctx, model, {
+      chart_type,
+      elapsed_ms: ANIMATION_TOTAL_MS,
+    });
+    assert.equal(rec.gradient_calls, 0);
+
+    // Identify the hero callout bounding box via its 2.5px top gold lip (`w - 18`)
+    const top_lip = rec.fill_rects.find(
+      (r) =>
+        r.fillStyle === gold_main && Math.abs(r.h - 2.5) < 0.01 && r.w > 200,
+    );
+    assert.ok(
+      top_lip,
+      `expected ${chart_type} ${hero_key} callout top accent lip`,
+    );
+    const call_left = top_lip.x;
+    const call_right = top_lip.x + top_lip.w + 18;
+    const call_top = top_lip.y;
+    const call_bottom = top_lip.y + 124;
+
+    const plot = get_chart_plot_box(
+      SCENE_GEOMETRY.chart.x,
+      SCENE_GEOMETRY.chart.y,
+      SCENE_GEOMETRY.chart.width,
+      SCENE_GEOMETRY.chart.height,
+      chart_type === "hazard" ? 86 : 64,
+    );
+    assert.ok(
+      call_left >= plot.left && call_right <= plot.right,
+      `${chart_type} callout [${call_left.toFixed(1)}, ${call_right.toFixed(1)}] escaped plot [${plot.left}, ${plot.right}]`,
+    );
+
+    const chart_right_edge =
+      SCENE_GEOMETRY.chart.x + SCENE_GEOMETRY.chart.width;
+    const callout_texts = rec.texts.filter(
+      (t) =>
+        t.y >= call_top &&
+        t.y <= call_bottom &&
+        t.x >= call_left &&
+        t.x < chart_right_edge,
+    );
+    assert.ok(
+      callout_texts.some((t) => t.text === hero_key),
+      `expected ${hero_key} label inside ${chart_type} callout`,
+    );
+    assert.ok(
+      callout_texts.some((t) => t.text === "–"),
+      `expected dual-endpoint interval separator inside ${chart_type} callout`,
+    );
+    for (const call of callout_texts) {
+      rec.ctx.font = call.font;
+      const w = rec.ctx.measureText(call.text).width;
+      const right = call.x + w;
+      assert.ok(
+        right <= call_right - 10,
+        `${chart_type} callout text "${call.text}" (${call.font}) right=${right.toFixed(1)} overflowed callout right=${call_right.toFixed(1)}`,
+      );
+    }
+  };
+
+  assert_callout_bounds("hazard", "PEAK");
+  assert_callout_bounds("pmf", "MODE");
 });

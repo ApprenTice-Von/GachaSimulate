@@ -781,3 +781,220 @@ test("PreparedCurveData and CurveViewModel produce identical distribution models
     derive_hazard_model(view_model, { bin_width: null }),
   );
 });
+
+test("PMF exact_mean, std_dev, and cv match analytical population formulas and stay invariant under x_range clipping and bin_width", () => {
+  // 1. Exact analytical discrete distribution: values [10, 20, 30, 50] with weights [0.1, 0.4, 0.3, 0.2]
+  // μ = 1 + 8 + 9 + 10 = 28
+  // Var = 0.1*(18^2) + 0.4*(8^2) + 0.3*(2^2) + 0.2*(22^2) = 32.4 + 25.6 + 1.2 + 96.8 = 156
+  // σ = sqrt(156), CV = sqrt(156) / 28
+  const exact_entries: Array<[bigint, number]> = [
+    [10n, 1_000],
+    [20n, 4_000],
+    [30n, 3_000],
+    [50n, 2_000],
+  ];
+  const exact_prepared = build_prepared_from_counts(exact_entries);
+  const exact_pmf = derive_pmf_model(exact_prepared, {
+    bin_width: null,
+    x_range: "all",
+  });
+  const expected_std = Math.sqrt(156);
+  assert.ok(Math.abs(exact_pmf.exact_mean - 28) < 1e-12);
+  assert.ok(Math.abs(exact_pmf.std_dev - expected_std) < 1e-12);
+  assert.ok(
+    exact_pmf.cv !== null && Math.abs(exact_pmf.cv - expected_std / 28) < 1e-12,
+  );
+
+  // 2. Degenerate single-point (> 0): std_dev === 0, cv === 0
+  const single_pos = derive_pmf_model(
+    build_prepared_from_counts([[90n, 5_000]]),
+    { bin_width: null, x_range: "all" },
+  );
+  assert.equal(single_pos.exact_mean, 90);
+  assert.equal(single_pos.std_dev, 0);
+  assert.equal(single_pos.cv, 0);
+
+  // 3. Degenerate single-point at 0: exact_mean === 0, std_dev === 0, cv === null
+  const single_zero = derive_pmf_model(
+    build_prepared_from_counts([[0n, 5_000]]),
+    { bin_width: null, x_range: "all" },
+  );
+  assert.equal(single_zero.exact_mean, 0);
+  assert.equal(single_zero.std_dev, 0);
+  assert.equal(single_zero.cv, null);
+
+  // 4. Heavy-tail distribution: exact_mean, std_dev, and cv MUST remain identical
+  //    under x_range = "all" / "p995" / "p99" and manual bin_width = null / 1 / 5 / 10!
+  const heavy_entries: Array<[bigint, number]> = [];
+  for (let d = 1; d <= 198; d += 1) {
+    heavy_entries.push([BigInt(d), 500]);
+  }
+  heavy_entries.push([300n, 500], [800n, 300], [2000n, 200]);
+  const heavy_prepared = build_prepared_from_counts(heavy_entries);
+
+  const baseline = derive_pmf_model(heavy_prepared, {
+    bin_width: null,
+    x_range: "all",
+  });
+  const variants = [
+    derive_pmf_model(heavy_prepared, { bin_width: null, x_range: "p995" }),
+    derive_pmf_model(heavy_prepared, { bin_width: null, x_range: "p99" }),
+    derive_pmf_model(heavy_prepared, { bin_width: 1, x_range: "p99" }),
+    derive_pmf_model(heavy_prepared, { bin_width: 5, x_range: "p995" }),
+    derive_pmf_model(heavy_prepared, { bin_width: 10, x_range: "all" }),
+  ];
+  assert.ok(baseline.std_dev > 0 && Number.isFinite(baseline.std_dev));
+  assert.ok(baseline.cv !== null && baseline.cv > 0);
+  for (const v of variants) {
+    assert.equal(v.exact_mean, baseline.exact_mean);
+    assert.equal(v.std_dev, baseline.std_dev);
+    assert.equal(v.cv, baseline.cv);
+  }
+});
+
+test("PMF shift-invariant BigInt dispersion handles u64::MAX-shifted and full u64::MAX spans without cancellation or overflow", () => {
+  // 1. Tiny span shifted right next to u64::MAX: naive float arithmetic would suffer
+  //    total catastrophic cancellation (ULP at 1.84e19 is 2048), whereas anchored BigInt
+  //    offset arithmetic computes the exact σ = 5!
+  const base_near_max = 18_446_744_073_709_551_600n;
+  const shifted_analysis: Analysis = {
+    result_item: { id: "score", name: "积分" },
+    totals: { runs: "1000", result: "18446744073709551615" },
+    values: [base_near_max.toString(), (base_near_max + 10n).toString()],
+    cumulative: [0.5, 1],
+    statistic: {
+      P5: base_near_max.toString(),
+      P25: base_near_max.toString(),
+      P50: base_near_max.toString(),
+      P75: (base_near_max + 10n).toString(),
+      P95: (base_near_max + 10n).toString(),
+      MIN: base_near_max.toString(),
+      MEAN: (base_near_max + 5n).toString(),
+      MEAN_LEVEL: 0.5,
+      MAX: (base_near_max + 10n).toString(),
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const shifted_pmf = derive_pmf_model(prepare_curve_data(shifted_analysis), {
+    bin_width: null,
+    x_range: "all",
+  });
+  assert.equal(shifted_pmf.std_dev, 5);
+  assert.ok(
+    Number.isFinite(shifted_pmf.exact_mean) && shifted_pmf.exact_mean > 0,
+  );
+  assert.ok(
+    shifted_pmf.cv !== null &&
+      Number.isFinite(shifted_pmf.cv) &&
+      shifted_pmf.cv > 0,
+  );
+
+  // 2. Full u64::MAX span [0, u64::MAX] with 50/50 weights -> σ = u64::MAX / 2, CV = 1.0
+  const u64_max = "18446744073709551615";
+  const half_u64 = "9223372036854775807";
+  const full_span_analysis: Analysis = {
+    result_item: { id: "score", name: "积分" },
+    totals: { runs: "1000", result: u64_max },
+    values: ["0", u64_max],
+    cumulative: [0.5, 1],
+    statistic: {
+      P5: "0",
+      P25: "0",
+      P50: "0",
+      P75: u64_max,
+      P95: u64_max,
+      MIN: "0",
+      MEAN: half_u64,
+      MEAN_LEVEL: 0.5,
+      MAX: u64_max,
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const full_pmf = derive_pmf_model(prepare_curve_data(full_span_analysis), {
+    bin_width: null,
+    x_range: "all",
+  });
+  const expected_half = Number(BigInt(u64_max)) / 2;
+  assert.ok(Number.isFinite(full_pmf.std_dev));
+  assert.ok(Math.abs(full_pmf.std_dev - expected_half) / expected_half < 1e-14);
+  assert.ok(
+    full_pmf.cv !== null &&
+      Number.isFinite(full_pmf.cv) &&
+      Math.abs(full_pmf.cv - 1) < 1e-14,
+  );
+
+  // 3. Non-trivial huge span [0, 10^18, 3*10^18] with equal weights:
+  //    exact μ = (4/3)*10^18, σ = (sqrt(14)/3)*10^18, CV = sqrt(14)/4.
+  //    Verify full f64 precision (< 1e-14 relative error) in BOTH exact-count
+  //    BigInt mode and non-exact fallback mode (runs > Number.MAX_SAFE_INTEGER),
+  //    ruling out fixed-point truncation error.
+  const expected_mean_3pt = (4 / 3) * 1e18;
+  const expected_std_3pt = (Math.sqrt(14) / 3) * 1e18;
+  const expected_cv_3pt = Math.sqrt(14) / 4;
+
+  const exact_3pt_prepared = build_prepared_from_counts([
+    [0n, 1],
+    [1_000_000_000_000_000_000n, 1],
+    [3_000_000_000_000_000_000n, 1],
+  ]);
+  const exact_3pt_pmf = derive_pmf_model(exact_3pt_prepared, {
+    bin_width: null,
+    x_range: "all",
+  });
+  assert.equal(exact_3pt_pmf.exact_counts, true);
+  assert.ok(
+    Math.abs(exact_3pt_pmf.exact_mean - expected_mean_3pt) / expected_mean_3pt <
+      1e-14,
+    `exact-count exact_mean drifted: ${exact_3pt_pmf.exact_mean}`,
+  );
+  assert.ok(
+    Math.abs(exact_3pt_pmf.std_dev - expected_std_3pt) / expected_std_3pt <
+      1e-14,
+    `exact-count std_dev drifted: ${exact_3pt_pmf.std_dev}`,
+  );
+  assert.ok(
+    exact_3pt_pmf.cv !== null &&
+      Math.abs(exact_3pt_pmf.cv - expected_cv_3pt) / expected_cv_3pt < 1e-14,
+    `exact-count cv drifted: ${exact_3pt_pmf.cv}`,
+  );
+
+  const fallback_3pt_analysis: Analysis = {
+    result_item: { id: "score", name: "积分" },
+    totals: { runs: u64_max, result: u64_max },
+    values: ["0", "1000000000000000000", "3000000000000000000"],
+    cumulative: [1 / 3, 2 / 3, 1],
+    statistic: {
+      P5: "0",
+      P25: "0",
+      P50: "1000000000000000000",
+      P75: "3000000000000000000",
+      P95: "3000000000000000000",
+      MIN: "0",
+      MEAN: "1333333333333333333",
+      MEAN_LEVEL: 2 / 3,
+      MAX: "3000000000000000000",
+    },
+    termination_reason: [{ reason: "done", proportion: 100 }],
+  };
+  const fallback_3pt_pmf = derive_pmf_model(
+    prepare_curve_data(fallback_3pt_analysis),
+    { bin_width: null, x_range: "all" },
+  );
+  assert.equal(fallback_3pt_pmf.exact_counts, false);
+  assert.ok(
+    Math.abs(fallback_3pt_pmf.exact_mean - expected_mean_3pt) /
+      expected_mean_3pt <
+      1e-14,
+    `fallback exact_mean drifted: ${fallback_3pt_pmf.exact_mean}`,
+  );
+  assert.ok(
+    Math.abs(fallback_3pt_pmf.std_dev - expected_std_3pt) / expected_std_3pt <
+      1e-14,
+    `fallback std_dev drifted: ${fallback_3pt_pmf.std_dev}`,
+  );
+  assert.ok(
+    fallback_3pt_pmf.cv !== null &&
+      Math.abs(fallback_3pt_pmf.cv - expected_cv_3pt) / expected_cv_3pt < 1e-14,
+    `fallback cv drifted: ${fallback_3pt_pmf.cv}`,
+  );
+});

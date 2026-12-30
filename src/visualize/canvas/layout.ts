@@ -1,6 +1,10 @@
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../constants";
 import type { CurveViewModel } from "../data/curve_model";
-import type { ChartType, DisplayField } from "../types/display_config";
+import type {
+  ChartType,
+  DisplayField,
+  DisplayTheme,
+} from "../types/display_config";
 import { ANIMATION_TIMELINE, type QuantileFrames } from "../animation/timeline";
 import { CDF_MARKER_VIEW_CONFIG } from "../view/cdf_view_config";
 import {
@@ -13,10 +17,9 @@ import {
 } from "../view/scene_layout";
 import { fit_number_font_size, measure_grouped_number_width } from "./text";
 import {
+  get_visualize_palette,
   make_font,
-  VISUALIZE_COLORS,
   VISUALIZE_FONT_FAMILIES,
-  VISUALIZE_FONT_SIZES,
   type Canvas2DContext,
 } from "./theme";
 
@@ -56,43 +59,43 @@ export function is_static_chart(chart_type: ChartType): boolean {
 }
 
 /**
- * Exact 3840x2160 design coordinates shared across all four full-scene charts.
+ * Exact v3 3840x2160 design coordinates shared across all four full-scene charts.
  */
 export const SCENE_GEOMETRY = (() => {
-  const border = 2;
-  const pad_top = 80 + border;
-  const pad_x = 128 + border;
-  const pad_bottom = 56 + border;
+  const border = 0;
+  const pad_top = 68;
+  const pad_x = 112;
+  const pad_bottom = 52;
   const content_x = pad_x;
-  const content_w = CANVAS_WIDTH - pad_x * 2; // 3580
+  const content_w = CANVAS_WIDTH - pad_x * 2; // 3616
 
-  // Analysis chart wide main plot + slim right sidebar; aligned with top-bar metadata column.
-  const col_gap = 56;
-  const left_x = content_x;
-  const left_w = 2860;
-  const right_x = left_x + left_w + col_gap; // 3046
-  const right_w = content_w - left_w - col_gap; // 664
+  // v3 wide main slab (2776) + 52px gap + symmetrical 3D-crystal sidebar slab (788).
+  const col_gap = 52;
+  const left_x = content_x; // 112
+  const left_w = 2776;
+  const right_x = left_x + left_w + col_gap; // 2940
+  const right_w = content_w - left_w - col_gap; // 788
 
-  const top_bar_y = pad_top; // 82
-  const top_bar_h = 240;
-  const title_h = Math.round(VISUALIZE_FONT_SIZES.display * 1.2); // 115
-  const subtitle_h = Math.round(VISUALIZE_FONT_SIZES.body * 1.2); // 50
-  const title_gap = 10;
-  const top_inner_h = title_h + title_gap + subtitle_h; // 175
-  const meta_row_h = Math.round(VISUALIZE_FONT_SIZES.content * 1.2); // 46
-  const meta_row_step = (top_inner_h - meta_row_h) / 2;
+  const top_bar_y = pad_top; // 68
+  const top_bar_h = 204;
+  const title_h = 100; // 700 84px flush-left editorial title
+  const subtitle_h = 48; // 500 38px flush-left subtitle
+  const title_gap = 6;
+  const top_inner_h = title_h + title_gap + subtitle_h; // 154
+  const meta_row_h = 46;
+  const meta_row_step = 56; // row centers at y+23 = 91, 147, 203
 
-  const main_y = top_bar_y + top_bar_h; // 322
-  const main_h_with_note = 1720; // bottom = 2042
-  const main_h_expanded = CANVAS_HEIGHT - pad_bottom - main_y; // 1780 (bottom = 2102)
+  const main_y = 304;
+  const main_h_with_note = 1716; // bottom = 2020
+  const main_h_expanded = CANVAS_HEIGHT - pad_bottom - main_y; // 1804 (bottom = 2108)
 
-  const stat_pad_top = 28;
-  const stat_heading_h = 64;
-  const summary_heading_pad_top = 18;
-  const summary_heading_h = 56;
+  const stat_pad_top = 34;
+  const stat_heading_h = 56;
+  const summary_heading_pad_top = 4;
+  const summary_heading_h = 44;
 
-  const note_y = main_y + main_h_with_note + 28; // 2070 (center_y = 2097.5 > 2050)
-  const note_h = Math.round(VISUALIZE_FONT_SIZES.content * 1.45); // 55
+  const note_y = 2064; // center_y = 2091 > 2050
+  const note_h = 54;
 
   return {
     canvas: { x: 0, y: 0, width: CANVAS_WIDTH, height: CANVAS_HEIGHT } as Rect,
@@ -114,18 +117,18 @@ export const SCENE_GEOMETRY = (() => {
       height: top_bar_h,
     } as Rect,
     top_inner_h,
-    title_accent_w: 8,
-    title_text_pad_left: 24,
+    title_accent_w: 0,
+    title_text_pad_left: 0,
     title_rect: {
-      x: left_x + 24,
+      x: left_x,
       y: top_bar_y,
-      width: left_w - 24,
+      width: left_w,
       height: title_h,
     } as Rect,
     subtitle_rect: {
-      x: left_x + 24,
+      x: left_x,
       y: top_bar_y + title_h + title_gap,
-      width: left_w - 24,
+      width: left_w,
       height: subtitle_h,
     } as Rect,
     meta_rows: [
@@ -224,27 +227,21 @@ export function get_scene_body_layout(
   const chart_rect = has_note_slot ? geo.chart : geo.chart_expanded;
   const sidebar_rect = has_note_slot ? geo.statistic : geo.statistic_expanded;
 
-  const unit_h = Math.round(VISUALIZE_FONT_SIZES.content * 1.25); // 48
+  const unit_h = 46;
   let unit_rect: Rect | null = null;
   if (chart_type === "summary") {
     const unit_w = 340;
     unit_rect = {
-      x: body_rect.x + body_rect.width - unit_w - 4,
-      y:
-        body_rect.y +
-        geo.summary_heading_pad_top +
-        Math.round((geo.summary_heading_h - unit_h) / 2),
+      x: body_rect.x + body_rect.width - unit_w,
+      y: body_rect.y + 26 - Math.round(unit_h / 2),
       width: unit_w,
       height: unit_h,
     };
   } else if (chart_type === "cdf" || chart_type === "pmf") {
-    const unit_w = Math.floor(sidebar_rect.width * 0.48) - 4;
+    const unit_w = Math.floor((sidebar_rect.width - 88) * 0.48);
     unit_rect = {
-      x: sidebar_rect.x + sidebar_rect.width - unit_w - 4,
-      y:
-        sidebar_rect.y +
-        geo.stat_pad_top +
-        Math.round((geo.stat_heading_h - unit_h) / 2),
+      x: sidebar_rect.x + sidebar_rect.width - 44 - unit_w,
+      y: sidebar_rect.y + 62 - Math.round(unit_h / 2),
       width: unit_w,
       height: unit_h,
     };
@@ -268,12 +265,15 @@ export interface ChartPlotBox {
   readonly right: number;
   readonly bottom: number;
   readonly marker_label_top: number;
+  readonly well_x: number;
+  readonly well_y: number;
+  readonly well_width: number;
+  readonly well_height: number;
 }
 
 /**
- * Computes the inner Cartesian plot box for a chart shell of size
- * `(width, height)` anchored at `(origin_x, origin_y)`. Defaults to
- * `CDF_CHART_SIZE` (2800x1400) for standalone chart preview parity.
+ * Computes the inner Cartesian plot box and recessed well bounds for a chart
+ * slab of size `(width, height)` anchored at `(origin_x, origin_y)`.
  */
 export function get_chart_plot_box(
   origin_x = 0,
@@ -300,6 +300,10 @@ export function get_chart_plot_box(
     right: left + plot_width,
     bottom: top + plot_height,
     marker_label_top: origin_y + CDF_MARKER_LABEL_TOP,
+    well_x: origin_x + 44,
+    well_y: origin_y + 132,
+    well_width: Math.max(1, width - 88),
+    well_height: Math.max(1, height - 174),
   };
 }
 
@@ -378,15 +382,17 @@ export interface TopMetaRowLayout {
   readonly result_number_font_size: number;
   readonly result_number_width: number;
   readonly result_unit_width: number;
+  readonly result_unit_gap: number;
   readonly result_colon_width: number;
 }
 
 /**
- * Computes exact horizontal allocation for the top-right metadata rows in a
- * single pass so cumulative totals (runs and total result) are preserved while
- * editable text fields (`target` and `result_item_name`) compress first when
- * tight. On `hazard`, row 2 switches to an indicator-only row (`分析指标：<name>`)
- * omitting cumulative total and unit while keeping `result_item_name.width >= 120`.
+ * Computes exact horizontal allocation for the v3 right-aligned telemetry rail
+ * in a single pass so cumulative totals (runs and total result) align cleanly
+ * to the right slab edge with 12px unit spacing, while editable `target` and
+ * `result_item_name` stay >= 120px wide, widen as `result_item.name` grows,
+ * and never collide with values. On `hazard`, row 2 switches to `分析指标：<name>`
+ * omitting cumulative total and unit.
  */
 export function compute_top_meta_layout(
   ctx: Pick<Canvas2DContext, "font" | "measureText">,
@@ -399,29 +405,31 @@ export function compute_top_meta_layout(
   const meta_row = SCENE_GEOMETRY.meta_rows[0];
   const row_x = meta_row.x;
   const row_w = meta_row.width;
+  const right_edge = row_x + row_w;
   const min_name_width = 120;
 
-  ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
+  ctx.font = make_font(500, 32, "ui");
   const target_label_width = Math.ceil(ctx.measureText("模拟目标：").width);
-  const target_value_x = row_x + target_label_width;
-  const target_value_width = Math.max(80, row_w - target_label_width);
-  const desired_name_width = Math.ceil(
-    ctx.measureText(data.result_item.name).width,
-  );
+  const target_value_x = row_x + target_label_width + 12;
+  const target_value_width = Math.max(80, row_w - target_label_width - 12);
 
   if (chart_type === "hazard") {
     const indicator_label_width = Math.ceil(
       ctx.measureText("分析指标：").width,
     );
+    ctx.font = make_font(500, 38, "ui");
+    const desired_name_width = Math.ceil(
+      ctx.measureText(data.result_item.name).width,
+    );
     const max_name_width = Math.max(
       min_name_width,
-      row_w - indicator_label_width,
+      row_w - indicator_label_width - 12,
     );
     const result_name_width = Math.min(
       max_name_width,
       Math.max(min_name_width, desired_name_width + 24),
     );
-    const result_name_x = row_x + indicator_label_width;
+    const result_name_x = right_edge - result_name_width;
 
     return {
       is_indicator_only: true,
@@ -434,34 +442,46 @@ export function compute_top_meta_layout(
       result_name_width,
       result_colon_x: result_name_x + result_name_width,
       result_value_x: result_name_x + result_name_width,
-      result_number_font_size: VISUALIZE_FONT_SIZES.content,
+      result_number_font_size: 38,
       result_number_width: 0,
       result_unit_width: 0,
+      result_unit_gap: 0,
       result_colon_width: 0,
     };
   }
 
   const result_prefix_width = Math.ceil(ctx.measureText("累计").width);
   const result_colon_width = Math.ceil(ctx.measureText("：").width);
-  const unit_suffix = data.result_item_unit ? ` ${data.result_item_unit}` : "";
-  const raw_unit_width = unit_suffix
-    ? Math.ceil(ctx.measureText(unit_suffix).width)
-    : 0;
+  const desired_name_width = Math.ceil(
+    ctx.measureText(data.result_item.name).width,
+  );
 
-  // Ensure even extreme 20-digit u64::MAX totals stay inside row_w alongside min_name_width.
+  ctx.font = make_font(400, 32, "ui");
+  const raw_unit_width = data.result_item_unit
+    ? Math.ceil(ctx.measureText(data.result_item_unit).width)
+    : 0;
+  const result_unit_gap = raw_unit_width > 0 ? 12 : 0;
+  const result_unit_width = Math.min(raw_unit_width, 120);
+
+  // Reserve space for "累计" + min_name_width + "：" + breathing room so even
+  // 20-digit u64::MAX totals fit safely without crowding the editable name input.
+  const min_left_reserve =
+    result_prefix_width + 4 + min_name_width + 4 + result_colon_width + 16;
   const max_num_budget = Math.max(
     120,
-    row_w - result_prefix_width - 6 - min_name_width - 4 - result_colon_width,
+    row_w -
+      min_left_reserve -
+      (result_unit_width > 0 ? result_unit_width + result_unit_gap : 0),
   );
   const result_number_font_size = fit_number_font_size(
     ctx,
     data.total_result_text,
-    VISUALIZE_FONT_SIZES.content,
+    38,
     max_num_budget,
-    (sz) => make_font(400, sz, "mono"),
-    22,
+    (sz) => make_font(600, sz, "mono"),
+    20,
   );
-  ctx.font = make_font(400, result_number_font_size, "mono");
+  ctx.font = make_font(600, result_number_font_size, "mono");
   const result_number_width = Math.ceil(
     measure_grouped_number_width(
       ctx,
@@ -470,32 +490,27 @@ export function compute_top_meta_layout(
     ),
   );
 
-  // Preserve the cumulative total number; allocate up to 50% of row width for
-  // the label ("累计<name>："), shrinking further if the total number is huge,
-  // while keeping at least 120 design px so edit-mode input never cramps or overlaps.
-  const max_label_cap = Math.floor(row_w * 0.5);
-  const available_before_number = Math.max(
-    result_prefix_width + result_colon_width + min_name_width,
-    row_w - result_number_width - Math.min(raw_unit_width, 96) - 10,
+  const right_block_w =
+    result_number_width +
+    (result_unit_width > 0 ? result_unit_gap + result_unit_width : 0);
+  const max_label_cap = Math.floor(row_w * 0.54);
+  const available_left = Math.max(
+    result_prefix_width + 4 + min_name_width + 4 + result_colon_width,
+    row_w - right_block_w - 16,
   );
-  const max_label_width = Math.min(max_label_cap, available_before_number);
+  const max_label_width = Math.min(max_label_cap, available_left);
   const max_name_width = Math.max(
     min_name_width,
-    max_label_width - result_prefix_width - result_colon_width - 10,
+    max_label_width - result_prefix_width - result_colon_width - 8,
   );
 
   const result_name_width = Math.min(
     max_name_width,
     Math.max(min_name_width, desired_name_width + 24),
   );
-  const result_name_x = row_x + result_prefix_width + 6;
+  const result_name_x = row_x + result_prefix_width + 4;
   const result_colon_x = result_name_x + result_name_width + 4;
-  const result_value_x = result_colon_x + result_colon_width;
-  const remaining_for_unit = Math.max(
-    0,
-    row_x + row_w - result_value_x - result_number_width,
-  );
-  const result_unit_width = Math.min(raw_unit_width, remaining_for_unit);
+  const result_value_x = right_edge - right_block_w;
 
   return {
     is_indicator_only: false,
@@ -511,26 +526,28 @@ export function compute_top_meta_layout(
     result_number_font_size,
     result_number_width,
     result_unit_width,
+    result_unit_gap,
     result_colon_width,
   };
 }
 
 /**
  * Returns exact design-coordinate (3840x2160) rectangles for editable text
- * fields visible on the active chart scene so React can overlay native
- * `<input>` elements in edit mode with accurate IME, focus, and keyboard
- * handling.
+ * fields visible on the active chart scene, resolving ink colors from the
+ * active canvas theme palette so Light and Dark edit inputs remain crisp.
  */
 export function compute_editable_field_rects(
   ctx: Pick<Canvas2DContext, "font" | "measureText">,
   data: Pick<
     CurveViewModel,
     "result_item" | "total_result_text" | "result_item_unit"
-  >,
+  > & { readonly theme?: DisplayTheme },
   precomputed_meta?: TopMetaRowLayout,
   chart_type: ChartType = "summary",
   reserve_note_slot?: boolean,
 ): EditableFieldRectMap {
+  const palette = get_visualize_palette(data.theme ?? "dark");
+  const T = palette.colors;
   const meta =
     precomputed_meta ?? compute_top_meta_layout(ctx, data, chart_type);
   const meta_row_0 = SCENE_GEOMETRY.meta_rows[0];
@@ -544,21 +561,21 @@ export function compute_editable_field_rects(
     title: {
       field: "title",
       ...SCENE_GEOMETRY.title_rect,
-      font_size: VISUALIZE_FONT_SIZES.display,
-      font_weight: 500,
+      font_size: 84,
+      font_weight: 700,
       font_family: VISUALIZE_FONT_FAMILIES.ui,
       line_height: 1.2,
-      color: VISUALIZE_COLORS.text_primary,
+      color: T.text_primary,
       text_align: "left",
     },
     subtitle: {
       field: "subtitle",
       ...SCENE_GEOMETRY.subtitle_rect,
-      font_size: VISUALIZE_FONT_SIZES.body,
-      font_weight: 400,
+      font_size: 38,
+      font_weight: 500,
       font_family: VISUALIZE_FONT_FAMILIES.ui,
-      line_height: 1.2,
-      color: VISUALIZE_COLORS.text_muted,
+      line_height: 1.25,
+      color: T.text_secondary,
       text_align: "left",
     },
     target: {
@@ -567,12 +584,12 @@ export function compute_editable_field_rects(
       y: meta_row_0.y,
       width: meta.target_value_width,
       height: meta_row_0.height,
-      font_size: VISUALIZE_FONT_SIZES.content,
-      font_weight: 400,
+      font_size: 38,
+      font_weight: 500,
       font_family: VISUALIZE_FONT_FAMILIES.ui,
       line_height: 1.2,
-      color: VISUALIZE_COLORS.text_muted,
-      text_align: "left",
+      color: T.text_primary,
+      text_align: "right",
     },
     result_item_name: {
       field: "result_item_name",
@@ -580,23 +597,21 @@ export function compute_editable_field_rects(
       y: meta_row_2.y,
       width: meta.result_name_width,
       height: meta_row_2.height,
-      font_size: VISUALIZE_FONT_SIZES.content,
-      font_weight: 400,
+      font_size: meta.is_indicator_only ? 38 : 32,
+      font_weight: 500,
       font_family: VISUALIZE_FONT_FAMILIES.ui,
       line_height: 1.2,
-      color: meta.is_indicator_only
-        ? VISUALIZE_COLORS.text_muted
-        : VISUALIZE_COLORS.text_faint,
-      text_align: "left",
+      color: meta.is_indicator_only ? T.text_primary : T.text_muted,
+      text_align: meta.is_indicator_only ? "right" : "left",
     },
     note: {
       field: "note",
       ...body_layout.note_rect,
-      font_size: VISUALIZE_FONT_SIZES.content,
-      font_weight: 400,
+      font_size: 36,
+      font_weight: 500,
       font_family: VISUALIZE_FONT_FAMILIES.ui,
       line_height: 1.45,
-      color: VISUALIZE_COLORS.text_muted,
+      color: T.text_secondary,
       text_align: "left",
     },
   };
@@ -605,11 +620,11 @@ export function compute_editable_field_rects(
     rects.result_item_unit = {
       field: "result_item_unit",
       ...body_layout.unit_rect,
-      font_size: VISUALIZE_FONT_SIZES.content,
+      font_size: 32,
       font_weight: 400,
       font_family: VISUALIZE_FONT_FAMILIES.ui,
       line_height: 1.2,
-      color: VISUALIZE_COLORS.text_muted,
+      color: T.text_muted,
       text_align: "right",
     };
   }
