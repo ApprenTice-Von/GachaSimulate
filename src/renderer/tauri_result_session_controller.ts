@@ -8,6 +8,7 @@ import {
   type ChartDisplayConfigs,
   type ChartType,
   type DisplayConfig,
+  type DisplayTheme,
   type ResultCandidateSession,
 } from "../shared/tauri_desktop_contract";
 import {
@@ -70,6 +71,7 @@ export function count_dirty_display_fields(
 ): number {
   if (left === right) return 0;
   let count = 0;
+  if (left.theme !== right.theme) count += 1;
   for (const key of TOP_LEVEL_DISPLAY_TEXT_FIELDS) {
     if (left[key] !== right[key]) count += 1;
   }
@@ -169,6 +171,7 @@ export class TauriResultSessionController {
       | "confirmResultSession"
       | "saveResultFields"
     >,
+    private readonly get_default_theme?: () => DisplayTheme,
   ) {}
 
   get_snapshot = (): TauriResultSessionState => this.state;
@@ -189,13 +192,15 @@ export class TauriResultSessionController {
   };
 
   select_result = (): Promise<boolean> =>
-    this.load_candidate(() => this.client.selectGsrResult());
+    this.load_candidate(() =>
+      this.client.selectGsrResult(this.get_default_theme?.()),
+    );
 
   open_simulation_result = (): Promise<boolean> =>
     this.load_candidate(async () => {
       await this.save();
       if (this.session?.error) throw this.session.error;
-      return this.client.openSimulationResult();
+      return this.client.openSimulationResult(this.get_default_theme?.());
     });
 
   private load_candidate(
@@ -301,6 +306,19 @@ export class TauriResultSessionController {
       ),
     });
   }
+
+  change_theme = (theme: DisplayTheme): void => {
+    const session = this.session;
+    if (!session || this.state.loading || session.draft.theme === theme) {
+      return;
+    }
+    const next_draft: DisplayFields = {
+      ...session.draft,
+      theme,
+      charts: clone_chart_display_configs(session.draft.charts),
+    };
+    this.commit_draft(session, next_draft);
+  };
 
   change_field = (field: TopLevelDisplayTextField, value: string): void => {
     const session = this.session;

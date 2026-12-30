@@ -19,6 +19,7 @@ import {
 } from "../visualize/types/display_config";
 import {
   get_chart_preview_size,
+  SCENE_GEOMETRY,
   type Canvas2DContext,
   type EditableFieldRectMap,
 } from "../visualize/canvas";
@@ -1379,6 +1380,370 @@ test("TauriResultVisualizePage coordinates chart switching, partial hazard edit 
       env.container.findByTestId("visualize-save-edit-button"),
       null,
     );
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("CanvasSceneViewport and CanvasChartPreview expose data-canvas-theme and redraw on theme switches", async () => {
+  const env = setup_viewport_env({ reduced_motion: true });
+  try {
+    const dark_model = make_model({ theme: "dark", title: "深色主题测试" });
+    const light_model = make_model({ theme: "light", title: "浅色主题测试" });
+
+    // 1. CanvasSceneViewport dark -> light
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: dark_model,
+          chart_type: "summary",
+          editing: false,
+        }),
+      );
+    });
+    const scene_root = env.container.findByTestId("visualize-root");
+    assert.equal(scene_root?.getAttribute("data-canvas-theme"), "dark");
+    const draws_after_dark = env.draws.length;
+    const rafs_before_theme_switch = env.raf_scheduled_total;
+
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasSceneViewport, {
+          data: light_model,
+          chart_type: "summary",
+          editing: false,
+        }),
+      );
+    });
+    assert.equal(scene_root?.getAttribute("data-canvas-theme"), "light");
+    assert.equal(env.draws.length, draws_after_dark + 1);
+    assert.equal(env.raf_scheduled_total, rafs_before_theme_switch);
+
+    // 2. CanvasChartPreview dark -> light
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasChartPreview, {
+          data: dark_model,
+          chart_type: "cdf",
+        }),
+      );
+    });
+    const preview_root = env.container.findByTestId("result-cdf-preview");
+    assert.equal(preview_root?.getAttribute("data-canvas-theme"), "dark");
+    const preview_draws_after_dark = env.draws.length;
+
+    await act(async () => {
+      env.root.render(
+        createElement(CanvasChartPreview, {
+          data: light_model,
+          chart_type: "cdf",
+        }),
+      );
+    });
+    assert.equal(preview_root?.getAttribute("data-canvas-theme"), "light");
+    assert.equal(env.draws.length, preview_draws_after_dark + 1);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("TauriResultVisualizePage toolbar theme toggle updates Full Scene and Chart Preview, stays enabled in edit mode, and drives Save/Discard", async () => {
+  const env = setup_viewport_env({ reduced_motion: true });
+  try {
+    const initial_display = create_default_display_config("抽数", "dark");
+    const candidate: ResultCandidateSession = {
+      sessionId: "sess-theme-ui",
+      filename: "theme-ui.gsr",
+      fields: extract_display_fields(initial_display),
+      analysis: example_analysis as Analysis,
+      display: initial_display,
+    };
+
+    const saved_themes: string[] = [];
+    const controller = new TauriResultSessionController({
+      selectGsrResult: async () => candidate,
+      openSimulationResult: async () => candidate,
+      confirmResultSession: async () => ({
+        confirmed: true,
+        activeSessionId: candidate.sessionId,
+      }),
+      saveResultFields: async (req) => {
+        saved_themes.push(req.fields.theme);
+        return {
+          sessionId: req.sessionId,
+          display: {
+            display_version: 3,
+            ...req.fields,
+          },
+        };
+      },
+    });
+    assert.equal(await controller.select_result(), true);
+
+    let export_active = false;
+    const render_page = async () => {
+      await act(async () => {
+        env.root.render(
+          createElement(TauriResultVisualizePage, {
+            controller,
+            session: controller.get_snapshot(),
+            on_select_result: controller.select_result,
+            export_active,
+            on_export: () => {},
+          }),
+        );
+      });
+    };
+
+    await render_page();
+
+    // Initial dark state
+    assert.equal(
+      env.container
+        .findByTestId("viz-theme-dark")
+        ?.getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(
+      env.container
+        .findByTestId("viz-theme-light")
+        ?.getAttribute("aria-pressed"),
+      "false",
+    );
+    assert.equal(
+      env.container
+        .findByTestId("visualize-root")
+        ?.getAttribute("data-canvas-theme"),
+      "dark",
+    );
+    assert.equal(
+      env.container.findByTestId("visualize-save-edit-button"),
+      null,
+    );
+
+    // Toggle to light in Full Scene -> marks 1 dirty, updates viewport, propagates to Chart Preview
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("viz-theme-light")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.equal(
+      env.container
+        .findByTestId("viz-theme-light")
+        ?.getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(
+      env.container
+        .findByTestId("visualize-root")
+        ?.getAttribute("data-canvas-theme"),
+      "light",
+    );
+    assert.match(env.container.textContent, /1 处未保存/);
+    assert.ok(env.container.findByTestId("visualize-save-edit-button"));
+    assert.ok(env.container.findByTestId("visualize-discard-edit-button"));
+
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-view-preview")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.equal(
+      env.container
+        .findByTestId("result-cdf-preview")
+        ?.getAttribute("data-canvas-theme"),
+      "light",
+    );
+
+    // Discard reverts theme back to dark across preview and clears dirty buttons
+    await act(async () => {
+      (
+        get_react_props(
+          env.container.findByTestId("visualize-discard-edit-button")!,
+        ).onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.equal(saved_themes.length, 0);
+    assert.equal(
+      env.container
+        .findByTestId("result-cdf-preview")
+        ?.getAttribute("data-canvas-theme"),
+      "dark",
+    );
+    assert.equal(
+      env.container
+        .findByTestId("viz-theme-dark")
+        ?.getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.equal(
+      env.container.findByTestId("visualize-save-edit-button"),
+      null,
+    );
+
+    // Enter edit mode -> theme toggle remains ENABLED while view/chart switchers are disabled
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-edit-button")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.equal(
+      get_react_props(env.container.findByTestId("visualize-view-preview")!)
+        .disabled,
+      true,
+    );
+    assert.equal(
+      get_react_props(env.container.findByTestId("viz-theme-light")!).disabled,
+      false,
+    );
+    assert.equal(
+      get_react_props(env.container.findByTestId("viz-theme-dark")!).disabled,
+      false,
+    );
+
+    // Toggle light while in edit mode and save
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("viz-theme-light")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+    assert.equal(
+      env.container
+        .findByTestId("visualize-root")
+        ?.getAttribute("data-canvas-theme"),
+      "light",
+    );
+    assert.match(env.container.textContent, /1 处未保存/);
+
+    await act(async () => {
+      (
+        get_react_props(
+          env.container.findByTestId("visualize-save-edit-button")!,
+        ).onClick as () => void
+      )();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await render_page();
+    assert.deepEqual(saved_themes, ["light"]);
+    assert.equal(controller.get_snapshot().model?.theme, "light");
+
+    // During active export, theme toggles are disabled
+    export_active = true;
+    await render_page();
+    assert.equal(
+      get_react_props(env.container.findByTestId("viz-theme-light")!).disabled,
+      true,
+    );
+    assert.equal(
+      get_react_props(env.container.findByTestId("viz-theme-dark")!).disabled,
+      true,
+    );
+  } finally {
+    await env.cleanup();
+  }
+});
+
+test("TauriResultVisualizePage edit overlay keeps title/subtitle and top-right meta rows vertically non-overlapping at compact scales", async () => {
+  const env = setup_viewport_env({ reduced_motion: true });
+  try {
+    const initial_display = create_default_display_config("抽数");
+    const candidate: ResultCandidateSession = {
+      sessionId: "sess-compact-overlay",
+      filename: "compact-overlay.gsr",
+      fields: extract_display_fields(initial_display),
+      analysis: example_analysis as Analysis,
+      display: initial_display,
+    };
+
+    const controller = new TauriResultSessionController({
+      selectGsrResult: async () => candidate,
+      openSimulationResult: async () => candidate,
+      confirmResultSession: async () => ({
+        confirmed: true,
+        activeSessionId: candidate.sessionId,
+      }),
+      saveResultFields: async (req) => ({
+        sessionId: req.sessionId,
+        display: {
+          display_version: 3,
+          ...req.fields,
+        },
+      }),
+    });
+    assert.equal(await controller.select_result(), true);
+
+    const render_page = async () => {
+      await act(async () => {
+        env.root.render(
+          createElement(TauriResultVisualizePage, {
+            controller,
+            session: controller.get_snapshot(),
+            on_select_result: controller.select_result,
+            export_active: false,
+            on_export: () => {},
+          }),
+        );
+      });
+    };
+
+    await render_page();
+    await act(async () => {
+      (
+        get_react_props(env.container.findByTestId("visualize-edit-button")!)
+          .onClick as () => void
+      )();
+    });
+    await render_page();
+
+    const field_box = (test_id: string) => {
+      const input = env.container.findByTestId(test_id);
+      assert.ok(input, `expected ${test_id} to be rendered`);
+      const wrapper = input.parentNode as FakeElement | null;
+      assert.ok(wrapper, `expected ${test_id} wrapper`);
+      const top = Number.parseFloat(wrapper.style.top);
+      const height = Number.parseFloat(wrapper.style.height);
+      assert.ok(Number.isFinite(top) && Number.isFinite(height));
+      return { top, height, bottom: top + height };
+    };
+
+    const title_box = field_box("visualize-field-title");
+    const subtitle_box = field_box("visualize-field-subtitle");
+    const target_box = field_box("visualize-field-target");
+    const name_box = field_box("visualize-field-result-item-name");
+    const unit_box = field_box("visualize-field-result-item-unit");
+    const note_box = field_box("visualize-field-note");
+
+    // scale = 960 / 3840 = 0.25 in FakeElement default viewport
+    const scale = 960 / CANVAS_WIDTH;
+    const row1_top = SCENE_GEOMETRY.meta_rows[1].y * scale;
+    const row1_bottom =
+      (SCENE_GEOMETRY.meta_rows[1].y + SCENE_GEOMETRY.meta_rows[1].height) *
+      scale;
+
+    assert.ok(
+      subtitle_box.top >= title_box.bottom + 2,
+      `subtitle top (${subtitle_box.top}) must stay clear below title bottom (${title_box.bottom})`,
+    );
+    assert.ok(
+      target_box.bottom <= row1_top,
+      `target bottom (${target_box.bottom}) must stay above meta row 1 top (${row1_top})`,
+    );
+    assert.ok(
+      name_box.top >= row1_bottom,
+      `result_item_name top (${name_box.top}) must stay below meta row 1 bottom (${row1_bottom})`,
+    );
+    assert.ok(unit_box.height >= 22);
+    assert.ok(note_box.height >= 22);
   } finally {
     await env.cleanup();
   }

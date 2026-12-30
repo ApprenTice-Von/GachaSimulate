@@ -50,10 +50,10 @@
   --workbench-stage-mat: #e2e5eb;
   --workbench-stage-outline: #0b0a10;
   --workbench-stage-cropmark: #8a92a0;
-  --workbench-metric-p50: #9a6f00;
-  --workbench-metric-mean: #7448d0;
-  --workbench-metric-p95: #2367c2;
-  --workbench-metric-neutral: #5f6b7d;
+  --workbench-metric-p50: #a96c06;
+  --workbench-metric-mean: #6e3ecd;
+  --workbench-metric-p95: #cc314b;
+  --workbench-metric-neutral: #5a6780;
 }
 
 .workbench-host[data-workbench-theme="dark"] {
@@ -106,10 +106,10 @@
   --workbench-stage-mat: #08070c;
   --workbench-stage-outline: #2e2a3a;
   --workbench-stage-cropmark: #4b4559;
-  --workbench-metric-p50: #f3c45c;
-  --workbench-metric-mean: #b48aff;
-  --workbench-metric-p95: #73b8ff;
-  --workbench-metric-neutral: #9ba7b9;
+  --workbench-metric-p50: #f4c75c;
+  --workbench-metric-mean: #b692ff;
+  --workbench-metric-p95: #ff7185;
+  --workbench-metric-neutral: #9daac0;
 }
 
 .workbench-host {

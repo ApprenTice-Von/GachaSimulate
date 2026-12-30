@@ -59,6 +59,7 @@ export function CanvasChartPreview({
       className="visualize-scope chart-preview-host"
       ref={container_ref}
       data-testid="result-cdf-preview"
+      data-canvas-theme={data.theme}
     >
       <div
         className="chart-preview-frame"

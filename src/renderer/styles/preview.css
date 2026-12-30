@@ -47,6 +47,11 @@
     width: 1px;
   }
 
+  .viz-theme-toggle > button {
+    min-width: 28px;
+    padding: 0 6px;
+  }
+
   .viz-toolbar-icon {
     color: var(--workbench-primary);
     flex-shrink: 0;
@@ -71,11 +76,14 @@
   .viz-toolbar-meta {
     align-items: center;
     color: var(--workbench-text-muted);
+    container-name: viz-meta;
+    container-type: inline-size;
     display: flex;
     font-size: var(--workbench-font-meta);
     gap: 6px;
     min-width: 0;
     overflow: hidden;
+    width: 100%;
   }
 
   .viz-toolbar-file {
@@ -95,6 +103,23 @@
     font-family: var(--workbench-font-mono);
     padding-left: 6px;
     white-space: nowrap;
+  }
+
+  @container viz-meta (max-width: 220px) {
+    .viz-toolbar-file {
+      display: none;
+    }
+
+    .viz-toolbar-runs {
+      border-left: 0;
+      padding-left: 0;
+    }
+  }
+
+  @container viz-meta (max-width: 156px) {
+    .viz-toolbar-runs {
+      display: none;
+    }
   }
 
   .viz-toolbar-actions {
@@ -527,15 +552,15 @@
   }
 
   .inspector-reading-row--p50 {
-    --_metric-color: var(--workbench-metric-p50, #c99732);
+    --_metric-color: var(--workbench-metric-p50, #a96c06);
   }
 
   .inspector-reading-row--p95 {
-    --_metric-color: var(--workbench-metric-p95, #1766d4);
+    --_metric-color: var(--workbench-metric-p95, #cc314b);
   }
 
   .inspector-reading-row--mean {
-    --_metric-color: var(--workbench-metric-mean, #965fca);
+    --_metric-color: var(--workbench-metric-mean, #6e3ecd);
   }
 
   .inspector-reading-row--neutral {

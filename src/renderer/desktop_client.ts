@@ -8,6 +8,7 @@ import {
   type DesktopCommand,
   type DesktopError,
   type DesktopErrorCode,
+  type DisplayTheme,
   type InstalledConfig,
   type ResultCandidateSession,
   type SaveResultFieldsRequest,
@@ -115,8 +116,12 @@ export interface TauriDesktopClient {
     request: CancelSimulationRequest,
   ): Promise<SimulationTaskSnapshot>;
   openResultsDirectory(): Promise<void>;
-  selectGsrResult(): Promise<ResultCandidateSession | null>;
-  openSimulationResult(): Promise<ResultCandidateSession>;
+  selectGsrResult(
+    defaultTheme?: DisplayTheme,
+  ): Promise<ResultCandidateSession | null>;
+  openSimulationResult(
+    defaultTheme?: DisplayTheme,
+  ): Promise<ResultCandidateSession>;
   confirmResultSession(
     request: ConfirmResultSessionRequest,
   ): Promise<ConfirmResultSessionResponse>;
@@ -187,10 +192,16 @@ export function createTauriDesktopClient(
     cancelSimulation: (request) =>
       call<SimulationTaskSnapshot>("cancel_simulation", { request }),
     openResultsDirectory: () => call<void>("open_results_directory"),
-    selectGsrResult: () =>
-      call<ResultCandidateSession | null>("select_gsr_result"),
-    openSimulationResult: () =>
-      call<ResultCandidateSession>("open_simulation_result"),
+    selectGsrResult: (defaultTheme) =>
+      call<ResultCandidateSession | null>(
+        "select_gsr_result",
+        defaultTheme === undefined ? undefined : { defaultTheme },
+      ),
+    openSimulationResult: (defaultTheme) =>
+      call<ResultCandidateSession>(
+        "open_simulation_result",
+        defaultTheme === undefined ? undefined : { defaultTheme },
+      ),
     confirmResultSession: (request) =>
       call<ConfirmResultSessionResponse>("confirm_result_session", { request }),
     saveResultFields: (request) =>
