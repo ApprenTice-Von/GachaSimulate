@@ -10,42 +10,40 @@ import type { DisplayField } from "../types/display_config";
 import {
   clamp,
   compute_percentage_y_ticks,
-  draw_chart_frame_header,
+  draw_axes_base,
+  draw_chart_header,
   draw_chart_shell,
-  draw_grouped_interval,
-  draw_section_label,
-  draw_unit_slot,
-  draw_x_axis_ticks_and_title,
-  fit_interval_font_size,
+  draw_sidebar_slab_chrome,
   format_axis_percent,
+  format_cv_percent,
   format_rate_percent,
+  format_std_dev,
   format_tail_percent,
   format_x_range_label,
-  measure_grouped_interval_width,
 } from "./common";
 import { get_cached_pmf_model } from "./derivation_cache";
 import {
-  CDF_CHART_MARGIN,
+  compute_crystal_yaw,
+  draw_hero_callout,
+  draw_raised_metric_tile,
+  draw_recessed_well,
+} from "./geometry_3d";
+import {
   CDF_CHART_SIZE,
   get_chart_plot_box,
-  SCENE_GEOMETRY,
+  type ChartPlotBox,
   type Rect,
 } from "./layout";
+import { fit_text_ellipsis, measure_grouped_interval_width } from "./text";
 import {
-  draw_grouped_number,
-  fit_number_font_size,
-  fit_text_ellipsis,
-} from "./text";
-import {
+  get_visualize_palette,
   make_font,
-  VISUALIZE_COLORS,
-  VISUALIZE_FONT_SIZES,
-  VISUALIZE_MARKER_COLORS,
   type Canvas2DContext,
+  type VisualizePalette,
 } from "./theme";
 import { compute_bigint_x_ticks, thin_x_ticks_for_width } from "./ticks";
 
-const PMF_RIGHT_MARGIN = 72;
+const PMF_RIGHT_MARGIN = 86;
 
 interface RenderableBar {
   readonly x: number;
@@ -125,10 +123,10 @@ function build_renderable_bars(
     let bar_w: number;
     if (mode === "discrete") {
       const center_x = plot_left + clamp(bar.x_center_ratio, 0, 1) * plot_width;
-      bar_w = Math.max(3, Math.min(Math.max(raw_w * 0.76, 3), 56));
+      bar_w = Math.max(3, Math.min(Math.max(raw_w * 0.8, 3), 56));
       bar_x = clamp(center_x - bar_w / 2, plot_left, plot_right - bar_w);
     } else {
-      const gap = raw_w > 8 ? 2 : 0;
+      const gap = raw_w > 8 ? 3 : 0;
       bar_w = Math.max(2, raw_w - gap);
       bar_x = clamp(raw_x0 + gap / 2, plot_left, plot_right - bar_w);
     }
@@ -153,119 +151,150 @@ function format_pmf_subtitle(pmf_model: PMFModel): string {
   return `概率分布 / PMF · 等宽分箱 · 箱宽 = ${pmf_model.effective_bin_width.toString()}`;
 }
 
-function draw_mode_callout(
+function draw_mode_hero_callout(
   ctx: Canvas2DContext,
+  palette: VisualizePalette,
   mode_bin: PMFBar,
+  mode_kind: PMFModel["mode"],
   y_axis_max: number,
-  plot: ReturnType<typeof get_chart_plot_box>,
+  unit: string,
+  plot: ChartPlotBox,
   opacity: number,
-  ref_label_bottom: number,
+  crystal_yaw: number,
 ): void {
   if (opacity <= 0) return;
 
-  const anchor_x =
-    plot.left + clamp(mode_bin.x_center_ratio, 0, 1) * plot.width;
+  const T = palette.colors;
+  const R = palette.rarity;
+  const mx = plot.left + clamp(mode_bin.x_center_ratio, 0, 1) * plot.width;
   const bar_h = clamp(mode_bin.probability / y_axis_max, 0, 1) * plot.height;
   const bar_top_y = plot.bottom - bar_h;
+  const dot_y = clamp(bar_top_y - 18, plot.top + 22, plot.bottom - 24);
 
-  const font_size = VISUALIZE_FONT_SIZES.meta;
-  const prefix = "MODE ";
-  const pct_part = ` · ${format_rate_percent(mode_bin.probability)}`;
-
-  ctx.save();
-  ctx.globalAlpha *= opacity;
-  ctx.font = make_font(600, font_size, "mono");
-  const prefix_w = ctx.measureText(prefix).width;
+  // Measure desired callout width cleanly so intervals or longer numbers fit
+  ctx.font = make_font(600, 32, "mono");
+  const key_w = ctx.measureText("MODE").width;
+  ctx.font = make_font(600, 44, "mono");
   const interval_w = measure_grouped_interval_width(
     ctx,
     mode_bin.start,
     mode_bin.end,
-    font_size,
+    44,
   );
-  const pct_w = ctx.measureText(pct_part).width;
-  const content_w = prefix_w + interval_w + pct_w;
+  ctx.font = make_font(400, 30, "ui");
+  const unit_w = unit ? Math.min(90, ctx.measureText(unit).width) + 10 : 0;
+  const sub_label = mode_kind === "discrete" ? "单点峰值占比" : "区间峰值占比";
+  const pct_str = format_rate_percent(mode_bin.probability);
+  ctx.font = make_font(400, 28, "ui");
+  const sub_l_w = ctx.measureText(sub_label).width;
+  ctx.font = make_font(600, 32, "mono");
+  const sub_v_w = ctx.measureText(pct_str).width;
 
-  const pad_x = 18;
-  const badge_w = Math.min(plot.width - 24, content_w + pad_x * 2);
-  const badge_h = 52;
-  const badge_x = clamp(
-    anchor_x - badge_w / 2,
-    plot.left + 12,
-    plot.right - 12 - badge_w,
+  const desired_line1 = 78 + key_w + 16 + interval_w + unit_w + 34;
+  const desired_line2 = 78 + sub_l_w + 12 + sub_v_w + 34;
+  const max_callout_w = Math.max(
+    320,
+    Math.min(960, Math.floor(plot.width * 0.54)),
   );
+  const callout_w = clamp(
+    Math.max(456, desired_line1, desired_line2),
+    320,
+    max_callout_w,
+  );
+  const callout_h = 124;
 
-  // Place cleanly above the peak bar; if the bar reaches near the top of the plot,
-  // use the dedicated headroom band [marker_label_top + 6, plot.top - 8] so the
-  // badge never obscures tall bars or top reference-line pills.
-  const headroom_top = plot.marker_label_top + 6;
-  const preferred_top = bar_top_y - badge_h - 20;
-  let badge_y: number;
-  if (preferred_top >= ref_label_bottom + 8) {
-    badge_y = preferred_top;
-  } else if (plot.top - badge_h - 10 >= headroom_top) {
-    badge_y = plot.top - badge_h - 10;
-  } else {
-    badge_y = Math.max(headroom_top, preferred_top);
-  }
-  badge_y = Math.min(badge_y, plot.bottom - badge_h - 16);
+  // Choose whichever horizontal side (left vs right of mode bar) has more plot whitespace
+  const space_left = mx - plot.left;
+  const space_right = plot.right - mx;
+  const place_left = space_left >= space_right;
 
-  // Crisp vertical leader line if badge sits clearly above bar top
-  if (badge_y + badge_h + 4 < bar_top_y) {
-    ctx.strokeStyle = VISUALIZE_COLORS.rarity_gold;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.moveTo(anchor_x, badge_y + badge_h);
-    ctx.lineTo(anchor_x, bar_top_y - 2);
-    ctx.stroke();
-  }
-
-  // Flat solid badge card (zero gradients)
-  ctx.fillStyle = VISUALIZE_COLORS.badge_bg;
-  ctx.fillRect(badge_x, badge_y, badge_w, badge_h);
-  ctx.strokeStyle = VISUALIZE_COLORS.rarity_gold;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(badge_x + 1, badge_y + 1, badge_w - 2, badge_h - 2);
-
-  // Badge text: MODE <grouped start[-end]> · <pct>%
-  const cy = badge_y + badge_h / 2;
-  const inner_left = badge_x + pad_x;
-  const max_text_w = badge_w - pad_x * 2;
-  ctx.font = make_font(600, font_size, "mono");
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-
-  if (content_w <= max_text_w) {
-    ctx.fillStyle = VISUALIZE_COLORS.rarity_gold;
-    ctx.fillText(prefix, inner_left, cy);
-    const drawn_interval_w = draw_grouped_interval(
-      ctx,
-      mode_bin.start,
-      mode_bin.end,
-      inner_left + prefix_w,
-      cy,
-      font_size,
-      "left",
+  let callout_x: number;
+  if (place_left && space_left >= callout_w + 76) {
+    callout_x = clamp(
+      mx - callout_w - 150,
+      plot.left + 24,
+      mx - callout_w - 64,
     );
-    ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-    ctx.fillText(pct_part, inner_left + prefix_w + drawn_interval_w, cy);
+  } else if (!place_left && space_right >= callout_w + 76) {
+    callout_x = clamp(mx + 150, mx + 64, plot.right - 24 - callout_w);
+  } else if (space_left >= callout_w + 48) {
+    callout_x = plot.left + 24;
+  } else if (space_right >= callout_w + 48) {
+    callout_x = plot.right - 24 - callout_w;
   } else {
-    ctx.fillStyle = VISUALIZE_COLORS.rarity_gold;
-    const compact = fit_text_ellipsis(
-      ctx,
-      `${prefix}${mode_bin.label}${pct_part}`,
-      max_text_w,
+    callout_x = clamp(
+      mx - callout_w / 2,
+      plot.left + 20,
+      plot.right - 20 - callout_w,
     );
-    ctx.fillText(compact, inner_left, cy);
   }
+
+  const callout_y = clamp(
+    plot.top + 88,
+    plot.top + 72,
+    Math.max(plot.top + 72, plot.bottom - callout_h - 24),
+  );
+  const callout_mid_y = callout_y + callout_h / 2;
+
+  ctx.save();
+  ctx.globalAlpha *= opacity;
+
+  // Single-bend architectural elbow leader line to gold anchor dot
+  ctx.strokeStyle = R.gold.main;
+  ctx.lineWidth = 3;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (callout_x + callout_w < mx - 18) {
+    const elbow_x = Math.max(callout_x + callout_w + 18, mx - 42);
+    ctx.moveTo(callout_x + callout_w, callout_mid_y);
+    ctx.lineTo(elbow_x, callout_mid_y);
+    ctx.lineTo(mx, dot_y);
+  } else if (callout_x > mx + 18) {
+    const elbow_x = Math.min(callout_x - 18, mx + 42);
+    ctx.moveTo(callout_x, callout_mid_y);
+    ctx.lineTo(elbow_x, callout_mid_y);
+    ctx.lineTo(mx, dot_y);
+  } else {
+    ctx.moveTo(mx, callout_y + callout_h);
+    ctx.lineTo(mx, dot_y);
+  }
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(mx, dot_y, 11, 0, Math.PI * 2);
+  ctx.fillStyle = T.marker_halo;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(mx, dot_y, 7, 0, Math.PI * 2);
+  ctx.fillStyle = R.gold.main;
+  ctx.fill();
+
+  draw_hero_callout(
+    ctx,
+    palette,
+    callout_x,
+    callout_y,
+    callout_w,
+    callout_h,
+    R.gold,
+    {
+      title_top: "MODE",
+      value: { kind: "interval", start: mode_bin.start, end: mode_bin.end },
+      unit_top: unit,
+      sub_label,
+      sub_value: { kind: "text", text: pct_str },
+      crystal_yaw,
+    },
+  );
 
   ctx.restore();
 }
 
 /**
- * Draws the parameterized PMF / Histogram chart at `(origin_x, origin_y)` with
- * size `(width, height)`. Uses flat solid fills (zero gradients), WeakMap-cached
- * `PMFModel`, and 60-frame wave-rise animation completing by frame 57.
+ * Draws the v3 parameterized PMF / Histogram chart at `(origin_x, origin_y)`
+ * with size `(width, height)`. Uses 3-facet 2.5D bars (flat solid polygons,
+ * zero gradients), quiet borderless reference lines, and chamfered Gold Hero
+ * MODE callout card. No PEAK 10 band or bracket is rendered.
  */
 export function draw_pmf_chart(
   ctx: Canvas2DContext,
@@ -277,6 +306,9 @@ export function draw_pmf_chart(
   height: number = CDF_CHART_SIZE.height,
   precomputed_model?: PMFModel,
 ): PMFModel {
+  const palette = get_visualize_palette(data.theme);
+  const T = palette.colors;
+  const R = palette.rarity;
   const pmf_config = data.charts.pmf;
   const pmf_model =
     precomputed_model ??
@@ -292,9 +324,10 @@ export function draw_pmf_chart(
     PMF_RIGHT_MARGIN,
   );
 
-  // 1. Flat chart shell (frames 0–10)
+  // 1. 2.5D slab shell (frames 0–10)
   draw_chart_shell(
     ctx,
+    palette,
     origin_x,
     origin_y,
     width,
@@ -302,101 +335,53 @@ export function draw_pmf_chart(
     progress.chart_shell,
   );
 
-  // Precompute ticks cleanly
-  ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
+  ctx.font = make_font(400, 34, "mono");
   const raw_x_ticks = compute_bigint_x_ticks(pmf_model.x_domain_max, 6);
-  const x_ticks = thin_x_ticks_for_width(ctx, raw_x_ticks, plot.width);
+  const x_ticks = thin_x_ticks_for_width(ctx, raw_x_ticks, plot.width, 28, 34);
   const y_ticks = compute_percentage_y_ticks(pmf_model.y_axis_max);
 
-  // 2. Header, grid & axes (frames 10–16)
+  // 2. Header, recessed plot well, grids & axes (frames 10–16)
   if (progress.chart_surface.opacity > 0) {
     ctx.save();
     ctx.globalAlpha *= progress.chart_surface.opacity;
 
-    const truncation_badge = pmf_model.is_truncated
-      ? `显示至 ${format_x_range_label(pmf_model.x_range)} · 尾外 ${format_tail_percent(pmf_model.tail_ratio)}`
+    const truncation_pill = pmf_model.is_truncated
+      ? {
+          text: `显示至 ${format_x_range_label(pmf_model.x_range)} · 尾外 ${format_tail_percent(pmf_model.tail_ratio)}`,
+          color: R.blue.text,
+          bg: T.truncation_pill_bg,
+        }
       : undefined;
 
-    draw_chart_frame_header(
+    draw_chart_header(
       ctx,
+      palette,
       origin_x,
       origin_y,
       width,
       "概率分布",
       format_pmf_subtitle(pmf_model),
-      truncation_badge,
+      truncation_pill,
     );
 
     ctx.translate(0, progress.chart_surface.translate_y);
 
-    // Horizontal Y-axis title above top tick
-    ctx.font = make_font(500, VISUALIZE_FONT_SIZES.meta, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.fillText(
-      pmf_model.mode === "discrete" ? "单点占比" : "区间占比",
-      plot.left - 18,
-      plot.top - 58,
-    );
-
-    // Dashed Cartesian grid
-    ctx.save();
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_grid;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 10]);
-    for (const tick of y_ticks) {
-      const y = plot.bottom - (tick / pmf_model.y_axis_max) * plot.height;
-      ctx.beginPath();
-      ctx.moveTo(plot.left, y);
-      ctx.lineTo(plot.right, y);
-      ctx.stroke();
-    }
-    for (const tick of x_ticks) {
-      const x = plot.left + tick.ratio * plot.width;
-      ctx.beginPath();
-      ctx.moveTo(x, plot.top);
-      ctx.lineTo(x, plot.bottom);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Axes lines
-    ctx.strokeStyle = VISUALIZE_COLORS.hairline_strong;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.moveTo(plot.left, plot.top);
-    ctx.lineTo(plot.left, plot.bottom);
-    ctx.lineTo(plot.right, plot.bottom);
-    ctx.stroke();
-
-    // Adaptive Y-axis ticks
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    for (const tick of y_ticks) {
-      const y = plot.bottom - (tick / pmf_model.y_axis_max) * plot.height;
-      ctx.beginPath();
-      ctx.moveTo(plot.left - 8, y);
-      ctx.lineTo(plot.left, y);
-      ctx.stroke();
-      ctx.fillText(format_axis_percent(tick), plot.left - 18, y);
-    }
-
-    draw_x_axis_ticks_and_title(
+    draw_axes_base(
       ctx,
+      palette,
       plot,
+      y_ticks,
+      pmf_model.y_axis_max,
+      pmf_model.mode === "discrete" ? "单点占比" : "区间占比",
       x_ticks,
       data.axis_title,
-      origin_y + height - CDF_CHART_MARGIN.bottom,
+      format_axis_percent,
     );
 
     ctx.restore();
   }
 
-  // 3. Bars rising smoothly left-to-right (frames 16–48; flat solid fills, zero gradients)
+  // 3. 3-facet 2.5D bars rising left-to-right (frames 16–48; 100% flat fills)
   const renderable_bars = build_renderable_bars(
     pmf_model,
     plot.left,
@@ -420,29 +405,36 @@ export function draw_pmf_chart(
       if (bar_h <= 0.25) continue;
 
       const bar_y = plot.bottom - bar_h;
-      ctx.fillStyle = bar.is_mode
-        ? VISUALIZE_COLORS.pmf_mode_fill
-        : VISUALIZE_COLORS.pmf_bar_fill;
-      ctx.fillRect(bar.x, bar_y, bar.width, bar_h);
+      const front_col = bar.is_mode ? T.pmf_mode_front : T.pmf_bar_front;
+      const side_col = bar.is_mode ? T.pmf_mode_side : T.pmf_bar_side;
+      const cap_col = bar.is_mode ? T.pmf_mode_cap : T.pmf_bar_cap;
 
-      // Crisp flat top cap (and border highlight for MODE bar)
-      if (bar_h >= 3) {
-        ctx.fillStyle = bar.is_mode
-          ? VISUALIZE_COLORS.pmf_mode_cap
-          : VISUALIZE_COLORS.pmf_bar_cap;
-        ctx.fillRect(bar.x, bar_y, bar.width, bar.is_mode ? 4 : 2);
-      }
-      if (bar.is_mode && bar.width >= 6 && bar_h >= 6) {
-        ctx.strokeStyle = VISUALIZE_COLORS.rarity_gold;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(bar.x + 1, bar_y + 1, bar.width - 2, bar_h - 2);
+      if (bar.width >= 10) {
+        const side_w = Math.max(2.5, Math.round(bar.width * 0.2));
+        ctx.fillStyle = front_col;
+        ctx.fillRect(bar.x, bar_y, bar.width - side_w, bar_h);
+        ctx.fillStyle = side_col;
+        ctx.fillRect(bar.x + bar.width - side_w, bar_y, side_w, bar_h);
+        if (bar_h >= 3) {
+          ctx.fillStyle = cap_col;
+          ctx.fillRect(bar.x, bar_y, bar.width, bar.is_mode ? 5 : 3.5);
+        }
+      } else if (bar.width >= 4) {
+        ctx.fillStyle = front_col;
+        ctx.fillRect(bar.x, bar_y, bar.width, bar_h);
+        if (bar_h >= 3) {
+          ctx.fillStyle = cap_col;
+          ctx.fillRect(bar.x, bar_y, bar.width, bar.is_mode ? 4 : 3);
+        }
+      } else {
+        ctx.fillStyle = front_col;
+        ctx.fillRect(bar.x, bar_y, bar.width, bar_h);
       }
     }
     ctx.restore();
   }
 
-  // 4. Optional P50 / MEAN / P95 vertical reference lines (frames 36–52)
-  let ref_label_bottom = plot.top;
+  // 4. Quiet borderless P50 / MEAN / P95 vertical reference lines (frames 36–52)
   const ref_opacity = segment_progress(
     progress.frame_progress,
     36,
@@ -453,18 +445,16 @@ export function draw_pmf_chart(
     const visible_refs = pmf_model.reference_lines.filter((r) => r.visible);
     if (visible_refs.length > 0) {
       ctx.save();
-      ctx.globalAlpha *= ref_opacity;
 
-      // Resolve horizontal label collision at top of plot
-      ctx.font = make_font(600, VISUALIZE_FONT_SIZES.meta, "mono");
+      ctx.font = make_font(600, 28, "mono");
       const placed_refs = [...visible_refs]
         .map((ref) => {
           const x = plot.left + clamp(ref.x_ratio, 0, 1) * plot.width;
-          const w = ctx.measureText(ref.label).width + 16;
+          const w = ctx.measureText(ref.label).width + 12;
           return {
             ref,
             x,
-            label_x: clamp(x, plot.left + w / 2, plot.right - w / 2),
+            label_x: clamp(x, plot.left + w / 2 + 6, plot.right - w / 2 - 6),
             w,
           };
         })
@@ -473,7 +463,7 @@ export function draw_pmf_chart(
       for (let i = 1; i < placed_refs.length; i += 1) {
         const prev = placed_refs[i - 1];
         const curr = placed_refs[i];
-        const min_cx = prev.label_x + prev.w / 2 + 12 + curr.w / 2;
+        const min_cx = prev.label_x + prev.w / 2 + 14 + curr.w / 2;
         if (curr.label_x < min_cx) curr.label_x = min_cx;
       }
       const last_ref = placed_refs[placed_refs.length - 1];
@@ -483,41 +473,39 @@ export function draw_pmf_chart(
         for (let i = placed_refs.length - 2; i >= 0; i -= 1) {
           const next = placed_refs[i + 1];
           const curr = placed_refs[i];
-          const max_cx = next.label_x - next.w / 2 - 12 - curr.w / 2;
+          const max_cx = next.label_x - next.w / 2 - 14 - curr.w / 2;
           if (curr.label_x > max_cx) curr.label_x = max_cx;
         }
       }
 
-      const label_top_y = plot.top + 8;
-      const label_h = 38;
-      ref_label_bottom = label_top_y + label_h;
-
       for (const item of placed_refs) {
-        const color = VISUALIZE_MARKER_COLORS[item.ref.key];
+        const color = palette.markers[item.ref.key];
+        ctx.save();
         ctx.strokeStyle = color;
-        ctx.lineWidth = item.ref.key === "P50" ? 3 : 2.5;
-        ctx.setLineDash([12, 12]);
+        ctx.globalAlpha *= ref_opacity * 0.48;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([10, 12]);
         ctx.beginPath();
-        ctx.moveTo(item.x, ref_label_bottom + 4);
+        ctx.moveTo(item.x, plot.top + 56);
         ctx.lineTo(item.x, plot.bottom);
         ctx.stroke();
+        ctx.restore();
 
-        // Compact top label pill
-        ctx.setLineDash([]);
-        ctx.fillStyle = VISUALIZE_COLORS.panel;
-        ctx.fillRect(item.label_x - item.w / 2, label_top_y, item.w, label_h);
-        ctx.font = make_font(600, VISUALIZE_FONT_SIZES.meta, "mono");
+        ctx.save();
+        ctx.globalAlpha *= ref_opacity * 0.85;
+        ctx.font = make_font(600, 28, "mono");
         ctx.fillStyle = color;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(item.ref.label, item.label_x, label_top_y + label_h / 2);
+        ctx.fillText(item.ref.label, item.label_x, plot.top + 38);
+        ctx.restore();
       }
 
       ctx.restore();
     }
   }
 
-  // 5. Prominent MODE peak callout badge (frames 38–55)
+  // 5. Sole Tier-1 Hero Focus: Chamfered Gold MODE Callout Card (frames 38–55)
   if (pmf_model.mode_bin) {
     const mode_opacity = segment_progress(
       progress.frame_progress,
@@ -525,13 +513,16 @@ export function draw_pmf_chart(
       55,
       ease_out_quad,
     );
-    draw_mode_callout(
+    draw_mode_hero_callout(
       ctx,
+      palette,
       pmf_model.mode_bin,
+      pmf_model.mode,
       pmf_model.y_axis_max,
+      data.result_item_unit,
       plot,
       mode_opacity,
-      ref_label_bottom,
+      compute_crystal_yaw(progress.frame_progress),
     );
   }
 
@@ -539,9 +530,12 @@ export function draw_pmf_chart(
 }
 
 /**
- * Draws the slim right sidebar for the PMF full scene:
- * MODE (peak + share), IQR (P25–P75 + span), MEAN / P50 skew comparison,
- * and binning/truncation metadata.
+ * Draws the v3 right sidebar slab for PMF:
+ * 3 symmetrical 2.5D raised tiles ALL with 3D octahedrons + diamond pedestals:
+ *   Card 1 (Gold featured): MODE (众数峰值 / 峰值区间)
+ *   Card 2 (Blue): IQR (中间 50% 区间 + 四分位跨度)
+ *   Card 3 (Purple): STD (标准差 + 相对波动 CV)
+ * Plus bottom recessed 2-row binning & sample range summary well.
  */
 export function draw_pmf_sidebar(
   ctx: Canvas2DContext,
@@ -552,377 +546,185 @@ export function draw_pmf_sidebar(
   progress: AnimationProgress,
   hidden_fields?: ReadonlySet<DisplayField>,
 ): void {
-  const unit_suffix = data.result_item_unit ? ` ${data.result_item_unit}` : "";
+  const palette = get_visualize_palette(data.theme);
+  const T = palette.colors;
+  const R = palette.rarity;
+  const crystal_yaw = compute_crystal_yaw(progress.frame_progress);
 
-  // Top hairline surface
-  if (progress.stat_surface.opacity > 0) {
-    ctx.save();
-    ctx.globalAlpha *= progress.stat_surface.opacity;
-    ctx.translate(0, progress.stat_surface.translate_y);
-    ctx.fillStyle = VISUALIZE_COLORS.hairline_strong;
-    ctx.fillRect(sidebar_rect.x, sidebar_rect.y, sidebar_rect.width, 2);
-    ctx.restore();
-  }
+  const layout = draw_sidebar_slab_chrome(
+    ctx,
+    palette,
+    sidebar_rect,
+    "分布形态",
+    data.result_item_unit,
+    unit_rect,
+    progress.stat_surface,
+    progress.stat_content(0),
+    hidden_fields,
+    210,
+  );
 
-  const heading_y = sidebar_rect.y + SCENE_GEOMETRY.stat_pad_top;
-  const heading_anim = progress.stat_content(0);
-  if (heading_anim.opacity > 0) {
-    ctx.save();
-    ctx.globalAlpha *= heading_anim.opacity;
-    ctx.translate(heading_anim.translate_x, 0);
-    draw_section_label(
-      ctx,
-      "分布形态",
-      VISUALIZE_COLORS.section_accent,
-      sidebar_rect.x,
-      heading_y + SCENE_GEOMETRY.stat_heading_h / 2,
-    );
-    ctx.restore();
-    if (unit_rect) {
-      draw_unit_slot(
-        ctx,
-        data.result_item_unit,
-        unit_rect,
-        heading_anim.opacity,
-        hidden_fields,
-      );
-    }
-  }
-
-  const footer_h = 180;
-  const cards_top = heading_y + SCENE_GEOMETRY.stat_heading_h + 12;
-  const cards_h = sidebar_rect.y + sidebar_rect.height - cards_top - footer_h;
-  const block_h = cards_h / 3;
-
-  // --- Block 1: MODE (Peak draw / interval + share %) ---
+  // --- Card 1 (Gold featured): MODE ---
   const mode_anim = progress.stat_content(1);
   if (mode_anim.opacity > 0) {
-    const row_y = cards_top;
     ctx.save();
     ctx.globalAlpha *= mode_anim.opacity;
     ctx.translate(mode_anim.translate_x, 0);
-
-    ctx.fillStyle = VISUALIZE_COLORS.hairline;
-    ctx.fillRect(sidebar_rect.x, row_y + block_h - 2, sidebar_rect.width, 2);
-
-    ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.rarity_gold;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    const title_y = row_y + 72;
-    ctx.fillText("MODE", sidebar_rect.x, title_y);
-    const label_w = ctx.measureText("MODE").width;
-
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-    ctx.fillText(
-      pmf_model.mode === "discrete" ? "众数峰值" : "峰值区间",
-      sidebar_rect.x + label_w + 16,
-      title_y,
-    );
-
     const mode_bin = pmf_model.mode_bin;
-    if (mode_bin) {
-      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-      const desired_unit_w = unit_suffix
-        ? Math.min(
-            sidebar_rect.width * 0.22,
-            ctx.measureText(unit_suffix).width,
-          )
-        : 0;
-      const max_val_w =
-        sidebar_rect.width - (desired_unit_w > 0 ? desired_unit_w + 8 : 0);
-      const val_size = fit_interval_font_size(
-        ctx,
-        mode_bin.start,
-        mode_bin.end,
-        112,
-        max_val_w,
-        (sz) => make_font(600, sz, "mono"),
-        16,
-      );
-      const val_y = row_y + block_h * 0.58 + val_size * 0.28;
-      ctx.font = make_font(600, val_size, "mono");
-      ctx.fillStyle = VISUALIZE_COLORS.rarity_gold;
-      const drawn_w = draw_grouped_interval(
-        ctx,
-        mode_bin.start,
-        mode_bin.end,
-        sidebar_rect.x,
-        val_y,
-        val_size,
-        "left",
-      );
-      if (unit_suffix) {
-        const ux = sidebar_rect.x + drawn_w + 8;
-        const avail_u = sidebar_rect.x + sidebar_rect.width - ux;
-        if (avail_u > 0) {
-          ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-          ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-          ctx.fillText(fit_text_ellipsis(ctx, unit_suffix, avail_u), ux, val_y);
-        }
-      }
-
-      // Share % sub-reading
-      const sub_y = row_y + block_h - 42;
-      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
-      ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-      ctx.textBaseline = "middle";
-      const share_label = "峰值占比 ";
-      ctx.fillText(share_label, sidebar_rect.x, sub_y);
-      const sw = ctx.measureText(share_label).width;
-
-      ctx.font = make_font(600, VISUALIZE_FONT_SIZES.content, "mono");
-      ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-      ctx.fillText(
-        format_rate_percent(mode_bin.probability),
-        sidebar_rect.x + sw + 4,
-        sub_y,
-      );
-    }
-
+    draw_raised_metric_tile(ctx, palette, layout.tile_rects[0], {
+      featured: true,
+      key: "MODE",
+      label: pmf_model.mode === "discrete" ? "众数峰值" : "峰值区间",
+      rarity: R.gold,
+      value: mode_bin
+        ? { kind: "interval", start: mode_bin.start, end: mode_bin.end }
+        : { kind: "text", text: "—" },
+      unit: mode_bin ? data.result_item_unit || undefined : undefined,
+      caption: "峰值占比",
+      caption_highlight: mode_bin
+        ? {
+            kind: "text",
+            text: format_rate_percent(mode_bin.probability),
+            color: T.text_primary,
+          }
+        : undefined,
+      crystal_yaw,
+    });
     ctx.restore();
   }
 
-  // --- Block 2: IQR (P25 – P75 range + span) ---
+  // --- Card 2 (Blue): IQR ---
   const iqr_anim = progress.stat_content(2);
   if (iqr_anim.opacity > 0) {
-    const row_y = cards_top + block_h;
     ctx.save();
     ctx.globalAlpha *= iqr_anim.opacity;
     ctx.translate(iqr_anim.translate_x, 0);
-
-    ctx.fillStyle = VISUALIZE_COLORS.hairline;
-    ctx.fillRect(sidebar_rect.x, row_y + block_h - 2, sidebar_rect.width, 2);
-
-    ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.iqr_band_stroke;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    const title_y = row_y + 72;
-    ctx.fillText("IQR", sidebar_rect.x, title_y);
-    const label_w = ctx.measureText("IQR").width;
-
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-    ctx.fillText(
-      "中间 50% 区间 (P25–P75)",
-      sidebar_rect.x + label_w + 16,
-      title_y,
-    );
-
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-    const desired_unit_w = unit_suffix
-      ? Math.min(sidebar_rect.width * 0.22, ctx.measureText(unit_suffix).width)
-      : 0;
-    const max_val_w =
-      sidebar_rect.width - (desired_unit_w > 0 ? desired_unit_w + 8 : 0);
-    const val_size = fit_interval_font_size(
-      ctx,
-      pmf_model.iqr.p25,
-      pmf_model.iqr.p75,
-      92,
-      max_val_w,
-      (sz) => make_font(600, sz, "mono"),
-      16,
-    );
-    const val_y = row_y + block_h * 0.58 + val_size * 0.28;
-    ctx.font = make_font(600, val_size, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-    const drawn_w = draw_grouped_interval(
-      ctx,
-      pmf_model.iqr.p25,
-      pmf_model.iqr.p75,
-      sidebar_rect.x,
-      val_y,
-      val_size,
-      "left",
-    );
-    if (unit_suffix) {
-      const ux = sidebar_rect.x + drawn_w + 8;
-      const avail_u = sidebar_rect.x + sidebar_rect.width - ux;
-      if (avail_u > 0) {
-        ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-        ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-        ctx.fillText(fit_text_ellipsis(ctx, unit_suffix, avail_u), ux, val_y);
-      }
-    }
-
-    // Span sub-reading (fit into remaining sidebar width so 20-digit u64::MAX never overflows)
-    const sub_y = row_y + block_h - 42;
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-    ctx.textBaseline = "middle";
-    const span_prefix = "四分位跨度 ";
-    ctx.fillText(span_prefix, sidebar_rect.x, sub_y);
-    const spw = ctx.measureText(span_prefix).width;
-
-    const span_text = pmf_model.iqr.span.toString();
-    const desired_span_unit_w = unit_suffix
-      ? Math.min(sidebar_rect.width * 0.16, ctx.measureText(unit_suffix).width)
-      : 0;
-    const max_span_num_w = Math.max(
-      80,
-      sidebar_rect.width -
-        spw -
-        4 -
-        (desired_span_unit_w > 0 ? desired_span_unit_w + 4 : 0),
-    );
-    const span_font_size = fit_number_font_size(
-      ctx,
-      span_text,
-      VISUALIZE_FONT_SIZES.content,
-      max_span_num_w,
-      (sz) => make_font(600, sz, "mono"),
-      18,
-    );
-
-    ctx.font = make_font(600, span_font_size, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.iqr_band_stroke;
-    const span_num_w = draw_grouped_number(
-      ctx,
-      span_text,
-      sidebar_rect.x + spw + 4,
-      sub_y,
-      span_font_size,
-      "left",
-    );
-    if (unit_suffix) {
-      const ux = sidebar_rect.x + spw + 4 + span_num_w + 4;
-      const avail_u = sidebar_rect.x + sidebar_rect.width - ux;
-      if (avail_u > 0) {
-        ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
-        ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-        ctx.fillText(fit_text_ellipsis(ctx, unit_suffix, avail_u), ux, sub_y);
-      }
-    }
-
+    draw_raised_metric_tile(ctx, palette, layout.tile_rects[1], {
+      key: "IQR",
+      label: "中间 50% 区间",
+      rarity: R.blue,
+      value: {
+        kind: "interval",
+        start: pmf_model.iqr.p25,
+        end: pmf_model.iqr.p75,
+      },
+      value_color: T.text_primary,
+      unit: data.result_item_unit || undefined,
+      caption: "四分位跨度",
+      caption_highlight: {
+        kind: "number",
+        text: pmf_model.iqr.span.toString(),
+        unit: data.result_item_unit || undefined,
+        color: R.blue.text,
+      },
+      crystal_yaw,
+    });
     ctx.restore();
   }
 
-  // --- Block 3: MEAN / P50 Skew Comparison ---
-  const skew_anim = progress.stat_content(3);
-  if (skew_anim.opacity > 0) {
-    const row_y = cards_top + block_h * 2;
+  // --- Card 3 (Purple): STD (Exact Population Standard Deviation + CV) ---
+  const std_anim = progress.stat_content(3);
+  if (std_anim.opacity > 0) {
     ctx.save();
-    ctx.globalAlpha *= skew_anim.opacity;
-    ctx.translate(skew_anim.translate_x, 0);
-
-    ctx.fillStyle = VISUALIZE_COLORS.hairline;
-    ctx.fillRect(sidebar_rect.x, row_y + block_h - 2, sidebar_rect.width, 2);
-
-    ctx.font = make_font(600, VISUALIZE_FONT_SIZES.body, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.rarity_purple;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    const title_y = row_y + 72;
-    ctx.fillText("MEAN / P50", sidebar_rect.x, title_y);
-    const label_w = ctx.measureText("MEAN / P50").width;
-
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
-    ctx.fillText("偏态对照", sidebar_rect.x + label_w + 16, title_y);
-
-    const mean_stat = data.statistic.MEAN;
-    const p50_stat = data.statistic.P50;
-    const half_w = (sidebar_rect.width - 28) / 2;
-
-    const pairs = [
-      {
-        label: "MEAN",
-        reading: mean_stat,
-        color: VISUALIZE_MARKER_COLORS.MEAN,
-        x: sidebar_rect.x,
-      },
-      {
-        label: "P50",
-        reading: p50_stat,
-        color: VISUALIZE_MARKER_COLORS.P50,
-        x: sidebar_rect.x + half_w + 28,
-      },
-    ] as const;
-
-    const sub_label_y = row_y + 132;
-    const num_baseline = row_y + block_h * 0.65 + 24;
-    for (const pair of pairs) {
-      ctx.font = make_font(600, VISUALIZE_FONT_SIZES.meta, "mono");
-      ctx.fillStyle = pair.color;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(pair.label, pair.x, sub_label_y);
-
-      const sz = fit_number_font_size(
-        ctx,
-        pair.reading.text,
-        74,
-        half_w,
-        (s) => make_font(600, s, "mono"),
-        18,
-      );
-      ctx.font = make_font(600, sz, "mono");
-      ctx.fillStyle = pair.color;
-      ctx.textBaseline = "alphabetic";
-      draw_grouped_number(
-        ctx,
-        pair.reading.text,
-        pair.x,
-        num_baseline,
-        sz,
-        "left",
-      );
-    }
-
-    const skew_desc =
-      mean_stat.value > p50_stat.value
-        ? "MEAN > P50 · 右偏长尾分布"
-        : mean_stat.value < p50_stat.value
-          ? "MEAN < P50 · 左偏高集中"
-          : "MEAN = P50 · 近似对称分布";
-
-    const sub_y = row_y + block_h - 42;
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textBaseline = "middle";
-    ctx.fillText(
-      fit_text_ellipsis(ctx, skew_desc, sidebar_rect.width),
-      sidebar_rect.x,
-      sub_y,
-    );
-
+    ctx.globalAlpha *= std_anim.opacity;
+    ctx.translate(std_anim.translate_x, 0);
+    const std_text = format_std_dev(pmf_model.std_dev);
+    const is_integer_digits = /^\d+$/.test(std_text);
+    draw_raised_metric_tile(ctx, palette, layout.tile_rects[2], {
+      key: "STD",
+      label: "标准差",
+      rarity: R.purple,
+      value: is_integer_digits
+        ? { kind: "number", text: std_text }
+        : { kind: "text", text: std_text },
+      unit: data.result_item_unit || undefined,
+      caption: pmf_model.cv !== null ? "相对波动 CV" : "分布无波动",
+      caption_highlight:
+        pmf_model.cv !== null
+          ? {
+              kind: "text",
+              text: format_cv_percent(pmf_model.cv),
+              color: R.purple.text,
+            }
+          : undefined,
+      crystal_yaw,
+    });
     ctx.restore();
   }
 
-  // --- Bottom Binning & Truncation Note ---
+  // --- Bottom Recessed Well: 2-row Binning & Sample Range Summary ---
   const foot_anim = progress.stat_content(4);
   if (foot_anim.opacity > 0) {
-    const foot_y = sidebar_rect.y + sidebar_rect.height - footer_h + 24;
     ctx.save();
     ctx.globalAlpha *= foot_anim.opacity;
     ctx.translate(foot_anim.translate_x, 0);
 
-    const line1 =
+    draw_recessed_well(
+      ctx,
+      palette,
+      layout.footer_well_rect.x,
+      layout.footer_well_rect.y,
+      layout.footer_well_rect.width,
+      layout.footer_well_rect.height,
+    );
+
+    const f = layout.footer_inner_rect;
+    const row1_y = f.y + 62;
+    const div_y = f.y + 105;
+    const row2_y = f.y + 148;
+
+    const binning_val =
       pmf_model.mode === "discrete"
         ? pmf_model.effective_bin_width > 1n
-          ? `分箱口径：精确离散（步长 ${pmf_model.effective_bin_width.toString()}）`
-          : "分箱口径：精确离散（单点统计）"
-        : `分箱口径：等宽直方图（箱宽 ${pmf_model.effective_bin_width.toString()}）`;
-    const line2 = pmf_model.is_truncated
-      ? `截断至 ${format_x_range_label(pmf_model.x_range)} · 尾外 ${format_tail_percent(pmf_model.tail_ratio)}（未重归一化）`
-      : `完整范围：100% 样本（${pmf_model.bars.length} 柱）`;
+          ? `精确离散（步长 ${pmf_model.effective_bin_width.toString()}）`
+          : "精确离散（单点统计）"
+        : `等宽分箱（箱宽 ${pmf_model.effective_bin_width.toString()}）`;
 
-    ctx.font = make_font(400, 28, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_faint;
+    const range_val = pmf_model.is_truncated
+      ? `至 ${format_x_range_label(pmf_model.x_range)} · 尾外 ${format_tail_percent(pmf_model.tail_ratio)}（未重归一化）`
+      : `100% 完整样本 · ${pmf_model.bars.length} 柱`;
+
+    ctx.textBaseline = "middle";
+
+    // Row 1: 分箱口径
+    ctx.font = make_font(400, 30, "ui");
+    ctx.fillStyle = T.text_muted;
     ctx.textAlign = "left";
-    ctx.textBaseline = "top";
+    ctx.fillText("分箱口径", f.x, row1_y);
+    const l1_w = ctx.measureText("分箱口径").width;
+    const avail_v1 = Math.max(120, f.width - l1_w - 16);
+    ctx.font = make_font(500, 30, "ui");
+    ctx.fillStyle = T.text_primary;
+    ctx.textAlign = "right";
     ctx.fillText(
-      fit_text_ellipsis(ctx, line1, sidebar_rect.width),
-      sidebar_rect.x,
-      foot_y,
+      fit_text_ellipsis(ctx, binning_val, avail_v1),
+      f.x + f.width,
+      row1_y,
     );
+
+    ctx.fillStyle = T.hairline;
+    ctx.fillRect(f.x, div_y, f.width, 1.5);
+
+    // Row 2: 样本范围 (shrinks down to 24px if needed so "（未重归一化）" never truncates)
+    ctx.font = make_font(400, 30, "ui");
+    ctx.fillStyle = T.text_muted;
+    ctx.textAlign = "left";
+    ctx.fillText("样本范围", f.x, row2_y);
+    const l2_w = ctx.measureText("样本范围").width;
+    const avail_v2 = Math.max(120, f.width - l2_w - 16);
+
+    let v2_size = 30;
+    ctx.font = make_font(500, v2_size, "ui");
+    while (v2_size > 22 && ctx.measureText(range_val).width > avail_v2) {
+      v2_size -= 1;
+      ctx.font = make_font(500, v2_size, "ui");
+    }
+    ctx.fillStyle = T.text_primary;
+    ctx.textAlign = "right";
     ctx.fillText(
-      fit_text_ellipsis(ctx, line2, sidebar_rect.width),
-      sidebar_rect.x,
-      foot_y + 44,
+      fit_text_ellipsis(ctx, range_val, avail_v2),
+      f.x + f.width,
+      row2_y,
     );
 
     ctx.restore();

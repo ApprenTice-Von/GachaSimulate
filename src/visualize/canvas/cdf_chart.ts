@@ -12,15 +12,14 @@ import type { CdfMarkerMode } from "../types/display_config";
 import { CDF_MARKER_VIEW_CONFIG } from "../view/cdf_view_config";
 import {
   clamp,
-  draw_chart_frame_header,
+  draw_axes_base,
+  draw_chart_header,
   draw_chart_shell,
-  draw_x_axis_ticks_and_title,
   format_tail_percent,
   format_x_range_label,
 } from "./common";
 import { get_cached_cdf_range_model } from "./derivation_cache";
 import {
-  CDF_CHART_MARGIN,
   CDF_CHART_SIZE,
   get_chart_plot_box,
   type ChartPlotBox,
@@ -28,11 +27,11 @@ import {
 import { measure_text_box } from "./text";
 import {
   CANVAS_MARKER_VISUALS,
+  DARK_VISUALIZE_PALETTE,
+  get_visualize_palette,
   make_font,
-  VISUALIZE_COLORS,
-  VISUALIZE_FONT_SIZES,
-  VISUALIZE_MARKER_COLORS,
   type Canvas2DContext,
+  type VisualizePalette,
 } from "./theme";
 import { compute_bigint_x_ticks, thin_x_ticks_for_width } from "./ticks";
 
@@ -52,6 +51,7 @@ export interface CanvasMarkerLabelRect {
 export interface CanvasMarkerView {
   readonly marker: ExactCDFMarker;
   readonly color: string;
+  readonly dot_color: string;
   readonly x: number;
   readonly y: number;
   readonly label_x: number;
@@ -147,6 +147,7 @@ export function compute_canvas_marker_views(
   ctx: Pick<Canvas2DContext, "font" | "measureText">,
   markers: readonly ExactCDFMarker[],
   plot: ChartPlotBox,
+  palette: VisualizePalette = DARK_VISUALIZE_PALETTE,
 ): CanvasMarkerView[] {
   if (markers.length === 0) return [];
 
@@ -156,16 +157,17 @@ export function compute_canvas_marker_views(
 
   const raw_views = markers.map((marker) => {
     const visual = CANVAS_MARKER_VISUALS[marker.weight];
-    const color = VISUALIZE_MARKER_COLORS[marker.key];
+    const color = palette.markers[marker.key];
+    const dot_color = palette.marker_dots[marker.key];
     const x = plot.left + clamp(marker.x_ratio, 0, 1) * plot.width;
     const marker_level =
       CDF_MARKER_VIEW_CONFIG[marker.key].quantile_level ?? marker.level;
     const y = plot.bottom - clamp(marker_level, 0, 1) * plot.height;
 
-    let label_x = x - 16;
-    let label_y = y - 20;
+    let label_x = x - 24;
+    let label_y = y - 22;
     let text_align: CanvasMarkerView["text_align"] = "right";
-    let text_baseline: CanvasMarkerView["text_baseline"] = "alphabetic";
+    let text_baseline: CanvasMarkerView["text_baseline"] = "middle";
     let label_text = marker.label;
 
     if (marker.key === "MIN") {
@@ -181,18 +183,28 @@ export function compute_canvas_marker_views(
       text_align = "right";
       text_baseline = "bottom";
       label_text = "MAX ";
+    } else if (marker.key === "P5") {
+      label_x = x + 18;
+      label_y = y - 28;
+      text_align = "left";
+      text_baseline = "middle";
     } else if (marker.key === "MEAN") {
       label_x = x - 28;
-      label_y = p50_is_greater_than_mean ? y + 8 : y - 8;
+      label_y = p50_is_greater_than_mean ? y + 12 : y - 16;
       text_align = "right";
       text_baseline = p50_is_greater_than_mean ? "top" : "bottom";
       label_text = "MEAN ";
     } else if (marker.key === "P50") {
-      label_x = x - 28;
-      label_y = p50_is_greater_than_mean ? y - 8 : y + 8;
-      text_align = "right";
+      label_x = p50_is_greater_than_mean ? x - 28 : x + 28;
+      label_y = p50_is_greater_than_mean ? y - 12 : y + 18;
+      text_align = p50_is_greater_than_mean ? "right" : "left";
       text_baseline = p50_is_greater_than_mean ? "bottom" : "top";
-      label_text = "P50 ";
+      label_text = p50_is_greater_than_mean ? "P50 " : "P50";
+    } else if (marker.key === "P95") {
+      label_x = x - 32;
+      label_y = y - 26;
+      text_align = "right";
+      text_baseline = "middle";
     }
 
     ctx.font = make_font(
@@ -219,6 +231,7 @@ export function compute_canvas_marker_views(
     return {
       marker,
       color,
+      dot_color,
       x,
       y,
       label_x,
@@ -334,6 +347,7 @@ export function compute_canvas_marker_views(
     return {
       marker: entry.marker,
       color: entry.color,
+      dot_color: entry.dot_color,
       x: entry.x,
       y: entry.y,
       label_x: final_pos.label_x,
@@ -507,10 +521,10 @@ function stroke_partial_polyline(
 }
 
 /**
- * Draws the parameterized CDF chart region at `(origin_x, origin_y)` with size
- * `(width, height)`. Consumes `data.charts.cdf.x_range` and `markers`, uses
- * flat solid/alpha fills (zero gradients), and shares exact plot math across
- * standalone preview, full scene, and 4K PNG/MP4 export.
+ * Draws the v3 parameterized CDF chart slab at `(origin_x, origin_y)` with size
+ * `(width, height)`. Uses flat solid/alpha fills (zero gradients), single-outline
+ * 2.5D slab + recessed plot well, crisp blue staircase, MEAN-only horizontal
+ * guide, and dual Light/Dark theme palettes.
  */
 export function draw_cdf_chart(
   ctx: Canvas2DContext,
@@ -522,6 +536,9 @@ export function draw_cdf_chart(
   height: number = CDF_CHART_SIZE.height,
   precomputed_range_model?: CDFRangeModel,
 ): CanvasMarkerView[] {
+  const palette = get_visualize_palette(data.theme);
+  const T = palette.colors;
+  const R = palette.rarity;
   const plot = get_chart_plot_box(origin_x, origin_y, width, height);
   const cdf_config = data.charts.cdf;
   const range_model =
@@ -532,9 +549,10 @@ export function draw_cdf_chart(
     cdf_config.markers,
   );
 
-  // 1. Flat chart shell background, hairline border & dual-line card corners (zero gradients)
+  // 1. 2.5D slab shell + corner ticks (frames 0–10)
   draw_chart_shell(
     ctx,
+    palette,
     origin_x,
     origin_y,
     width,
@@ -542,124 +560,79 @@ export function draw_cdf_chart(
     progress.chart_shell,
   );
 
-  // Compute ticks and marker views in design coordinates regardless of animation frame
-  ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
+  // Compute ticks & marker views deterministically in design coordinates
+  ctx.font = make_font(400, 34, "mono");
   const raw_x_ticks = compute_bigint_x_ticks(range_model.x_domain_max, 6);
-  const x_ticks = thin_x_ticks_for_width(ctx, raw_x_ticks, plot.width);
-  const marker_views = compute_canvas_marker_views(ctx, visible_markers, plot);
+  const x_ticks = thin_x_ticks_for_width(ctx, raw_x_ticks, plot.width, 28, 34);
+  const marker_views = compute_canvas_marker_views(
+    ctx,
+    visible_markers,
+    plot,
+    palette,
+  );
 
-  // 2. Chart frame header, axes, grid & ticks (surface layer)
+  // 2. Header, recessed plot well, differentiated grids & axes (frames 10–16)
   if (progress.chart_surface.opacity > 0) {
     ctx.save();
     ctx.globalAlpha *= progress.chart_surface.opacity;
 
-    const truncation_badge = range_model.is_truncated
-      ? `横轴至 ${format_x_range_label(range_model.x_range)} · 尾外 ${format_tail_percent(range_model.tail_ratio)}`
+    const truncation_pill = range_model.is_truncated
+      ? {
+          text: `横轴至 ${format_x_range_label(range_model.x_range)} · 尾外 ${format_tail_percent(range_model.tail_ratio)}`,
+          color: R.blue.text,
+          bg: T.truncation_pill_bg,
+        }
       : undefined;
 
-    draw_chart_frame_header(
+    draw_chart_header(
       ctx,
+      palette,
       origin_x,
       origin_y,
       width,
       "模拟结果分布",
       "累计分布 / CDF",
-      truncation_badge,
+      truncation_pill,
     );
 
     ctx.translate(0, progress.chart_surface.translate_y);
 
-    // Horizontal Y-axis title ("累计占比") cleanly above the 100% tick
-    ctx.font = make_font(500, VISUALIZE_FONT_SIZES.meta, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.fillText("累计占比", plot.left - 18, plot.top - 58);
-
-    // Dashed Cartesian grid for uniform Y ticks & X ticks
-    ctx.save();
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_grid;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 10]);
-
-    for (const tick of Y_LEFT_AXIS_TICKS) {
-      const y = plot.bottom - tick * plot.height;
-      ctx.beginPath();
-      ctx.moveTo(plot.left, y);
-      ctx.lineTo(plot.right, y);
-      ctx.stroke();
-    }
-    for (const tick of x_ticks) {
-      const x = plot.left + tick.ratio * plot.width;
-      ctx.beginPath();
-      ctx.moveTo(x, plot.top);
-      ctx.lineTo(x, plot.bottom);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Subtle full-width dashed reference lines for 5% and 95% + right-side labels
-    ctx.save();
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_ref_line;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([14, 12]);
-    for (const tick of Y_REFERENCE_TICKS) {
-      const y = plot.bottom - tick * plot.height;
-      ctx.beginPath();
-      ctx.moveTo(plot.left, y);
-      ctx.lineTo(plot.right, y);
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "mono");
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    for (const tick of Y_REFERENCE_TICKS) {
-      const y = plot.bottom - tick * plot.height;
-      ctx.fillStyle =
-        tick === 0.95
-          ? "rgba(115, 184, 255, 0.88)"
-          : VISUALIZE_COLORS.text_faint;
-      ctx.fillText(`${Math.round(tick * 100)}%`, plot.right + 16, y);
-    }
-    ctx.restore();
-
-    // Axes lines
-    ctx.strokeStyle = VISUALIZE_COLORS.hairline_strong;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.moveTo(plot.left, plot.top);
-    ctx.lineTo(plot.left, plot.bottom);
-    ctx.lineTo(plot.right, plot.bottom);
-    ctx.stroke();
-
-    // Left uniform Y ticks & labels (0%, 25%, 50%, 75%, 100%)
-    ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    for (const tick of Y_LEFT_AXIS_TICKS) {
-      const y = plot.bottom - tick * plot.height;
-      ctx.beginPath();
-      ctx.moveTo(plot.left - 8, y);
-      ctx.lineTo(plot.left, y);
-      ctx.stroke();
-      ctx.fillText(`${Math.round(tick * 100)}%`, plot.left - 18, y);
-    }
-
-    draw_x_axis_ticks_and_title(
+    draw_axes_base(
       ctx,
+      palette,
       plot,
+      Y_LEFT_AXIS_TICKS,
+      1,
+      "累计占比",
       x_ticks,
       data.axis_title,
-      origin_y + height - CDF_CHART_MARGIN.bottom,
+      (v) => `${Math.round(v * 100)}%`,
     );
+
+    // Subtle 5% & 95% full-width dashed reference lines + right-edge labels
+    ctx.save();
+    ctx.strokeStyle = T.ref_line;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([12, 14]);
+    for (const ref of Y_REFERENCE_TICKS) {
+      const yy = plot.bottom - ref * plot.height;
+      ctx.beginPath();
+      ctx.moveTo(plot.left, yy);
+      ctx.lineTo(plot.right, yy);
+      ctx.stroke();
+
+      ctx.font = make_font(400, 30, "mono");
+      ctx.fillStyle = ref === 0.95 ? R.red.text : T.text_muted;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${Math.round(ref * 100)}%`, plot.right + 18, yy);
+    }
+    ctx.restore();
 
     ctx.restore();
   }
 
-  // 3. Observed CDF area fill (flat solid alpha tint; zero gradients)
+  // 3. Flat alpha area fill strictly under observed staircase (frames 48–54)
   const staircase =
     progress.curve_area > 0 || progress.curve > 0
       ? get_staircase_geometry(range_model.chart_points, plot)
@@ -669,7 +642,7 @@ export function draw_cdf_chart(
     const stair_vertices = staircase.vertices;
     ctx.save();
     ctx.globalAlpha *= progress.curve_area;
-    ctx.fillStyle = "rgba(34, 211, 238, 0.08)";
+    ctx.fillStyle = T.cdf_area;
 
     ctx.beginPath();
     ctx.moveTo(stair_vertices[0].x, stair_vertices[0].y);
@@ -685,7 +658,7 @@ export function draw_cdf_chart(
     ctx.restore();
   }
 
-  // 4. Marker guide lines (drawn BEFORE the main CDF curve so cyan stays crisp on top)
+  // 4. Marker stems + MEAN-only horizontal dashed guide (drawn behind main staircase)
   const marker_line_order = build_marker_line_order(
     marker_views.map((view) => ({ key: view.marker.key, position: view.x })),
   );
@@ -693,15 +666,14 @@ export function draw_cdf_chart(
     marker_line_order.map((key, idx) => [key, idx]),
   );
 
-  // MEAN horizontal dashed guide
+  // Horizontal dashed guide ONLY for MEAN (avoids double-line clutter near 50%/95% refs)
   const mean_view = marker_views.find((v) => v.marker.key === "MEAN");
   if (mean_view && progress.mean_line.opacity > 0) {
-    const mean_visual = CANVAS_MARKER_VISUALS[mean_view.marker.weight];
     ctx.save();
-    ctx.globalAlpha *= progress.mean_line.opacity;
-    ctx.strokeStyle = mean_view.color;
-    ctx.lineWidth = mean_visual.stroke_width;
-    ctx.setLineDash([14, 18]);
+    ctx.globalAlpha *= progress.mean_line.opacity * 0.56;
+    ctx.strokeStyle = mean_view.dot_color;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([10, 12]);
     const end_x =
       plot.left + (mean_view.x - plot.left) * progress.mean_line.scale;
     ctx.beginPath();
@@ -713,40 +685,24 @@ export function draw_cdf_chart(
 
   for (let index = 0; index < marker_views.length; index += 1) {
     const view = marker_views[index];
-    const visual = CANVAS_MARKER_VISUALS[view.marker.weight];
+    const is_primary =
+      view.marker.key === "P50" ||
+      view.marker.key === "MEAN" ||
+      view.marker.key === "P95";
     const line_progress = progress.marker_line(
       marker_line_index_by_key.get(view.marker.key) ?? index,
       view.marker.key,
     );
 
-    // P50 / P95 solid horizontal probability guides
-    if (
-      (view.marker.key === "P50" || view.marker.key === "P95") &&
-      line_progress.opacity > 0
-    ) {
-      ctx.save();
-      ctx.globalAlpha *= visual.opacity * line_progress.opacity * 0.45;
-      ctx.strokeStyle = view.color;
-      ctx.lineWidth = 3;
-      ctx.setLineDash([]);
-      const end_x = plot.left + (view.x - plot.left) * line_progress.scale;
-      ctx.beginPath();
-      ctx.moveTo(plot.left, view.y);
-      ctx.lineTo(end_x, view.y);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Vertical marker line from baseline up to marker point
     if (line_progress.opacity > 0) {
       ctx.save();
-      ctx.globalAlpha *= visual.opacity * line_progress.opacity;
-      ctx.strokeStyle = view.color;
-      ctx.lineWidth = visual.stroke_width;
+      ctx.globalAlpha *= (is_primary ? 0.78 : 0.36) * line_progress.opacity;
+      ctx.strokeStyle = view.dot_color;
+      ctx.lineWidth = is_primary ? 3.5 : 2;
       if (view.marker.key === "P50" || view.marker.key === "P95") {
         ctx.setLineDash([]);
       } else {
-        ctx.setLineDash([14, 18]);
+        ctx.setLineDash([10, 12]);
       }
       const top_y = plot.bottom - (plot.bottom - view.y) * line_progress.scale;
       ctx.beginPath();
@@ -757,11 +713,11 @@ export function draw_cdf_chart(
     }
   }
 
-  // 5. Main CDF staircase curve (crisp rectilinear steps on top of guide lines)
+  // 5. Main crisp 7.5px Blue rectilinear staircase (frames 16–48)
   if (progress.curve > 0 && staircase && staircase.vertices.length > 0) {
     ctx.save();
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_line;
-    ctx.lineWidth = 7;
+    ctx.strokeStyle = R.blue.main;
+    ctx.lineWidth = 7.5;
     ctx.lineCap = "butt";
     ctx.lineJoin = "miter";
     ctx.miterLimit = 2;
@@ -770,7 +726,7 @@ export function draw_cdf_chart(
     ctx.restore();
   }
 
-  // 6. Marker points/diamond & font-measured labels (on top of the curve)
+  // 6. Marker points / hollow MEAN diamond & borderless haloed labels
   for (let index = 0; index < marker_views.length; index += 1) {
     const view = marker_views[index];
     const visual = CANVAS_MARKER_VISUALS[view.marker.weight];
@@ -783,35 +739,27 @@ export function draw_cdf_chart(
       ctx.setLineDash([]);
 
       if (view.marker.key === "MEAN") {
-        const r = 15;
+        const r = 16;
         ctx.beginPath();
         ctx.moveTo(view.x, view.y - r);
         ctx.lineTo(view.x + r, view.y);
         ctx.lineTo(view.x, view.y + r);
         ctx.lineTo(view.x - r, view.y);
         ctx.closePath();
-        ctx.fillStyle = VISUALIZE_COLORS.panel;
+        ctx.fillStyle = T.marker_halo;
         ctx.fill();
-        ctx.strokeStyle = view.color;
-        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = view.dot_color;
+        ctx.lineWidth = 5;
         ctx.stroke();
       } else {
-        const is_key = view.marker.key === "P50" || view.marker.key === "P95";
-        const ring_width = is_key ? 5 : 4;
         ctx.beginPath();
-        ctx.arc(
-          view.x,
-          view.y,
-          visual.point_radius + ring_width,
-          0,
-          Math.PI * 2,
-        );
-        ctx.fillStyle = VISUALIZE_COLORS.panel;
+        ctx.arc(view.x, view.y, visual.point_radius + 5, 0, Math.PI * 2);
+        ctx.fillStyle = T.marker_halo;
         ctx.fill();
 
         ctx.beginPath();
         ctx.arc(view.x, view.y, visual.point_radius, 0, Math.PI * 2);
-        ctx.fillStyle = view.color;
+        ctx.fillStyle = view.dot_color;
         ctx.fill();
       }
 
@@ -823,7 +771,7 @@ export function draw_cdf_chart(
       ctx.textAlign = view.text_align;
       ctx.textBaseline = view.text_baseline;
       ctx.lineJoin = "round";
-      ctx.strokeStyle = VISUALIZE_COLORS.marker_label_stroke;
+      ctx.strokeStyle = T.marker_halo;
       ctx.lineWidth = visual.label_stroke_width;
       ctx.strokeText(view.label_text, view.label_x, view.label_y);
       ctx.fillStyle = view.color;

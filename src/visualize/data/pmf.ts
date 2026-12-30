@@ -13,6 +13,7 @@ import {
 
 const AUTO_DISCRETE_MAX_STEPS = 120n;
 const AUTO_HISTOGRAM_TARGET_BINS = 48;
+const MAX_DIRECT_FLOAT_SPAN = 1e140;
 
 const NICE_PROBABILITY_CEILINGS = [
   0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1, 0.12, 0.15, 0.2,
@@ -81,7 +82,208 @@ export interface PMFModel {
   readonly bars: readonly PMFBar[];
   readonly mode_bin: PMFBar | null;
   readonly iqr: PMFIQR;
+  /** Exact unrounded distribution mean computed from the full unclipped distribution. */
+  readonly exact_mean: number;
+  /** Exact population standard deviation σ = sqrt(sum(p_i * (x_i - μ)^2)) from the full unclipped distribution. */
+  readonly std_dev: number;
+  /** Coefficient of variation (σ / μ), or null when exact_mean <= 0. */
+  readonly cv: number | null;
   readonly reference_lines: readonly PMFReferenceLine[];
+}
+
+interface DistributionDispersion {
+  readonly exact_mean: number;
+  readonly std_dev: number;
+  readonly cv: number | null;
+}
+
+function positive_bigint_ratio_to_number(num: bigint, den: bigint): number {
+  if (num <= 0n || den <= 0n) return 0;
+  const num_f = Number(num);
+  const den_f = Number(den);
+  if (Number.isFinite(num_f) && Number.isFinite(den_f) && den_f > 0) {
+    return num_f / den_f;
+  }
+  const num_bits = num.toString(2).length;
+  const den_bits = den.toString(2).length;
+  const num_shift = Math.max(0, num_bits - 512);
+  const den_shift = Math.max(0, den_bits - 512);
+  const scaled_num = Number(num >> BigInt(num_shift));
+  const scaled_den = Number(den >> BigInt(den_shift));
+  return (scaled_num / scaled_den) * 2 ** (num_shift - den_shift);
+}
+
+/**
+ * Computes exact unrounded mean, population standard deviation, and coefficient
+ * of variation from the FULL unclipped distribution using shift-invariant
+ * BigInt arithmetic anchored at the first positive-weight observation so extreme
+ * `u64::MAX` scales never suffer fixed-point truncation, catastrophic
+ * cancellation, overflow, NaN, or Infinity.
+ *
+ * When exact integer hit counts are available (all real GSR runs), weighted
+ * moments are accumulated entirely in exact BigInt arithmetic before a single
+ * final conversion to IEEE-754 f64.
+ */
+function compute_full_dispersion(
+  points: readonly {
+    readonly draw: bigint;
+    readonly probability: number;
+    readonly hit_count: number | null;
+  }[],
+  exact_counts: boolean,
+): DistributionDispersion {
+  if (points.length === 0) {
+    return { exact_mean: 0, std_dev: 0, cv: null };
+  }
+
+  if (exact_counts) {
+    let first_idx = -1;
+    let last_idx = -1;
+    let total_count = 0n;
+    for (let i = 0; i < points.length; i += 1) {
+      const c = points[i].hit_count;
+      if (c !== null && c > 0) {
+        if (first_idx === -1) first_idx = i;
+        last_idx = i;
+        total_count += BigInt(c);
+      }
+    }
+
+    if (first_idx === -1 || total_count <= 0n) {
+      const exact_mean = Number(points[0].draw);
+      return {
+        exact_mean,
+        std_dev: 0,
+        cv: exact_mean > 0 && Number.isFinite(exact_mean) ? 0 : null,
+      };
+    }
+
+    const x0 = points[first_idx].draw;
+    const x_last = points[last_idx].draw;
+    if (first_idx === last_idx || x_last <= x0) {
+      const exact_mean = Number(x0);
+      return {
+        exact_mean,
+        std_dev: 0,
+        cv: exact_mean > 0 && Number.isFinite(exact_mean) ? 0 : null,
+      };
+    }
+
+    let sum_shifted = 0n;
+    for (let i = first_idx; i <= last_idx; i += 1) {
+      const c = points[i].hit_count;
+      if (c === null || c <= 0) continue;
+      sum_shifted += BigInt(c) * (points[i].draw - x0);
+    }
+
+    let m2_num = 0n;
+    for (let i = first_idx; i <= last_idx; i += 1) {
+      const c = points[i].hit_count;
+      if (c === null || c <= 0) continue;
+      const delta = total_count * (points[i].draw - x0) - sum_shifted;
+      m2_num += BigInt(c) * delta * delta;
+    }
+
+    const total_cubed = total_count * total_count * total_count;
+    const variance = positive_bigint_ratio_to_number(m2_num, total_cubed);
+    const std_dev = Math.sqrt(Math.max(0, variance));
+    const exact_mean = positive_bigint_ratio_to_number(
+      x0 * total_count + sum_shifted,
+      total_count,
+    );
+    const cv =
+      exact_mean > 0 && Number.isFinite(exact_mean)
+        ? std_dev / exact_mean
+        : null;
+    return { exact_mean, std_dev, cv };
+  }
+
+  let first_idx = -1;
+  let last_idx = -1;
+  let prob_sum = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const p = points[i].probability;
+    if (p > 0 && Number.isFinite(p)) {
+      if (first_idx === -1) first_idx = i;
+      last_idx = i;
+      prob_sum += p;
+    }
+  }
+  if (first_idx === -1 || prob_sum <= 0) {
+    const exact_mean = Number(points[0].draw);
+    return {
+      exact_mean,
+      std_dev: 0,
+      cv: exact_mean > 0 && Number.isFinite(exact_mean) ? 0 : null,
+    };
+  }
+
+  const x0 = points[first_idx].draw;
+  const x_last = points[last_idx].draw;
+  const span = x_last >= x0 ? x_last - x0 : 0n;
+  if (first_idx === last_idx || span === 0n) {
+    const exact_mean = Number(x0);
+    return {
+      exact_mean,
+      std_dev: 0,
+      cv: exact_mean > 0 && Number.isFinite(exact_mean) ? 0 : null,
+    };
+  }
+
+  const span_num = Number(span);
+  if (Number.isFinite(span_num) && span_num <= MAX_DIRECT_FLOAT_SPAN) {
+    let weighted_offset = 0;
+    for (let i = first_idx; i <= last_idx; i += 1) {
+      const p = points[i].probability;
+      if (p <= 0 || !Number.isFinite(p)) continue;
+      weighted_offset += p * Number(points[i].draw - x0);
+    }
+    const mean_offset = weighted_offset / prob_sum;
+
+    let weighted_sq = 0;
+    for (let i = first_idx; i <= last_idx; i += 1) {
+      const p = points[i].probability;
+      if (p <= 0 || !Number.isFinite(p)) continue;
+      const diff = Number(points[i].draw - x0) - mean_offset;
+      weighted_sq += p * diff * diff;
+    }
+    const variance = Math.max(0, weighted_sq / prob_sum);
+    const std_dev = Math.sqrt(variance);
+    const exact_mean = Number(x0) + mean_offset;
+    const cv =
+      exact_mean > 0 && Number.isFinite(exact_mean)
+        ? std_dev / exact_mean
+        : null;
+    return { exact_mean, std_dev, cv };
+  }
+
+  // Fallback for synthetic spans exceeding safe f64 square range (> 10^140):
+  // normalize (draw - x0) / span at full 53-bit f64 precision without truncation.
+  const normalized = new Float64Array(points.length);
+  let weighted_u = 0;
+  for (let i = first_idx; i <= last_idx; i += 1) {
+    const p = points[i].probability;
+    if (p <= 0 || !Number.isFinite(p)) continue;
+    const u = positive_bigint_ratio_to_number(points[i].draw - x0, span);
+    normalized[i] = u;
+    weighted_u += p * u;
+  }
+  const mean_u = weighted_u / prob_sum;
+
+  let weighted_u_sq = 0;
+  for (let i = first_idx; i <= last_idx; i += 1) {
+    const p = points[i].probability;
+    if (p <= 0 || !Number.isFinite(p)) continue;
+    const diff = normalized[i] - mean_u;
+    weighted_u_sq += p * diff * diff;
+  }
+  const std_u = Math.sqrt(Math.max(0, weighted_u_sq / prob_sum));
+  const std_dev = std_u * span_num;
+  const exact_mean = Number(x0) + mean_u * span_num;
+  const cv =
+    exact_mean > 0 && Number.isFinite(exact_mean) ? std_dev / exact_mean : null;
+
+  return { exact_mean, std_dev, cv };
 }
 
 function compute_pmf_y_axis_max(max_probability: number): number {
@@ -155,6 +357,10 @@ export function derive_pmf_model(
 ): PMFModel {
   const manual_step = validate_bin_width(options.bin_width);
   const recovered = recover_discrete_distribution(source);
+  const dispersion = compute_full_dispersion(
+    recovered.points,
+    recovered.exact_counts,
+  );
   const clip = resolve_x_range_clip(source, options.x_range, recovered);
   const visible_points = recovered.points.slice(0, clip.visible_count);
   const iqr = build_iqr(source);
@@ -182,6 +388,9 @@ export function derive_pmf_model(
       bars: [],
       mode_bin: null,
       iqr,
+      exact_mean: dispersion.exact_mean,
+      std_dev: dispersion.std_dev,
+      cv: dispersion.cv,
       reference_lines: build_reference_lines(
         source,
         clip.clip_max,
@@ -387,6 +596,9 @@ export function derive_pmf_model(
     bars,
     mode_bin,
     iqr,
+    exact_mean: dispersion.exact_mean,
+    std_dev: dispersion.std_dev,
+    cv: dispersion.cv,
     reference_lines,
   };
 }

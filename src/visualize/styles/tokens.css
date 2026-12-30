@@ -1,17 +1,64 @@
 .visualize-scope {
   color-scheme: dark;
-  --color-cyan: #22d3ee;
-  --color-rarity-red: #f87586;
-  --color-panel: #17151f;
-  --color-panel-soft: #211e2c;
-  --color-hairline: #373143;
-  --color-hairline-strong: #514761;
-  --color-text-primary: #f7f3ff;
-  --color-text-faint: rgba(247, 243, 255, 0.6);
+  --color-cyan: #5098ff;
+  --color-rarity-red: #ff7185;
+  --color-panel: #151a26;
+  --color-panel-soft: #1c2332;
+  --color-hairline: #232c40;
+  --color-hairline-strong: #475573;
+  --color-text-primary: #f1f4fa;
+  --color-text-secondary: #b4c0d4;
+  --color-text-faint: #8695b0;
+
+  --viz-edit-bg: rgba(80, 152, 255, 0.06);
+  --viz-edit-border: rgba(92, 163, 255, 0.58);
+  --viz-edit-hover-bg: rgba(80, 152, 255, 0.12);
+  --viz-edit-hover-border: rgba(92, 163, 255, 0.85);
+  --viz-edit-focus-bg: rgba(21, 26, 38, 0.92);
+  --viz-edit-focus-border: #5ca3ff;
+  --viz-edit-tag-bg: #5ca3ff;
+  --viz-edit-tag-text: #0b0e15;
+  --viz-edit-dirty-dot: #f0bf4c;
+  --viz-save-error-bg: #1c2332;
+  --viz-save-error-border: rgba(255, 113, 133, 0.58);
+  --viz-save-error-text: #ff7185;
+  --viz-save-error-btn-bg: #151a26;
+  --viz-save-error-btn-border: #475573;
+  --viz-save-error-btn-text: #f1f4fa;
 
   --font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
   /* Fixed 3840 x 2160 design-canvas font scale; decoupled from Workbench desktop tokens. */
   --visualize-font-body: 42px;
+}
+
+.visualize-scope[data-canvas-theme="light"] {
+  color-scheme: light;
+  --color-cyan: #2a68eb;
+  --color-rarity-red: #cc314b;
+  --color-panel: #ffffff;
+  --color-panel-soft: #f5f7fb;
+  --color-hairline: #e2e8f1;
+  --color-hairline-strong: #8f9db6;
+  --color-text-primary: #151c29;
+  --color-text-secondary: #45536a;
+  --color-text-faint: #61708a;
+
+  --viz-stage-outline: #b7c2d4;
+  --viz-edit-bg: rgba(34, 93, 224, 0.05);
+  --viz-edit-border: rgba(34, 93, 224, 0.45);
+  --viz-edit-hover-bg: rgba(34, 93, 224, 0.1);
+  --viz-edit-hover-border: rgba(34, 93, 224, 0.72);
+  --viz-edit-focus-bg: rgba(255, 255, 255, 0.94);
+  --viz-edit-focus-border: #225de0;
+  --viz-edit-tag-bg: #225de0;
+  --viz-edit-tag-text: #ffffff;
+  --viz-edit-dirty-dot: #d49617;
+  --viz-save-error-bg: #ffffff;
+  --viz-save-error-border: rgba(204, 49, 75, 0.52);
+  --viz-save-error-text: #cc314b;
+  --viz-save-error-btn-bg: #f5f7fb;
+  --viz-save-error-btn-border: #d3dbe8;
+  --viz-save-error-btn-text: #151c29;
 }
 
 .visualize-scope {

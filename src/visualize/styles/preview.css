@@ -28,7 +28,11 @@
 :where(.visualize-scope) .canvas-scene-stage,
 :where(.visualize-scope) .chart-preview-frame {
   flex-shrink: 0;
-  outline: 1px solid var(--workbench-stage-outline, rgba(255, 255, 255, 0.14));
+  outline: 1px solid
+    var(
+      --viz-stage-outline,
+      var(--workbench-stage-outline, rgba(255, 255, 255, 0.14))
+    );
   position: relative;
 }
 
@@ -76,8 +80,8 @@
 }
 
 :where(.visualize-scope) .scene-edit-field input {
-  background: rgba(126, 162, 255, 0.05);
-  border: 1px dashed rgba(126, 162, 255, 0.58);
+  background: var(--viz-edit-bg);
+  border: 1px dashed var(--viz-edit-border);
   border-radius: 0;
   box-sizing: border-box;
   color: inherit;
@@ -94,13 +98,13 @@
 
 :where(.visualize-scope) .scene-edit-field input:hover,
 :where(.visualize-scope) .scene-edit-field input:placeholder-shown {
-  background: rgba(126, 162, 255, 0.09);
-  border-color: rgba(126, 162, 255, 0.8);
+  background: var(--viz-edit-hover-bg);
+  border-color: var(--viz-edit-hover-border);
 }
 
 :where(.visualize-scope) .scene-edit-field input:focus {
-  background: rgba(23, 21, 31, 0.88);
-  border: 2px solid #7ea2ff;
+  background: var(--viz-edit-focus-bg);
+  border: 2px solid var(--viz-edit-focus-border);
   outline: none;
 }
 
@@ -110,10 +114,10 @@
 
 /* Crisp rectilinear floating field tag shown on hover or focus */
 :where(.visualize-scope) .canvas-edit-tag {
-  background: #7ea2ff;
+  background: var(--viz-edit-tag-bg);
   border-radius: 0;
   bottom: calc(100% + 2px);
-  color: #0b1020;
+  color: var(--viz-edit-tag-text);
   font-family: var(--font-ui);
   font-size: 11px;
   font-weight: 500;
@@ -141,7 +145,7 @@
 
 /* 6x6px rectilinear modified marker at top-right of dirty field */
 :where(.visualize-scope) .canvas-edit-dirty-dot {
-  background: #f0b04a;
+  background: var(--viz-edit-dirty-dot);
   border-radius: 0;
   height: 6px;
   pointer-events: none;
@@ -154,10 +158,10 @@
 
 :where(.visualize-scope) .scene-save-error {
   align-items: center;
-  background: var(--color-panel-soft);
-  border: 1px solid rgba(248, 117, 134, 0.55);
+  background: var(--viz-save-error-bg);
+  border: 1px solid var(--viz-save-error-border);
   border-radius: 0;
-  color: var(--color-rarity-red);
+  color: var(--viz-save-error-text);
   display: flex;
   font: 400 13px / 1.35 var(--font-ui);
   gap: 12px;
@@ -173,10 +177,10 @@
 }
 
 :where(.visualize-scope) .scene-save-error button {
-  background: var(--color-panel);
-  border: 1px solid var(--color-hairline-strong);
+  background: var(--viz-save-error-btn-bg);
+  border: 1px solid var(--viz-save-error-btn-border);
   border-radius: 2px;
-  color: var(--color-text-primary);
+  color: var(--viz-save-error-btn-text);
   font: inherit;
   padding: 2px 8px;
   white-space: nowrap;

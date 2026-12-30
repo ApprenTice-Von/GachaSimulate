@@ -1,19 +1,33 @@
-import type { FadeProgress } from "../animation/progress";
+import type { FadeProgress, MetricProgress } from "../animation/progress";
 import type { TerminationReason } from "../types/analysis";
 import type { ChartXRange, DisplayField } from "../types/display_config";
+import { draw_recessed_well, draw_slab_panel } from "./geometry_3d";
 import type { ChartPlotBox, Rect } from "./layout";
 import {
+  draw_grouped_interval,
   draw_grouped_number,
+  fit_interval_font_size,
   fit_text_ellipsis,
-  measure_grouped_number_width,
+  measure_grouped_interval_width,
 } from "./text";
 import {
   make_font,
-  VISUALIZE_COLORS,
-  VISUALIZE_FONT_SIZES,
   type Canvas2DContext,
+  type VisualizePalette,
 } from "./theme";
 import type { PositionedAxisTick } from "./ticks";
+
+export {
+  draw_grouped_interval,
+  fit_interval_font_size,
+  measure_grouped_interval_width,
+};
+
+export interface HeaderStatusPill {
+  readonly text: string;
+  readonly color: string;
+  readonly bg: string;
+}
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -33,9 +47,45 @@ export function format_rate_percent(ratio: number): string {
   if (ratio >= 1) return "100%";
   const pct = ratio * 100;
   if (pct < 0.01) return "< 0.01%";
-  if (pct < 1) return `${Number(pct.toFixed(2))}%`;
   if (pct < 10) return `${Number(pct.toFixed(2))}%`;
   return `${Number(pct.toFixed(1))}%`;
+}
+
+/**
+ * Formats a non-negative coefficient of variation (`σ / μ`) as a percentage
+ * without clamping at 100% (heavy-tailed distributions can legitimately exceed 100%).
+ */
+export function format_cv_percent(cv: number): string {
+  if (!Number.isFinite(cv) || cv <= 0) return "0%";
+  const pct = cv * 100;
+  if (pct < 0.01) return "< 0.01%";
+  if (pct < 10) return `${Number(pct.toFixed(2))}%`;
+  if (pct < 1000) return `${Number(pct.toFixed(1))}%`;
+  return `${Math.round(pct)}%`;
+}
+
+/**
+ * Formats population standard deviation (`σ`) cleanly:
+ * - `0` when zero
+ * - canonical integer string (eligible for thin-gap 3-digit grouping, zero
+ *   scientific notation) when `>= 10_000`
+ * - 1–2 concise decimal places for smaller non-integer values
+ */
+export function format_std_dev(std_dev: number): string {
+  if (!Number.isFinite(std_dev) || std_dev <= 0) return "0";
+  if (std_dev >= 10_000) {
+    return BigInt(Math.round(std_dev)).toString();
+  }
+  if (std_dev >= 10) {
+    return std_dev.toFixed(1).replace(/\.0$/, "");
+  }
+  if (std_dev >= 1) {
+    return std_dev.toFixed(2).replace(/\.?0+$/, "");
+  }
+  if (std_dev < 0.01) {
+    return "< 0.01";
+  }
+  return std_dev.toFixed(2).replace(/\.?0+$/, "");
 }
 
 /**
@@ -93,169 +143,33 @@ export function compute_percentage_y_ticks(y_axis_max: number): number[] {
 }
 
 /**
- * Measures the rendered horizontal width of a single integer (`start === end`)
- * or integer interval (`start–end`) using thin-gap 3-digit grouping on endpoints.
+ * Draws the v3 neutral vertical bar + Medium section heading.
  */
-export function measure_grouped_interval_width(
-  ctx: Pick<Canvas2DContext, "measureText">,
-  start: bigint,
-  end: bigint,
-  font_size: number,
-): number {
-  const start_text = start.toString();
-  if (start === end) {
-    return measure_grouped_number_width(ctx, start_text, font_size);
-  }
-  const end_text = end.toString();
-  return (
-    measure_grouped_number_width(ctx, start_text, font_size) +
-    ctx.measureText("–").width +
-    measure_grouped_number_width(ctx, end_text, font_size)
-  );
-}
-
-/**
- * Computes a shrunk font size for a single grouped integer or grouped interval
- * (`start–end`) so extreme BigInt ranges (up to u64::MAX) never overflow.
- */
-export function fit_interval_font_size(
-  ctx: Pick<Canvas2DContext, "font" | "measureText">,
-  start: bigint,
-  end: bigint,
-  base_size: number,
-  max_width: number,
-  build_font: (size: number) => string,
-  min_size = 24,
-): number {
-  if (max_width <= 0) return base_size;
-  ctx.font = build_font(base_size);
-  const measured = measure_grouped_interval_width(ctx, start, end, base_size);
-  if (measured <= max_width || measured <= 0) {
-    return base_size;
-  }
-  const scaled = Math.floor((base_size * max_width) / measured);
-  let candidate = Math.max(min_size, Math.min(base_size, scaled));
-  ctx.font = build_font(candidate);
-  while (
-    candidate > min_size &&
-    measure_grouped_interval_width(ctx, start, end, candidate) > max_width
-  ) {
-    candidate -= 1;
-    ctx.font = build_font(candidate);
-  }
-  return candidate;
-}
-
-/**
- * Draws a single integer or integer interval (`start–end`) using thin-gap
- * 3-digit grouping on each endpoint. Returns the rendered horizontal width.
- */
-export function draw_grouped_interval(
-  ctx: Pick<Canvas2DContext, "fillText" | "measureText" | "textAlign">,
-  start: bigint,
-  end: bigint,
-  x: number,
-  y: number,
-  font_size: number,
-  align: "left" | "center" | "right" = "left",
-): number {
-  const start_text = start.toString();
-  if (start === end) {
-    return draw_grouped_number(ctx, start_text, x, y, font_size, align);
-  }
-  const end_text = end.toString();
-  const start_w = measure_grouped_number_width(ctx, start_text, font_size);
-  const sep = "–";
-  const sep_w = ctx.measureText(sep).width;
-  const end_w = measure_grouped_number_width(ctx, end_text, font_size);
-  const total_w = start_w + sep_w + end_w;
-
-  let cursor_x = x;
-  if (align === "center") {
-    cursor_x = x - total_w / 2;
-  } else if (align === "right") {
-    cursor_x = x - total_w;
-  }
-
-  const prev_align = ctx.textAlign;
-  ctx.textAlign = "left";
-  draw_grouped_number(ctx, start_text, cursor_x, y, font_size, "left");
-  ctx.fillText(sep, cursor_x + start_w, y);
-  draw_grouped_number(
-    ctx,
-    end_text,
-    cursor_x + start_w + sep_w,
-    y,
-    font_size,
-    "left",
-  );
-  ctx.textAlign = prev_align;
-  return total_w;
-}
-
-export function draw_section_label(
+export function draw_section_heading(
   ctx: Canvas2DContext,
+  palette: VisualizePalette,
   title: string,
-  accent: string,
   x: number,
   center_y: number,
-  font_size: number = VISUALIZE_FONT_SIZES.body,
+  size = 42,
 ): void {
-  const bar_h = Math.round(font_size * 0.67);
-  ctx.fillStyle = accent;
-  ctx.fillRect(x, center_y - bar_h / 2, 8, bar_h);
-  ctx.font = make_font(500, font_size, "ui");
-  ctx.fillStyle = VISUALIZE_COLORS.text_primary;
+  const bh = Math.round(size * 0.62);
+  ctx.fillStyle = palette.colors.section_bar;
+  ctx.fillRect(x, center_y - bh / 2, 6, bh);
+  ctx.font = make_font(500, size, "ui");
+  ctx.fillStyle = palette.colors.text_primary;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(title, x + 8 + 16, center_y);
-}
-
-export function draw_corner_brackets(
-  ctx: Canvas2DContext,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  inset: number,
-  arm_w: number,
-  arm_h: number,
-  thickness: number,
-  color: string,
-  alpha: number,
-): void {
-  const left = x + inset;
-  const top = y + inset;
-  const right = x + w - inset;
-  const bottom = y + h - inset;
-
-  ctx.save();
-  ctx.globalAlpha *= alpha;
-  ctx.fillStyle = color;
-
-  // Top-left
-  ctx.fillRect(left, top, arm_w, thickness);
-  ctx.fillRect(left, top, thickness, arm_h);
-  // Top-right
-  ctx.fillRect(right - arm_w, top, arm_w, thickness);
-  ctx.fillRect(right - thickness, top, thickness, arm_h);
-  // Bottom-left
-  ctx.fillRect(left, bottom - thickness, arm_w, thickness);
-  ctx.fillRect(left, bottom - arm_h, thickness, arm_h);
-  // Bottom-right
-  ctx.fillRect(right - arm_w, bottom - thickness, arm_w, thickness);
-  ctx.fillRect(right - thickness, bottom - arm_h, thickness, arm_h);
-
-  ctx.restore();
+  ctx.fillText(title, x + 20, center_y);
 }
 
 /**
- * Draws the shared flat chart shell with inward 2px hairline border and dual-line
- * card corner brackets. Uses ONLY flat solid fills (zero gradients) to eliminate
- * 8-bit H.264 banding.
+ * Draws the animated v3 2.5D chart slab shell (single outline, extruded bottom
+ * and right thickness polygons, precision 4-corner ticks; zero gradients).
  */
 export function draw_chart_shell(
   ctx: Canvas2DContext,
+  palette: VisualizePalette,
   x: number,
   y: number,
   width: number,
@@ -266,158 +180,206 @@ export function draw_chart_shell(
   ctx.save();
   ctx.globalAlpha *= shell_progress.opacity;
   ctx.translate(0, shell_progress.translate_y);
-
-  // Flat solid surface fill (no gradient)
-  ctx.fillStyle = VISUALIZE_COLORS.panel;
-  ctx.fillRect(x, y, width, height);
-
-  // Inward 2px border
-  ctx.strokeStyle = VISUALIZE_COLORS.cdf_border;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x + 1, y + 1, width - 2, height - 2);
-
-  // Dual-line card corners (outer 64x48, inner 36x24 @ 0.65 opacity)
-  draw_corner_brackets(
-    ctx,
-    x,
-    y,
-    width,
-    height,
-    0,
-    64,
-    48,
-    4,
-    VISUALIZE_COLORS.cdf_corner,
-    1,
-  );
-  draw_corner_brackets(
-    ctx,
-    x,
-    y,
-    width,
-    height,
-    12,
-    36,
-    24,
-    4,
-    VISUALIZE_COLORS.cdf_corner,
-    0.65,
-  );
+  draw_slab_panel(ctx, palette, x, y, width, height, {
+    corners: true,
+    bottom_thick: 8,
+    right_thick: 4,
+  });
   ctx.restore();
 }
 
 /**
- * Draws the standard chart frame header row: left accent bar + title, right
- * aligned subtitle/badge with safe horizontal ellipsis truncation.
+ * Draws the v3 chart slab header row: left neutral accent bar + title, optional
+ * right-side left-accented status pill(s), right-aligned subtitle, and 1.5px
+ * bottom hairline at `origin_y + 108`.
  */
-export function draw_chart_frame_header(
+export function draw_chart_header(
   ctx: Canvas2DContext,
+  palette: VisualizePalette,
   origin_x: number,
   origin_y: number,
   width: number,
   title: string,
   subtitle: string,
-  highlight_badge?: string,
+  pill?: HeaderStatusPill | readonly HeaderStatusPill[],
 ): void {
-  const label_y = origin_y + 32;
-  const center_y = label_y + 20;
-
-  ctx.fillStyle = VISUALIZE_COLORS.section_accent;
-  ctx.fillRect(origin_x + 48, label_y + 6, 8, 28);
-
-  ctx.font = make_font(500, VISUALIZE_FONT_SIZES.body, "ui");
-  ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.fillText(title, origin_x + 48 + 8 + 16, center_y);
-  const title_end_x = origin_x + 72 + ctx.measureText(title).width;
+  const T = palette.colors;
+  const cy = origin_y + 62;
+  draw_section_heading(ctx, palette, title, origin_x + 48, cy, 42);
+  ctx.font = make_font(500, 42, "ui");
+  const title_end_x = origin_x + 48 + 20 + ctx.measureText(title).width;
 
   let right_cursor = origin_x + width - 48;
-  const max_right_section_w = Math.max(200, right_cursor - title_end_x - 36);
+  const pills: readonly HeaderStatusPill[] =
+    pill === undefined
+      ? []
+      : Array.isArray(pill)
+        ? pill
+        : [pill as HeaderStatusPill];
 
-  if (highlight_badge) {
-    ctx.font = make_font(500, VISUALIZE_FONT_SIZES.meta, "ui");
-    const max_badge_text_w = Math.max(120, max_right_section_w - 40);
-    const fitted_badge = fit_text_ellipsis(
-      ctx,
-      highlight_badge,
-      max_badge_text_w,
-    );
-    const badge_text_w = ctx.measureText(fitted_badge).width;
-    const badge_pad_x = 18;
-    const badge_w = badge_text_w + badge_pad_x * 2;
-    const badge_h = 46;
-    const badge_x = right_cursor - badge_w;
-    const badge_y = center_y - badge_h / 2;
+  if (pills.length > 0) {
+    const pill_gap = 14;
+    ctx.font = make_font(500, 30, "ui");
+    for (let i = pills.length - 1; i >= 0; i -= 1) {
+      const current = pills[i];
+      const remaining = i + 1;
+      const avail_zone = Math.max(120, right_cursor - title_end_x - 36);
+      const max_pill_text_w = Math.max(
+        120,
+        (avail_zone - pill_gap * (remaining - 1)) / remaining - 40,
+      );
+      const fitted_pill = fit_text_ellipsis(ctx, current.text, max_pill_text_w);
+      const pw = ctx.measureText(fitted_pill).width + 34;
+      const ph = 46;
+      const px = right_cursor - pw;
+      const py = cy - ph / 2;
 
-    ctx.fillStyle = VISUALIZE_COLORS.badge_bg;
-    ctx.fillRect(badge_x, badge_y, badge_w, badge_h);
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_frame;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(badge_x + 1, badge_y + 1, badge_w - 2, badge_h - 2);
+      ctx.fillStyle = current.bg;
+      ctx.fillRect(px, py, pw, ph);
+      ctx.fillStyle = current.color;
+      ctx.fillRect(px, py, 5, ph);
 
-    ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(fitted_badge, badge_x + badge_w / 2, center_y);
+      ctx.fillStyle = current.color;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(fitted_pill, px + pw / 2 + 2, cy);
 
-    right_cursor = badge_x - 20;
+      right_cursor = px - (i > 0 ? pill_gap : 26);
+    }
   }
 
   if (subtitle) {
     const avail_sub_w = right_cursor - title_end_x - 24;
     if (avail_sub_w > 60) {
-      ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
-      ctx.fillStyle = VISUALIZE_COLORS.text_faint;
+      ctx.font = make_font(400, 32, "ui");
+      ctx.fillStyle = T.text_muted;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      const fitted_sub = fit_text_ellipsis(ctx, subtitle, avail_sub_w);
-      ctx.fillText(fitted_sub, right_cursor, center_y);
+      ctx.fillText(
+        fit_text_ellipsis(ctx, subtitle, avail_sub_w),
+        right_cursor,
+        cy,
+      );
     }
   }
+
+  ctx.fillStyle = T.hairline;
+  ctx.fillRect(origin_x + 48, origin_y + 108, width - 96, 1.5);
 }
 
 /**
- * Draws the shared X-axis ticks (thin-gap grouped integers clamped inside plot)
+ * Draws the shared v3 recessed plot well, top-left Y-axis title inside the well,
+ * differentiated horizontal/vertical dashed grids, 3px axes, grouped X ticks,
  * and X-axis title.
  */
-export function draw_x_axis_ticks_and_title(
+export function draw_axes_base(
   ctx: Canvas2DContext,
+  palette: VisualizePalette,
   plot: ChartPlotBox,
+  y_ticks: readonly number[],
+  y_max: number,
+  y_title: string,
   x_ticks: readonly PositionedAxisTick[],
-  axis_title: string,
-  title_bottom_y: number,
+  x_title: string,
+  y_fmt: (value: number) => string,
 ): void {
-  ctx.strokeStyle = VISUALIZE_COLORS.hairline_strong;
-  ctx.lineWidth = 2;
-  ctx.setLineDash([]);
+  const T = palette.colors;
 
-  ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "mono");
-  ctx.fillStyle = VISUALIZE_COLORS.text_muted;
+  draw_recessed_well(
+    ctx,
+    palette,
+    plot.well_x,
+    plot.well_y,
+    plot.well_width,
+    plot.well_height,
+  );
+
+  // Independent top-left Y-axis title cleanly inside the recessed well
+  ctx.font = make_font(500, 34, "ui");
+  ctx.fillStyle = T.text_secondary;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(y_title, plot.left, plot.top - 52);
+
+  // Differentiated horizontal (stronger) & vertical (softer) dashed grids
+  ctx.save();
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 12]);
+  ctx.strokeStyle = T.grid_h;
+  for (const t of y_ticks) {
+    if (t === 0) continue;
+    const yy = Math.round(plot.bottom - (t / y_max) * plot.height) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(plot.left, yy);
+    ctx.lineTo(plot.right, yy);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = T.grid_v;
+  for (const tick of x_ticks) {
+    if (tick.value === 0n) continue;
+    const xx = Math.round(plot.left + tick.tick_x) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(xx, plot.top);
+    ctx.lineTo(xx, plot.bottom);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Crisp 3px axes lines
+  ctx.strokeStyle = T.axis_line;
+  ctx.lineWidth = 3;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(plot.left, plot.top);
+  ctx.lineTo(plot.left, plot.bottom);
+  ctx.lineTo(plot.right, plot.bottom);
+  ctx.stroke();
+
+  // Y ticks & labels
+  ctx.font = make_font(400, 34, "mono");
+  ctx.fillStyle = T.text_secondary;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const t of y_ticks) {
+    const yy = plot.bottom - (t / y_max) * plot.height;
+    ctx.beginPath();
+    ctx.moveTo(plot.left - 12, yy);
+    ctx.lineTo(plot.left, yy);
+    ctx.stroke();
+    ctx.fillText(y_fmt(t), plot.left - 24, yy);
+  }
+
+  // X ticks & grouped integer labels
+  ctx.font = make_font(400, 34, "mono");
+  ctx.fillStyle = T.text_secondary;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (const tick of x_ticks) {
-    const tick_x = plot.left + tick.tick_x;
+    const xx = plot.left + tick.tick_x;
     ctx.beginPath();
-    ctx.moveTo(tick_x, plot.bottom);
-    ctx.lineTo(tick_x, plot.bottom + 8);
+    ctx.moveTo(xx, plot.bottom);
+    ctx.lineTo(xx, plot.bottom + 12);
     ctx.stroke();
     draw_grouped_number(
       ctx,
       tick.label,
       plot.left + tick.label_x,
-      plot.bottom + 14,
-      VISUALIZE_FONT_SIZES.content,
+      plot.bottom + 20,
+      34,
       "center",
     );
   }
 
-  ctx.font = make_font(500, VISUALIZE_FONT_SIZES.heading, "ui");
-  ctx.fillStyle = VISUALIZE_COLORS.text_muted;
+  // X-axis title
+  ctx.font = make_font(500, 36, "ui");
+  ctx.fillStyle = T.text_secondary;
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
-  const fitted_axis_title = fit_text_ellipsis(ctx, axis_title, plot.width);
-  ctx.fillText(fitted_axis_title, plot.left + plot.width / 2, title_bottom_y);
+  ctx.fillText(
+    fit_text_ellipsis(ctx, x_title, plot.width),
+    plot.left + plot.width / 2,
+    plot.bottom + 120,
+  );
 }
 
 /**
@@ -426,6 +388,7 @@ export function draw_x_axis_ticks_and_title(
  */
 export function draw_unit_slot(
   ctx: Canvas2DContext,
+  palette: VisualizePalette,
   unit: string,
   unit_rect: Rect,
   opacity: number,
@@ -436,8 +399,8 @@ export function draw_unit_slot(
   }
   ctx.save();
   ctx.globalAlpha *= opacity;
-  ctx.font = make_font(400, VISUALIZE_FONT_SIZES.content, "ui");
-  ctx.fillStyle = VISUALIZE_COLORS.text_muted;
+  ctx.font = make_font(400, 32, "ui");
+  ctx.fillStyle = palette.colors.text_muted;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   const text = fit_text_ellipsis(ctx, `单位：${unit}`, unit_rect.width);
@@ -449,62 +412,172 @@ export function draw_unit_slot(
   ctx.restore();
 }
 
+export interface SidebarSlabLayout {
+  readonly content_rect: Rect;
+  readonly footer_well_rect: Rect;
+  readonly footer_inner_rect: Rect;
+  readonly tile_rects: readonly [Rect, Rect, Rect];
+}
+
+/**
+ * Draws the shared v3 right sidebar 2.5D slab shell, heading, optional unit
+ * slot, and bottom divider, and returns exact content / 3-tile / footer rects.
+ */
+export function draw_sidebar_slab_chrome(
+  ctx: Canvas2DContext,
+  palette: VisualizePalette,
+  sidebar_rect: Rect,
+  title: string,
+  unit_text: string,
+  unit_rect: Rect | null,
+  surface_progress: FadeProgress,
+  heading_progress: MetricProgress,
+  hidden_fields?: ReadonlySet<DisplayField>,
+  footer_h = 210,
+): SidebarSlabLayout {
+  const { x: sx, y: sy, width: sw, height: sh } = sidebar_rect;
+
+  if (surface_progress.opacity > 0) {
+    ctx.save();
+    ctx.globalAlpha *= surface_progress.opacity;
+    ctx.translate(0, surface_progress.translate_y);
+    draw_slab_panel(ctx, palette, sx, sy, sw, sh, {
+      corners: true,
+      bottom_thick: 8,
+      right_thick: 4,
+    });
+    ctx.restore();
+  }
+
+  const cy = sy + 62;
+  if (heading_progress.opacity > 0) {
+    ctx.save();
+    ctx.globalAlpha *= heading_progress.opacity;
+    ctx.translate(heading_progress.translate_x, 0);
+    draw_section_heading(ctx, palette, title, sx + 44, cy, 42);
+    ctx.fillStyle = palette.colors.hairline;
+    ctx.fillRect(sx + 44, sy + 108, sw - 88, 1.5);
+    ctx.restore();
+
+    if (unit_rect && unit_text) {
+      draw_unit_slot(
+        ctx,
+        palette,
+        unit_text,
+        unit_rect,
+        heading_progress.opacity,
+        hidden_fields,
+      );
+    }
+  }
+
+  const inner_x = sx + 44;
+  const inner_w = sw - 88;
+  const content_top = sy + 142;
+  const footer_y = sy + sh - 36 - footer_h;
+  const content_h = Math.max(300, footer_y - content_top - 30);
+
+  const gap = 30;
+  const h1 = Math.round((content_h - gap * 2) * 0.36);
+  const h2 = Math.round((content_h - gap * 2 - h1) / 2);
+  const h3 = content_h - gap * 2 - h1 - h2;
+
+  const tile_rects: readonly [Rect, Rect, Rect] = [
+    { x: inner_x, y: content_top, width: inner_w, height: h1 },
+    { x: inner_x, y: content_top + h1 + gap, width: inner_w, height: h2 },
+    {
+      x: inner_x,
+      y: content_top + h1 + h2 + gap * 2,
+      width: inner_w,
+      height: h3,
+    },
+  ];
+
+  return {
+    content_rect: {
+      x: inner_x,
+      y: content_top,
+      width: inner_w,
+      height: content_h,
+    },
+    footer_well_rect: {
+      x: inner_x,
+      y: footer_y,
+      width: inner_w,
+      height: footer_h,
+    },
+    footer_inner_rect: {
+      x: inner_x + 30,
+      y: footer_y,
+      width: inner_w - 60,
+      height: footer_h,
+    },
+    tile_rects,
+  };
+}
+
 export interface TerminationBarOptions {
   readonly bar_height?: number;
   readonly heading_font_size?: number;
   readonly legend_font_size?: number;
+  readonly legend_pct_size?: number;
   readonly padding_x?: number;
-  readonly padding_top?: number;
+  readonly heading_offset_y?: number;
+  readonly bar_offset_y?: number;
   readonly draw_card_frame?: boolean;
 }
 
 /**
- * Draws the slanted segmented PK bar and swatch legend for `termination_reason`
- * inside `region`. Shared by Summary full scene and Summary preview.
+ * Draws the v3 slanted 2.5D prism PK bar inside a recessed track well plus an
+ * even-column (or clean multi-row wrapped) swatch legend for `termination_reason`.
+ * Shared by Summary full scene and 2800x1400 Summary preview.
  */
 export function draw_termination_pk_bar(
   ctx: Canvas2DContext,
+  palette: VisualizePalette,
   region: Rect,
   termination_reason: readonly TerminationReason[],
   options: TerminationBarOptions = {},
 ): void {
-  const bar_h = options.bar_height ?? 56;
-  const heading_font_size =
-    options.heading_font_size ?? VISUALIZE_FONT_SIZES.body;
-  const legend_font_size =
-    options.legend_font_size ?? VISUALIZE_FONT_SIZES.content;
-  const pad_x = options.padding_x ?? 40;
-  const pad_top = options.padding_top ?? 28;
+  const T = palette.colors;
+  const bar_h = options.bar_height ?? 78;
+  const heading_font_size = options.heading_font_size ?? 40;
+  const legend_font_size = options.legend_font_size ?? 34;
+  const legend_pct_size = options.legend_pct_size ?? 38;
+  const pad_x = options.padding_x ?? 52;
+  const heading_offset_y = options.heading_offset_y ?? 52;
+  const bar_offset_y = options.bar_offset_y ?? 114;
 
   if (options.draw_card_frame) {
-    ctx.fillStyle = VISUALIZE_COLORS.panel;
-    ctx.fillRect(region.x, region.y, region.width, region.height);
-    ctx.strokeStyle = VISUALIZE_COLORS.cdf_border;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(
-      region.x + 1,
-      region.y + 1,
-      region.width - 2,
-      region.height - 2,
+    draw_slab_panel(
+      ctx,
+      palette,
+      region.x,
+      region.y,
+      region.width,
+      region.height,
+      {
+        bottom_thick: 8,
+        right_thick: 4,
+      },
     );
   }
 
   const inner_x = region.x + pad_x;
   const inner_w = Math.max(0, region.width - pad_x * 2);
-  const heading_cy = region.y + pad_top + heading_font_size / 2;
+  const heading_cy = region.y + heading_offset_y;
 
-  draw_section_label(
+  draw_section_heading(
     ctx,
+    palette,
     "达成路径分布",
-    VISUALIZE_COLORS.section_accent,
     inner_x,
     heading_cy,
     heading_font_size,
   );
 
-  // Right-aligned reason count hint
-  ctx.font = make_font(400, VISUALIZE_FONT_SIZES.meta, "ui");
-  ctx.fillStyle = VISUALIZE_COLORS.text_faint;
+  ctx.font = make_font(400, Math.max(26, heading_font_size - 8), "ui");
+  ctx.fillStyle = T.text_muted;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   ctx.fillText(
@@ -513,20 +586,26 @@ export function draw_termination_pk_bar(
     heading_cy,
   );
 
-  // PK segmented bar with slanted seams & 6px gap
-  const bar_y = region.y + pad_top + heading_font_size + 24;
-  const seg_gap = 6;
-  const slant_s = 22;
-  const min_slant_w = 2 * slant_s + 8;
+  // Recessed track well behind beveled slanted prism segments
+  const bar_y = region.y + bar_offset_y;
+  draw_recessed_well(
+    ctx,
+    palette,
+    inner_x - 4,
+    bar_y - 4,
+    inner_w + 8,
+    bar_h + 8,
+  );
 
-  ctx.fillStyle = VISUALIZE_COLORS.panel_soft;
-  ctx.fillRect(inner_x, bar_y, inner_w, bar_h);
+  const seg_gap = 8;
+  const slant = 13;
+  const min_slant_w = 64;
 
   const segments: Array<{
-    raw_left: number;
-    raw_right: number;
-    width: number;
-    color: string;
+    readonly raw_left: number;
+    readonly raw_right: number;
+    readonly width: number;
+    readonly color: string;
   }> = [];
   let cumulative = 0;
   for (let i = 0; i < termination_reason.length; i += 1) {
@@ -540,95 +619,154 @@ export function draw_termination_pk_bar(
       raw_left,
       raw_right,
       width: raw_right - raw_left,
-      color:
-        VISUALIZE_COLORS.pk_segments[i % VISUALIZE_COLORS.pk_segments.length],
+      color: T.pk[i % T.pk.length],
     });
   }
 
   const half_gap = seg_gap / 2;
-  const half_slant = slant_s / 2;
   for (let idx = 0; idx < segments.length; idx += 1) {
     const seg = segments[idx];
     const has_left = idx > 0;
     const has_right = idx < segments.length - 1;
-    const slant_left =
+    const sl =
       has_left &&
-      seg.width >= min_slant_w &&
-      segments[idx - 1].width >= min_slant_w
-        ? half_slant
+      seg.width > min_slant_w &&
+      segments[idx - 1].width > min_slant_w
+        ? slant
         : 0;
-    const slant_right =
+    const sr =
       has_right &&
-      seg.width >= min_slant_w &&
-      segments[idx + 1].width >= min_slant_w
-        ? half_slant
+      seg.width > min_slant_w &&
+      segments[idx + 1].width > min_slant_w
+        ? slant
         : 0;
 
-    const left_top = seg.raw_left + (has_left ? half_gap + slant_left : 0);
-    const left_bot = seg.raw_left + (has_left ? half_gap - slant_left : 0);
-    const right_top = seg.raw_right - (has_right ? half_gap - slant_right : 0);
-    const right_bot = seg.raw_right - (has_right ? half_gap + slant_right : 0);
+    const hl = has_left ? half_gap : 0;
+    const hr = has_right ? half_gap : 0;
+    const left_top = seg.raw_left + hl + sl;
+    const right_top = seg.raw_right - hr + sr;
+    const right_bot = seg.raw_right - hr - sr;
+    const left_bot = seg.raw_left + hl - sl;
 
     if (right_top <= left_top && right_bot <= left_bot) continue;
 
-    ctx.fillStyle = seg.color;
+    ctx.save();
     ctx.beginPath();
     ctx.moveTo(left_top, bar_y);
     ctx.lineTo(right_top, bar_y);
     ctx.lineTo(right_bot, bar_y + bar_h);
     ctx.lineTo(left_bot, bar_y + bar_h);
     ctx.closePath();
+    ctx.fillStyle = seg.color;
     ctx.fill();
+
+    // Crisp 2.5D top specular bevel & bottom thickness shadow (flat alpha, zero gradients)
+    ctx.clip();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
+    ctx.fillRect(seg.raw_left, bar_y, seg.width, 5);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+    ctx.fillRect(seg.raw_left, bar_y + bar_h - 7, seg.width, 7);
+    ctx.restore();
   }
 
-  // Swatch legend row(s) clipped cleanly inside the card height
-  const legend_y = bar_y + bar_h + 28;
-  const max_y = region.y + region.height - 16;
+  // Legend: balanced even-column layout for <= 4 paths when labels fit; auto-wrap otherwise
+  if (termination_reason.length === 0) return;
+  const legend_top = bar_y + bar_h;
+  const legend_bottom = region.y + region.height;
+  const legend_cy = legend_top + Math.round((legend_bottom - legend_top) / 2);
+  const swatch_w = Math.round(legend_font_size * 0.64);
+  const swatch_h = Math.round(legend_font_size * 0.7);
+
+  let use_even_cols = termination_reason.length <= 4;
+  if (use_even_cols) {
+    const col_w = inner_w / termination_reason.length;
+    for (const item of termination_reason) {
+      ctx.font = make_font(500, legend_font_size, "ui");
+      const rw = ctx.measureText(item.reason).width;
+      ctx.font = make_font(600, legend_pct_size, "mono");
+      const pw = ctx.measureText(`${item.proportion}%`).width;
+      if (swatch_w + 14 + rw + 18 + pw + 28 > col_w) {
+        use_even_cols = false;
+        break;
+      }
+    }
+  }
+
+  if (use_even_cols) {
+    const col_w = inner_w / termination_reason.length;
+    for (let i = 0; i < termination_reason.length; i += 1) {
+      const item = termination_reason[i];
+      const lx = inner_x + i * col_w;
+      if (i > 0) {
+        ctx.fillStyle = T.hairline;
+        ctx.fillRect(lx - 20, legend_cy - 22, 1.5, 44);
+      }
+      ctx.fillStyle = T.pk[i % T.pk.length];
+      ctx.fillRect(lx, legend_cy - swatch_h / 2, swatch_w, swatch_h);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.3)";
+      ctx.fillRect(lx, legend_cy - swatch_h / 2, swatch_w, 4);
+
+      ctx.font = make_font(500, legend_font_size, "ui");
+      ctx.fillStyle = T.text_secondary;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(item.reason, lx + swatch_w + 14, legend_cy);
+      const rw = ctx.measureText(item.reason).width;
+
+      ctx.font = make_font(600, legend_pct_size, "mono");
+      ctx.fillStyle = T.text_primary;
+      ctx.fillText(
+        `${item.proportion}%`,
+        lx + swatch_w + 14 + rw + 18,
+        legend_cy,
+      );
+    }
+    return;
+  }
+
+  // Wrapped flow legend for 5+ paths or wide labels
+  const row_font = Math.min(legend_font_size, 32);
+  const pct_font = Math.min(legend_pct_size, 34);
+  const sw_small = Math.round(row_font * 0.6);
   const max_x = inner_x + inner_w;
-  const swatch_size = Math.round(legend_font_size * 0.52);
+  const max_y = legend_bottom - 14;
+  const line_step = row_font + 14;
   let cursor_x = inner_x;
-  let cursor_y = legend_y + legend_font_size / 2;
-  const line_step = legend_font_size + 14;
+  let cursor_y = legend_top + 24 + row_font / 2;
 
   for (let i = 0; i < termination_reason.length; i += 1) {
-    if (cursor_y + legend_font_size / 2 > max_y) break;
+    if (cursor_y + row_font / 2 > max_y) break;
     const item = termination_reason[i];
-    const color =
-      VISUALIZE_COLORS.pk_segments[i % VISUALIZE_COLORS.pk_segments.length];
     const pct_text = `${item.proportion}%`;
-
-    ctx.font = make_font(600, legend_font_size, "mono");
+    ctx.font = make_font(600, pct_font, "mono");
     const pct_w = ctx.measureText(pct_text).width;
-    ctx.font = make_font(400, legend_font_size, "ui");
-    const max_name_w = Math.max(80, inner_w - swatch_size - 16 - 16 - pct_w);
+    ctx.font = make_font(500, row_font, "ui");
+    const max_name_w = Math.max(80, inner_w - sw_small - 14 - 16 - pct_w);
     const fitted_name = fit_text_ellipsis(ctx, item.reason, max_name_w);
     const name_w = ctx.measureText(fitted_name).width;
-    const item_w = swatch_size + 14 + name_w + 14 + pct_w;
+    const item_w = sw_small + 14 + name_w + 14 + pct_w;
 
     if (cursor_x > inner_x && cursor_x + item_w > max_x) {
       cursor_x = inner_x;
       cursor_y += line_step;
-      if (cursor_y + legend_font_size / 2 > max_y) break;
+      if (cursor_y + row_font / 2 > max_y) break;
     }
 
-    ctx.fillStyle = color;
-    ctx.fillRect(
-      cursor_x,
-      cursor_y - swatch_size / 2,
-      swatch_size,
-      swatch_size,
-    );
+    ctx.fillStyle = T.pk[i % T.pk.length];
+    ctx.fillRect(cursor_x, cursor_y - sw_small / 2, sw_small, sw_small);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.3)";
+    ctx.fillRect(cursor_x, cursor_y - sw_small / 2, sw_small, 3);
 
-    ctx.font = make_font(400, legend_font_size, "ui");
-    ctx.fillStyle = VISUALIZE_COLORS.text_muted;
+    ctx.font = make_font(500, row_font, "ui");
+    ctx.fillStyle = T.text_secondary;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(fitted_name, cursor_x + swatch_size + 14, cursor_y);
+    ctx.fillText(fitted_name, cursor_x + sw_small + 14, cursor_y);
 
-    ctx.font = make_font(600, legend_font_size, "mono");
-    ctx.fillStyle = VISUALIZE_COLORS.text_primary;
-    ctx.fillText(pct_text, cursor_x + swatch_size + 14 + name_w + 14, cursor_y);
+    ctx.font = make_font(600, pct_font, "mono");
+    ctx.fillStyle = T.text_primary;
+    ctx.fillText(pct_text, cursor_x + sw_small + 14 + name_w + 14, cursor_y);
 
-    cursor_x += item_w + 40;
+    cursor_x += item_w + 38;
   }
 }
