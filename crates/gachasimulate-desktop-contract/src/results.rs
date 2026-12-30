@@ -16,6 +16,14 @@ pub const DEFAULT_HAZARD_NOTE: &str =
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum DisplayTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ChartXRange {
     #[default]
     All,
@@ -218,6 +226,7 @@ impl<'de> Deserialize<'de> for ChartDisplayConfigs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub struct DisplayFields {
+    pub theme: DisplayTheme,
     pub title: String,
     pub subtitle: String,
     pub target: String,
@@ -234,6 +243,7 @@ impl<'de> Deserialize<'de> for DisplayFields {
         #[derive(Deserialize)]
         #[serde(rename_all = "snake_case", deny_unknown_fields)]
         struct Fields {
+            theme: DisplayTheme,
             title: String,
             subtitle: String,
             target: String,
@@ -244,6 +254,7 @@ impl<'de> Deserialize<'de> for DisplayFields {
 
         let fields: Fields = deserialize_object_only(deserializer)?;
         Ok(Self {
+            theme: fields.theme,
             title: fields.title,
             subtitle: fields.subtitle,
             target: fields.target,
@@ -259,6 +270,7 @@ impl<'de> Deserialize<'de> for DisplayFields {
 #[serde(rename_all = "snake_case")]
 pub struct DisplayConfig {
     pub display_version: u32,
+    pub theme: DisplayTheme,
     pub title: String,
     pub subtitle: String,
     pub target: String,
@@ -277,6 +289,7 @@ impl<'de> Deserialize<'de> for DisplayConfig {
         struct Fields {
             #[serde(deserialize_with = "deserialize_version")]
             display_version: u32,
+            theme: DisplayTheme,
             title: String,
             subtitle: String,
             target: String,
@@ -288,6 +301,7 @@ impl<'de> Deserialize<'de> for DisplayConfig {
         let fields: Fields = deserialize_object_only(deserializer)?;
         Ok(Self {
             display_version: fields.display_version,
+            theme: fields.theme,
             title: fields.title,
             subtitle: fields.subtitle,
             target: fields.target,
@@ -300,8 +314,16 @@ impl<'de> Deserialize<'de> for DisplayConfig {
 
 impl DisplayConfig {
     pub fn for_missing_sidecar(result_item_name: impl Into<String>) -> Self {
+        Self::for_missing_sidecar_with_theme(result_item_name, DisplayTheme::Dark)
+    }
+
+    pub fn for_missing_sidecar_with_theme(
+        result_item_name: impl Into<String>,
+        theme: DisplayTheme,
+    ) -> Self {
         Self {
             display_version: DISPLAY_CONFIG_VERSION,
+            theme,
             title: "标题待填写".into(),
             subtitle: "副标题待填写".into(),
             target: "目标待填写".into(),
@@ -314,6 +336,7 @@ impl DisplayConfig {
     pub fn from_fields(fields: DisplayFields) -> Self {
         Self {
             display_version: DISPLAY_CONFIG_VERSION,
+            theme: fields.theme,
             title: fields.title,
             subtitle: fields.subtitle,
             target: fields.target,
@@ -325,6 +348,7 @@ impl DisplayConfig {
 
     pub fn fields(&self) -> DisplayFields {
         DisplayFields {
+            theme: self.theme,
             title: self.title.clone(),
             subtitle: self.subtitle.clone(),
             target: self.target.clone(),

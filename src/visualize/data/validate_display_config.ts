@@ -8,6 +8,7 @@ import {
 
 const DISPLAY_CONFIG_KEYS = [
   "display_version",
+  "theme",
   "title",
   "subtitle",
   "target",
@@ -68,6 +69,12 @@ function assert_boolean(value: unknown, path: string): void {
   }
 }
 
+function assert_theme(value: unknown, path: string): void {
+  if (value !== "dark" && value !== "light") {
+    throw new Error(`${path} must be one of "dark", "light"`);
+  }
+}
+
 function assert_x_range(value: unknown, path: string): void {
   if (
     typeof value !== "string" ||
@@ -107,6 +114,7 @@ export function validate_display_config(value: unknown): DisplayConfig {
       `/display_version must be equal to constant ${DISPLAY_CONFIG_VERSION}`,
     );
   }
+  assert_theme(record.theme, "/theme");
   assert_string(record.title, "/title");
   assert_string(record.subtitle, "/subtitle");
   assert_string(record.target, "/target");
