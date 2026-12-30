@@ -9,6 +9,7 @@ DisplayConfig v3 是 GSR 对应的独立展示配置，以 `<stem>.visualize.jso
 ```json
 {
   "display_version": 3,
+  "theme": "dark",
   "title": "标题待填写",
   "subtitle": "副标题待填写",
   "target": "目标待填写",
@@ -44,6 +45,7 @@ DisplayConfig v3 是 GSR 对应的独立展示配置，以 `<stem>.visualize.jso
 | 字段 | 约束与用途 |
 | --- | --- |
 | `display_version` | 固定为整数 `3` |
+| `theme` | 枚举 `"dark" \| "light"`，控制全部四张画布及 4K 导出的浅色/深色主题 |
 | `title` | 字符串，画面主标题；允许为空字符串 |
 | `subtitle` | 字符串，主标题下的副标题；空字符串表示不展示副标题 |
 | `target` | 字符串，模拟目标说明；不修改模拟目标或规则，允许为空字符串 |
@@ -74,6 +76,7 @@ DisplayConfig v3 是 GSR 对应的独立展示配置，以 `<stem>.visualize.jso
 
 | 字段 | 核心指标总览 (`summary`) | 累计分布 (`cdf`) | 概率分布 (`pmf`) | 条件达成率 (`hazard`) | 调整入口 |
 | --- | --- | --- | --- | --- | --- |
+| `theme` | 全局浅/深画布主题 | 全局浅/深画布主题 | 全局浅/深画布主题 | 全局浅/深画布主题 | 结果可视化顶栏画布主题切换 |
 | `title` / `subtitle` | 页头左侧 | 页头左侧 | 页头左侧 | 页头左侧 | 完整画面原位编辑 |
 | `target` | 页头右侧 | 页头右侧 | 页头右侧 | 页头右侧 | 完整画面原位编辑 |
 | `result_item_name` | 页头累计行 | 页头累计行 + 横轴 | 页头累计行 + 横轴 | 页头指标行 + 横轴 | 完整画面原位编辑 |
@@ -87,13 +90,13 @@ DisplayConfig v3 是 GSR 对应的独立展示配置，以 `<stem>.visualize.jso
 
 `result_item.id`、`totals.result`、`totals.runs`、分布观测点、统计指标和终止原因均来自 GSR 经 analyzer 生成的 Analysis，不能由 DisplayConfig 覆盖。`result_item_name` 只控制展示名称，单位、说明与分析图参数均不改变 Analysis 中的基础统计指标与分位数读数。
 
-桌面端的「完整画面」与「图表预览」共享同一 GSR 会话与同一份内存草稿。Rust 宿主通过 worker 调用 `gachasimulate-engine` analyzer 并校验 Analysis。无论是在「完整画面」原位编辑当前图可见的文本字段，还是在「图表预览」右侧检查器调整分析图参数，均只更新内存草稿并跨视图实时预览画面效果，不自动写盘。编辑态实时预览允许 `result_item_name` 暂为空字符串，避免用户清空重填时中断输入；仅在用户显式触发保存（顶栏「保存」/`Ctrl+S`、「完成编辑」或导出前的保存等待队列）时，才校验 `result_item_name` 非空、全部图表参数合法性与 16 MiB 序列化上限，不合法时展示错误提示并中止保存，通过后写临时文件并原子替换目标 sidecar。
+桌面端的「完整画面」与「图表预览」共享同一 GSR 会话与同一份内存草稿。Rust 宿主通过 worker 调用 `gachasimulate-engine` analyzer 并校验 Analysis。无论是在「完整画面」原位编辑当前图可见的文本字段、在结果可视化顶栏切换画布主题，还是在「图表预览」右侧检查器调整分析图参数，均只更新内存草稿并跨视图实时预览画面效果，不自动写盘。编辑态实时预览允许 `result_item_name` 暂为空字符串，避免用户清空重填时中断输入；仅在用户显式触发保存（顶栏「保存」/`Ctrl+S`、「完成编辑」或导出前的保存等待队列）时，才校验 `result_item_name` 非空、全部图表参数合法性与 16 MiB 序列化上限，不合法时展示错误提示并中止保存，通过后写临时文件并原子替换目标 sidecar。
 
 重新打开结果时只从 sidecar 恢复展示配置，分析数据从 GSR 重新获取；打开阶段若 sidecar 非法则拒绝载入且不自动覆盖，而在已打开会话中执行保存时不重读磁盘上的旧内容，直接原子写入当前有效配置。
 
 存在未保存草稿或保存错误时，用户可随时点击「放弃更改」（编辑态无改动时为「退出编辑」），仅在前端重置本地内存草稿并恢复最近一次成功载入或保存的展示配置，不向宿主发送 IPC 请求，保留磁盘上已有 sidecar；保存失败后同样保留草稿供重试或显式放弃。交互流程见 [Workbench Design](WORKBENCH_DESIGN.md#交互与状态反馈)。
 
-未有 sidecar 时，标题、副标题和目标分别默认为“标题待填写”“副标题待填写”和“目标待填写”，`result_item_name` 默认取自 `Analysis.result_item.name`，`result_item_unit` 默认为空字符串，`charts` 按上表默认值初始化；已有 sidecar 时恢复其中的原文与参数。
+未有 sidecar 时，`theme` 默认继承打开结果时当前工作台解析后的明暗主题（`"dark"` 或 `"light"`；工作台设为“跟随系统”时取当时的系统明暗解析值；未显式传入默认主题的宿主直调场景回退为 `"dark"`），标题、副标题和目标分别默认为“标题待填写”“副标题待填写”和“目标待填写”，`result_item_name` 默认取自 `Analysis.result_item.name`，`result_item_unit` 默认为空字符串，`charts` 按上表默认值初始化。保存后 `theme` 持久化写入 sidecar；已有 sidecar 时完整恢复其中的 `theme`、原文与参数，不再受后续工作台主题变更影响。
 
 DisplayConfig sidecar 使用独立的 16 MiB 大小上限。视图模型只在内存中合并已校验的 `Analysis + DisplayConfig`，不将 Analysis 写入 sidecar，也不修改 GSR。
 
