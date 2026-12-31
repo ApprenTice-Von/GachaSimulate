@@ -1,4 +1,12 @@
-import { ExternalLink, Monitor, Moon, Settings, Sun } from "lucide-react";
+import {
+  ExternalLink,
+  FolderOpen,
+  Monitor,
+  Moon,
+  ScrollText,
+  Settings,
+  Sun,
+} from "lucide-react";
 import { useState } from "react";
 import { app_info, type AppLink } from "../../shared/app_info";
 import { AlertBanner } from "../components/AlertBanner";
@@ -22,18 +30,38 @@ export function TauriSettingsPage({
   on_theme,
   theme_error,
 }: {
-  client: Pick<TauriDesktopClient, "openAppLink">;
+  client: Pick<
+    TauriDesktopClient,
+    "openAppLink" | "openDataDirectory" | "openLogsDirectory"
+  >;
   theme: WorkbenchTheme;
   on_theme: (theme: WorkbenchTheme) => void;
   theme_error: string | null;
 }) {
   const [link_error, set_link_error] = useState<string | null>(null);
+  const [storage_error, set_storage_error] = useState<string | null>(null);
   const open_link = async (link: AppLink) => {
     set_link_error(null);
     try {
       await client.openAppLink(link);
     } catch {
-      set_link_error("无法打开链接，请检查默认浏览器后重试。");
+      set_link_error("无法打开目标，请检查系统默认打开方式后重试。");
+    }
+  };
+  const open_directory = async (kind: "data" | "logs") => {
+    set_storage_error(null);
+    try {
+      if (kind === "data") {
+        await client.openDataDirectory();
+      } else {
+        await client.openLogsDirectory();
+      }
+    } catch {
+      set_storage_error(
+        kind === "data"
+          ? "无法打开应用数据目录，请检查目录权限后重试。"
+          : "无法打开运行日志目录，请检查目录权限后重试。",
+      );
     }
   };
 
@@ -89,6 +117,35 @@ export function TauriSettingsPage({
               </fieldset>
             </div>
             {theme_error && <AlertBanner>{theme_error}</AlertBanner>}
+          </Panel>
+          <Panel
+            className="settings-panel"
+            aria-labelledby="storage-title"
+            title="数据与日志"
+            title_id="storage-title"
+          >
+            <p className="settings-description settings-app-description">
+              本地保存已安装配置、模拟结果、窗口偏好与运行日志；排查启动或导出问题时可查看日志目录。
+            </p>
+            <div className="settings-links" role="group" aria-label="本地目录">
+              <Button
+                variant="secondary"
+                size="compact"
+                onClick={() => void open_directory("data")}
+              >
+                <WorkbenchIcon icon={FolderOpen} aria-hidden="true" size={14} />
+                打开数据目录
+              </Button>
+              <Button
+                variant="secondary"
+                size="compact"
+                onClick={() => void open_directory("logs")}
+              >
+                <WorkbenchIcon icon={ScrollText} aria-hidden="true" size={14} />
+                打开日志目录
+              </Button>
+            </div>
+            {storage_error && <AlertBanner>{storage_error}</AlertBanner>}
           </Panel>
           <Panel
             className="settings-panel"

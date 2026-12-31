@@ -66,6 +66,16 @@ impl DesktopError {
     }
 }
 
+pub const DESKTOP_OPEN_GSR_EVENT_NAME: &str = "desktop://open-gsr-requested";
+pub const DESKTOP_GSR_DRAG_EVENT_NAME: &str = "desktop://gsr-drag-state";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesktopGsrDragState {
+    pub active: bool,
+    pub valid: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AppLink {

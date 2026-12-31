@@ -1,4 +1,5 @@
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -9,24 +10,34 @@ use std::{
 use gachasimulate_config_store::{ConfigStore, ConfigStoreOptions};
 use gachasimulate_desktop_contract::{
     AppLink, CancelSimulationRequest, ConfigRepositoryState, ConfirmResultSessionRequest,
-    ConfirmResultSessionResponse, DesktopError, DesktopErrorCode, DisplayTheme, InstalledConfig,
-    ResultCandidateSession, SaveResultFieldsRequest, SavedResultFields, SimulationCommandRequest,
-    SimulationStatus, SimulationTaskSnapshot, EXPORT_EVENT_NAME, SIMULATION_EVENT_NAME,
+    ConfirmResultSessionResponse, DesktopError, DesktopErrorCode, DesktopGsrDragState,
+    DisplayTheme, ExportTaskStatus, InstalledConfig, ResultCandidateSession,
+    SaveResultFieldsRequest, SavedResultFields, SimulationCommandRequest, SimulationStatus,
+    SimulationTaskSnapshot, DESKTOP_GSR_DRAG_EVENT_NAME, DESKTOP_OPEN_GSR_EVENT_NAME,
+    EXPORT_EVENT_NAME, SIMULATION_EVENT_NAME,
 };
 use gachasimulate_host::{DesktopHost, HostConfig, HostOpenTarget, SimulationHost};
-use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri::{DragDropEvent, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
 mod export_commands;
+mod logging;
 mod shared_buffer;
+mod single_instance;
+mod window_state;
 
 pub struct AppState {
     pub config_store: Arc<ConfigStore>,
     pub host: Arc<DesktopHost>,
+    data_root: PathBuf,
+    logs_dir: PathBuf,
     export_picker: tauri::async_runtime::Mutex<()>,
     shared_frames: shared_buffer::SharedFrameBuffers,
     mutation_gate: Arc<Mutex<()>>,
+    pending_open_gsr: Mutex<Option<PathBuf>>,
+    window_state: window_state::WindowStateTracker,
+    single_instance: Mutex<Option<single_instance::SingleInstanceGuard>>,
     shutdown_in_progress: AtomicBool,
     allow_close: AtomicBool,
 }
@@ -37,9 +48,13 @@ impl AppState {
         data_root: PathBuf,
         worker_binary_path: PathBuf,
         ffmpeg_binary_path: PathBuf,
+        initial_gsr: Option<PathBuf>,
+        window_state: window_state::WindowStateTracker,
+        single_instance_guard: single_instance::SingleInstanceGuard,
     ) -> Result<Self, DesktopError> {
         let configs_dir = data_root.join("configs");
         let results_dir = data_root.join("results");
+        let logs_dir = data_root.join("logs");
 
         let mutation_gate = Arc::new(Mutex::new(()));
         let simulation_slot: Arc<OnceLock<SimulationHost>> = Arc::new(OnceLock::new());
@@ -99,12 +114,77 @@ impl AppState {
         Ok(Self {
             config_store,
             host,
+            data_root,
+            logs_dir,
             export_picker: tauri::async_runtime::Mutex::new(()),
             shared_frames: shared_buffer::SharedFrameBuffers::default(),
             mutation_gate,
+            pending_open_gsr: Mutex::new(initial_gsr),
+            window_state,
+            single_instance: Mutex::new(Some(single_instance_guard)),
             shutdown_in_progress: AtomicBool::new(false),
             allow_close: AtomicBool::new(false),
         })
+    }
+
+    fn queue_pending_gsr(&self, path: PathBuf) {
+        if let Ok(mut slot) = self.pending_open_gsr.lock() {
+            *slot = Some(path);
+        }
+    }
+
+    fn take_pending_gsr(&self) -> Option<PathBuf> {
+        self.pending_open_gsr
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    fn is_export_active(&self) -> bool {
+        if self.export_picker.try_lock().is_err() {
+            return true;
+        }
+        matches!(
+            self.host.export.get_export_state().status,
+            ExportTaskStatus::Running | ExportTaskStatus::Cancelling
+        )
+    }
+
+    fn start_single_instance_listener(&self, app_handle: tauri::AppHandle) {
+        if let Ok(mut slot) = self.single_instance.lock() {
+            if let Some(guard) = slot.as_mut() {
+                guard.start_listener(move |activation| {
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        if state.shutdown_in_progress.load(Ordering::Acquire) {
+                            return;
+                        }
+                        logging::log_info(
+                            "single-instance",
+                            "Received secondary instance activation.",
+                        );
+                        if let Some(raw_path) = activation.gsr_path {
+                            let candidate = PathBuf::from(raw_path);
+                            if let Some(gsr_path) =
+                                single_instance::resolve_existing_gsr_path(&candidate)
+                            {
+                                state.queue_pending_gsr(gsr_path);
+                                let _ = app_handle.emit(DESKTOP_OPEN_GSR_EVENT_NAME, ());
+                            }
+                        }
+                    } else {
+                        return;
+                    }
+                    focus_main_window(&app_handle);
+                });
+            }
+        }
+    }
+
+    fn take_single_instance(&self) -> Option<single_instance::SingleInstanceGuard> {
+        self.single_instance
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 }
 
@@ -145,6 +225,35 @@ fn resolve_worker_binary(app: &tauri::App) -> PathBuf {
     Path::new(exe_name).to_path_buf()
 }
 
+fn resolve_local_notice_file(app: &tauri::AppHandle, link: AppLink) -> Option<PathBuf> {
+    let filename = match link {
+        AppLink::License => "LICENSE.txt",
+        AppLink::Notices => "THIRD_PARTY_NOTICES.md",
+        AppLink::Project | AppLink::Issues => return None,
+    };
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let bundled = resource_dir.join("licenses").join(filename);
+        if bundled.is_file() {
+            return Some(bundled);
+        }
+    }
+    if let Ok(current) = std::env::current_exe() {
+        if let Some(dir) = current.parent() {
+            let sibling = dir.join("licenses").join(filename);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(filename);
+    if dev_path.is_file() {
+        return Some(dev_path);
+    }
+    None
+}
+
 async fn run_blocking<T, F>(task: F) -> Result<T, DesktopError>
 where
     T: Send + 'static,
@@ -155,10 +264,62 @@ where
         .map_err(|error| DesktopError::new(DesktopErrorCode::Internal, error.to_string()))?
 }
 
+fn focus_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 #[tauri::command]
-async fn open_app_link(state: State<'_, AppState>, link: AppLink) -> Result<(), DesktopError> {
+async fn open_app_link(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    link: AppLink,
+) -> Result<(), DesktopError> {
+    if let Some(local_file) = resolve_local_notice_file(&app, link) {
+        return run_blocking(move || {
+            app.opener()
+                .open_path(local_file.to_string_lossy().as_ref(), None::<&str>)
+                .map_err(|error| DesktopError::new(DesktopErrorCode::Io, error.to_string()))
+        })
+        .await;
+    }
     let host = state.host.clone();
     run_blocking(move || host.open_app_link(link)).await
+}
+
+#[tauri::command]
+async fn open_data_directory(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), DesktopError> {
+    let dir = state.data_root.clone();
+    run_blocking(move || {
+        fs::create_dir_all(&dir)
+            .map_err(|error| DesktopError::new(DesktopErrorCode::Io, error.to_string()))?;
+        app.opener()
+            .open_path(dir.to_string_lossy().as_ref(), None::<&str>)
+            .map_err(|error| DesktopError::new(DesktopErrorCode::Io, error.to_string()))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_logs_directory(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), DesktopError> {
+    let dir = state.logs_dir.clone();
+    run_blocking(move || {
+        fs::create_dir_all(&dir)
+            .map_err(|error| DesktopError::new(DesktopErrorCode::Io, error.to_string()))?;
+        app.opener()
+            .open_path(dir.to_string_lossy().as_ref(), None::<&str>)
+            .map_err(|error| DesktopError::new(DesktopErrorCode::Io, error.to_string()))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -314,6 +475,23 @@ async fn select_gsr_result(
 }
 
 #[tauri::command]
+async fn take_pending_gsr_result(
+    state: State<'_, AppState>,
+    default_theme: Option<DisplayTheme>,
+) -> Result<Option<ResultCandidateSession>, DesktopError> {
+    let Some(path) = state.take_pending_gsr() else {
+        return Ok(None);
+    };
+    let host = state.host.clone();
+    run_blocking(move || {
+        host.results
+            .open_gsr_path_with_default_theme(&path, default_theme)
+            .map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn open_simulation_result(
     state: State<'_, AppState>,
     default_theme: Option<DisplayTheme>,
@@ -365,26 +543,146 @@ fn resolve_ffmpeg_binary(app: &tauri::App) -> PathBuf {
         .join("ffmpeg.exe")
 }
 
+fn fail_startup(logs_dir: Option<&Path>, summary: &str, detail: &str) -> ! {
+    let message = match logs_dir {
+        Some(dir) => format!("{summary}\n\n原因：{detail}\n\n日志目录：{}", dir.display()),
+        None => format!("{summary}\n\n原因：{detail}"),
+    };
+    logging::show_fatal_error_dialog("GachaSimulate 启动失败", &message);
+    std::process::exit(1);
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let run_result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let data_root = resolve_data_root(app)?;
+            let data_root = match resolve_data_root(app) {
+                Ok(dir) => dir,
+                Err(error) => fail_startup(None, "无法确定应用数据目录。", &error.message),
+            };
+            let logs_dir = data_root.join("logs");
+            let logger = logging::init_global_logger(logs_dir.clone());
+            let initial_gsr = single_instance::extract_gsr_arg(std::env::args_os());
+
+            let single_instance_guard =
+                match single_instance::acquire_or_delegate(&data_root, initial_gsr.as_deref()) {
+                    single_instance::AcquireOutcome::Primary(guard) => guard,
+                    single_instance::AcquireOutcome::Delegated => {
+                        app.handle().exit(0);
+                        return Ok(());
+                    }
+                };
+
+            logging::log_info(
+                "startup",
+                format!(
+                    "Starting GachaSimulate v{} (data_root={})",
+                    env!("CARGO_PKG_VERSION"),
+                    data_root.display()
+                ),
+            );
+
+            let main_window = match app.get_webview_window("main") {
+                Some(window) => window,
+                None => fail_startup(
+                    logger.as_ref().map(|item| item.logs_dir()),
+                    "无法初始化应用主窗口。",
+                    "main window not found",
+                ),
+            };
+
             let worker_binary = resolve_worker_binary(app);
             let ffmpeg_binary = resolve_ffmpeg_binary(app);
-            let state = AppState::new(
+            let tracker = window_state::WindowStateTracker::prepare(&data_root);
+
+            let state = match AppState::new(
                 app.handle().clone(),
                 data_root,
                 worker_binary,
                 ffmpeg_binary,
-            )?;
+                initial_gsr,
+                tracker,
+                single_instance_guard,
+            ) {
+                Ok(state) => state,
+                Err(error) => fail_startup(
+                    logger.as_ref().map(|item| item.logs_dir()),
+                    "无法初始化 GachaSimulate 桌面服务。",
+                    &error.message,
+                ),
+            };
+            state
+                .window_state
+                .apply_and_show(&main_window.as_ref().window());
             app.manage(state);
+            app.state::<AppState>()
+                .start_single_instance_listener(app.handle().clone());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<AppState>();
+        .on_window_event(|window, event| match event {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                if let Some(state) = window.try_state::<AppState>() {
+                    state.window_state.record_geometry(window);
+                }
+            }
+            WindowEvent::DragDrop(drag_event) => match drag_event {
+                DragDropEvent::Enter { paths, .. } => {
+                    let valid = paths
+                        .iter()
+                        .any(|path| single_instance::is_gsr_extension(path));
+                    let _ = window.emit(
+                        DESKTOP_GSR_DRAG_EVENT_NAME,
+                        DesktopGsrDragState {
+                            active: true,
+                            valid,
+                        },
+                    );
+                }
+                DragDropEvent::Leave => {
+                    let _ = window.emit(
+                        DESKTOP_GSR_DRAG_EVENT_NAME,
+                        DesktopGsrDragState {
+                            active: false,
+                            valid: false,
+                        },
+                    );
+                }
+                DragDropEvent::Drop { paths, .. } => {
+                    let _ = window.emit(
+                        DESKTOP_GSR_DRAG_EVENT_NAME,
+                        DesktopGsrDragState {
+                            active: false,
+                            valid: false,
+                        },
+                    );
+                    if let Some(gsr_path) = paths
+                        .iter()
+                        .find_map(|path| single_instance::resolve_existing_gsr_path(path))
+                    {
+                        if let Some(state) = window.try_state::<AppState>() {
+                            if state.is_export_active() {
+                                logging::log_info(
+                                    "drag-drop",
+                                    "Ignored dropped GSR file while export is active.",
+                                );
+                            } else {
+                                logging::log_info(
+                                    "drag-drop",
+                                    format!("Queued dropped GSR file: {}", gsr_path.display()),
+                                );
+                                state.queue_pending_gsr(gsr_path);
+                                let _ = window.emit(DESKTOP_OPEN_GSR_EVENT_NAME, ());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+            WindowEvent::CloseRequested { api, .. } => {
+                let Some(state) = window.try_state::<AppState>() else {
+                    return;
+                };
                 if state.allow_close.load(Ordering::Acquire) {
                     return;
                 }
@@ -396,29 +694,41 @@ pub fn run() {
                 {
                     return;
                 }
+                state.window_state.save_on_close(window);
+                let single_instance = state.take_single_instance();
+
                 let host = state.host.clone();
                 let window_handle = window.clone();
                 tauri::async_runtime::spawn(async move {
                     let state = window_handle.state::<AppState>();
-                    if let Err(error) =
-                        tauri::async_runtime::spawn_blocking(move || host.shutdown()).await
+                    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                        if let Some(mut guard) = single_instance {
+                            guard.shutdown();
+                        }
+                        host.shutdown();
+                    })
+                    .await
                     {
-                        eprintln!("[gachasimulate-tauri] Shutdown task failed: {error}");
+                        logging::log_error("shutdown", format!("Shutdown task failed: {error}"));
                     }
                     let _ = export_commands::release_inactive_buffers(
                         window_handle.app_handle(),
                         &state,
                     )
                     .await;
+                    logging::log_info("shutdown", "GachaSimulate shutdown completed.");
                     state.allow_close.store(true, Ordering::Release);
                     if window_handle.destroy().is_err() {
                         window_handle.app_handle().exit(0);
                     }
                 });
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             open_app_link,
+            open_data_directory,
+            open_logs_directory,
             list_configs,
             get_config_repository_state,
             refresh_config_repository,
@@ -432,6 +742,7 @@ pub fn run() {
             cancel_simulation,
             open_results_directory,
             select_gsr_result,
+            take_pending_gsr_result,
             open_simulation_result,
             confirm_result_session,
             save_result_fields,
@@ -445,6 +756,13 @@ pub fn run() {
             export_commands::open_export_directory,
             export_commands::get_export_state,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running GachaSimulate Tauri application");
+        .run(tauri::generate_context!());
+
+    if let Err(error) = run_result {
+        fail_startup(
+            None,
+            "无法启动 GachaSimulate 桌面应用。",
+            &error.to_string(),
+        );
+    }
 }

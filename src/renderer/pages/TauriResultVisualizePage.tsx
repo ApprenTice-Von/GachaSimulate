@@ -96,8 +96,13 @@ export function TauriResultVisualizePage({
   const discard_button = useRef<HTMLButtonElement>(null);
 
   const active_chart = session.active_chart;
+  const active_session_id = session.result?.sessionId ?? null;
   const static_chart = is_static_chart(active_chart);
   const editing = edit_mode;
+
+  useEffect(() => {
+    set_edit_mode(false);
+  }, [active_session_id]);
   const active_view: VisualizeViewMode = editing ? "scene" : view_mode;
   const input = session.preview;
   const dirty_count =
@@ -637,13 +642,13 @@ export function TauriResultVisualizePage({
             />
           )}
 
-          {!editing && (status || error || session.save_error) && (
+          {((!editing && (status || session.save_error)) || error) && (
             <div
               className={`result-visualize-feedback${active_view === "preview" ? " result-visualize-feedback--preview" : ""}`}
             >
-              {status && <p role="status">{status}</p>}
+              {!editing && status && <p role="status">{status}</p>}
               {error && <AlertBanner>错误：{error}</AlertBanner>}
-              {session.save_error && (
+              {!editing && session.save_error && (
                 <AlertBanner>
                   <div className="viz-save-error-banner">
                     <span>保存失败：{session.save_error}</span>

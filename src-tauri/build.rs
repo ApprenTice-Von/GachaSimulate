@@ -1,5 +1,7 @@
 const APP_COMMANDS: &[&str] = &[
     "open_app_link",
+    "open_data_directory",
+    "open_logs_directory",
     "list_configs",
     "get_config_repository_state",
     "refresh_config_repository",
@@ -13,6 +15,7 @@ const APP_COMMANDS: &[&str] = &[
     "cancel_simulation",
     "open_results_directory",
     "select_gsr_result",
+    "take_pending_gsr_result",
     "open_simulation_result",
     "confirm_result_session",
     "save_result_fields",

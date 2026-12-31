@@ -1,5 +1,13 @@
-import { BarChart3, PanelsTopLeft, Play, Settings, Store } from "lucide-react";
 import {
+  BarChart3,
+  FileSpreadsheet,
+  PanelsTopLeft,
+  Play,
+  Settings,
+  Store,
+} from "lucide-react";
+import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,7 +18,10 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import type { DisplayTheme } from "../shared/tauri_desktop_contract";
+import type {
+  DesktopGsrDragState,
+  DisplayTheme,
+} from "../shared/tauri_desktop_contract";
 import { ResultErrorBoundary } from "./components/ResultErrorBoundary";
 import { WorkbenchIcon } from "./components/WorkbenchIcon";
 import type { TauriDesktopClient } from "./desktop_client";
@@ -79,7 +90,9 @@ function WorkbenchShell({
   result_controller,
   result_session,
   export_active,
+  drag_state,
   open_export,
+  on_export_idle,
 }: {
   client: TauriDesktopClient;
   theme: WorkbenchTheme;
@@ -91,8 +104,15 @@ function WorkbenchShell({
   result_controller: TauriResultSessionController;
   result_session: TauriResultSessionState;
   export_active: boolean;
+  drag_state: DesktopGsrDragState;
   open_export: () => void;
+  on_export_idle: () => void;
 }) {
+  useEffect(() => {
+    if (!export_active) {
+      on_export_idle();
+    }
+  }, [export_active, on_export_idle]);
   useEffect(() => {
     if (export_active) return;
     const on_keydown = (event: KeyboardEvent) => {
@@ -209,6 +229,31 @@ function WorkbenchShell({
           ) : null}
         </div>
       </main>
+      {drag_state.active && !export_active && (
+        <div
+          className={`renderer-drop-overlay${drag_state.valid ? "" : " renderer-drop-overlay--invalid"}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="renderer-drop-card">
+            <WorkbenchIcon
+              icon={FileSpreadsheet}
+              aria-hidden="true"
+              size={28}
+            />
+            <p className="renderer-drop-title">
+              {drag_state.valid
+                ? "松开鼠标以载入 GSR 结果文件"
+                : "仅支持拖入 .gsr 结果文件"}
+            </p>
+            <p className="renderer-drop-subtitle">
+              {drag_state.valid
+                ? "载入后将自动切换到结果可视化页面。"
+                : "请选择扩展名为 .gsr 的模拟结果文件。"}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -244,6 +289,12 @@ export function TauriWorkbenchApp({
 
   const [active_page, set_active_page] =
     useState<TauriWorkbenchPage>("simulation");
+  const [drag_state, set_drag_state] = useState<DesktopGsrDragState>({
+    active: false,
+    valid: false,
+  });
+  const export_active_ref = useRef(false);
+  const pending_after_export_ref = useRef(false);
   const [simulation_controller] = useState(
     () => new TauriSimulationController(client),
   );
@@ -255,10 +306,56 @@ export function TauriWorkbenchApp({
       ),
   );
 
+  const open_pending_gsr = useCallback(async () => {
+    if (export_active_ref.current) {
+      pending_after_export_ref.current = true;
+      return;
+    }
+    pending_after_export_ref.current = false;
+    const loaded = await result_controller.open_pending_result();
+    if (loaded || result_controller.get_snapshot().load_error) {
+      set_active_page("result-visualize");
+    }
+  }, [result_controller]);
+
+  const drain_pending_after_export = useCallback(() => {
+    if (pending_after_export_ref.current) {
+      void open_pending_gsr();
+    }
+  }, [open_pending_gsr]);
+
   useEffect(() => {
     void simulation_controller.connect().catch(() => undefined);
     return () => simulation_controller.disconnect();
   }, [simulation_controller]);
+
+  useEffect(() => {
+    let active = true;
+    const unlisteners: Array<() => void> = [];
+    void open_pending_gsr();
+    void client
+      .onOpenGsrRequested(() => {
+        if (active) void open_pending_gsr();
+      })
+      .then((unlisten) => {
+        if (active) unlisteners.push(unlisten);
+        else unlisten();
+      })
+      .catch(() => undefined);
+    void client
+      .onGsrDragState((next) => {
+        if (active) set_drag_state(next);
+      })
+      .then((unlisten) => {
+        if (active) unlisteners.push(unlisten);
+        else unlisten();
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      for (const unlisten of unlisteners) unlisten();
+    };
+  }, [client, open_pending_gsr]);
 
   const result_session = useSyncExternalStore(
     result_controller.subscribe,
@@ -289,21 +386,26 @@ export function TauriWorkbenchApp({
       before_prepare={result_controller.wait_for_saves}
       get_saved_model={() => result_controller.get_snapshot().model}
     >
-      {({ active: export_active, open: open_export }) => (
-        <WorkbenchShell
-          client={client}
-          theme={theme}
-          on_theme={change_theme}
-          theme_error={theme_error}
-          active_page={active_page}
-          set_active_page={set_active_page}
-          simulation_controller={simulation_controller}
-          result_controller={result_controller}
-          result_session={result_session}
-          export_active={export_active}
-          open_export={open_export}
-        />
-      )}
+      {({ active: export_active, open: open_export }) => {
+        export_active_ref.current = export_active;
+        return (
+          <WorkbenchShell
+            client={client}
+            theme={theme}
+            on_theme={change_theme}
+            theme_error={theme_error}
+            active_page={active_page}
+            set_active_page={set_active_page}
+            simulation_controller={simulation_controller}
+            result_controller={result_controller}
+            result_session={result_session}
+            export_active={export_active}
+            drag_state={drag_state}
+            open_export={open_export}
+            on_export_idle={drain_pending_after_export}
+          />
+        );
+      }}
     </TauriExportWorkflow>
   );
 }

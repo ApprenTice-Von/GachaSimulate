@@ -66,6 +66,13 @@ export const MAX_RUNS = 1_000_000_007;
 export const MAX_DESKTOP_THREADS = 256;
 export const DISPLAY_CONFIG_JSON_BYTE_LIMIT = 16 * 1024 * 1024;
 export const SIMULATION_EVENT_NAME = "simulation://event";
+export const DESKTOP_OPEN_GSR_EVENT_NAME = "desktop://open-gsr-requested";
+export const DESKTOP_GSR_DRAG_EVENT_NAME = "desktop://gsr-drag-state";
+
+export type DesktopGsrDragState = {
+  active: boolean;
+  valid: boolean;
+};
 
 export type DesktopErrorCode =
   | "invalidRequest"
@@ -162,6 +169,8 @@ export type SavedResultFields = { sessionId: string; display: DisplayConfig };
 /** Named invoke arguments. Command failures reject with DesktopError. */
 export type DesktopCommands = {
   open_app_link: { args: { link: AppLink }; result: void };
+  open_data_directory: { args: undefined; result: void };
+  open_logs_directory: { args: undefined; result: void };
   list_configs: { args: undefined; result: InstalledConfig[] };
   get_config_repository_state: {
     args: undefined;
@@ -190,6 +199,10 @@ export type DesktopCommands = {
   };
   open_results_directory: { args: undefined; result: void };
   select_gsr_result: {
+    args: { defaultTheme?: DisplayTheme } | undefined;
+    result: ResultCandidateSession | null;
+  };
+  take_pending_gsr_result: {
     args: { defaultTheme?: DisplayTheme } | undefined;
     result: ResultCandidateSession | null;
   };
@@ -249,6 +262,8 @@ export type DesktopResponse<C extends DesktopCommand> =
 export type DesktopEvents = {
   [SIMULATION_EVENT_NAME]: SimulationTaskEvent;
   [EXPORT_EVENT_NAME]: DesktopExportEvent;
+  [DESKTOP_OPEN_GSR_EVENT_NAME]: void;
+  [DESKTOP_GSR_DRAG_EVENT_NAME]: DesktopGsrDragState;
 };
 
 function exactObject(

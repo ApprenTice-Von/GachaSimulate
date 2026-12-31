@@ -208,4 +208,48 @@
   .workbench-scroll-region::-webkit-scrollbar-thumb:hover {
     background: var(--workbench-scrollbar-hover);
   }
+
+  .renderer-drop-overlay {
+    align-items: center;
+    background: var(--workbench-overlay);
+    display: flex;
+    inset: 0;
+    justify-content: center;
+    pointer-events: none;
+    position: fixed;
+    z-index: 300;
+  }
+
+  .renderer-drop-card {
+    align-items: center;
+    background: var(--workbench-surface);
+    border: 2px dashed var(--workbench-accent);
+    border-radius: 0px;
+    box-shadow: var(--workbench-shadow-dialog);
+    color: var(--workbench-accent);
+    display: flex;
+    flex-direction: column;
+    gap: var(--workbench-space-xs);
+    max-width: 420px;
+    padding: 28px 36px;
+    text-align: center;
+  }
+
+  .renderer-drop-overlay--invalid .renderer-drop-card {
+    border-color: var(--workbench-error);
+    color: var(--workbench-error);
+  }
+
+  .renderer-drop-title {
+    color: var(--workbench-text);
+    font-size: var(--workbench-font-heading);
+    font-weight: 600;
+    margin: 0;
+  }
+
+  .renderer-drop-subtitle {
+    color: var(--workbench-text-muted);
+    font-size: var(--workbench-font-content);
+    margin: 0;
+  }
 }
