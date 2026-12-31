@@ -33,3 +33,11 @@
 - **前端与文档检查**：`pnpm run format:check`、`pnpm run lint`、`pnpm run typecheck`、`pnpm run test:visualize`（37/37）、`pnpm run test:desktop`（42/42）、`pnpm run build:tauri:renderer`、`pnpm run test:markdown:links`（1/1）全部通过。
 - **Rust 工作区检查**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（184 passed，0 failed，4 env-gated ignored）全部通过。
 - **视觉与打包验收**：在 `1280 × 720` 浅色/深色工作台下通过 Playwright 实机截图复核四张图完整画面、原位编辑态（6 项 / 5 项）、预览参数检查器、退化分布、重尾截断与 4 张真实 `3840 × 2160` PNG；`pnpm run package:tauri:win`、`pnpm run test:package:tauri:win` 与 `pnpm run test:installed:ui` 全部通过（覆盖全新 NSIS 安装、内置字体就绪、DisplayConfig v3 原位编辑保存、静态 `summary` 仅 PNG 4K 导出以及动态 `cdf` 真实 4K 60 FPS H.264 MP4 + PNG 导出与 `ffprobe` 校验）。
+
+## 后续迭代记录（发布前补充）
+
+在首轮归档（`765b630`）之后、合并发布 `0.6.0` 之前，本分支继续完成了画布双主题、PMF 精确离散度与视觉体系重构：
+
+- **DisplayConfig v3 纳入独立画布主题与默认拾取目录（`dab4e81` / `d9b8a87`）**：趁 `v3` 尚未正式发布，将顶层 `theme: "dark" | "light"` 直接并入 `v3` 必填契约（避免后续再升 `v4`）。无 sidecar 时默认继承打开结果时的工作台明暗解析值，保存后随 sidecar 独立持久化且不再受工作台主题切换影响；同时让 GSR 文件选择器默认定位于当前结果目录或 `<data_root>/results` 并绑定父窗口。
+- **PMF 精确总体标准差与大整数数值稳定（`78f3c2e`）**：为 PMF 补充基于完整未截断离散分布的总体标准差（`STD`）与变异系数（`CV`），以首个正权重观测点为锚点做平移不变 `BigInt` 中心矩累加（超安全整数大样本回退偏移浮点并按比值归一化），规避 `u64::MAX` 跨度下的灾难性抵消与溢出。
+- **3D 语义建筑雕塑与工作台冷石板视觉统一（`78f3c2e` 及后续提交）**：画布指标卡装饰由首版通用 3D 切面八面体晶体进一步演进为 9 种与统计语义一一对应的 2:1 等轴建筑雕塑（`motif_3d.ts`，第 `30–48` 帧液压抬升入场、全平涂零渐变防 H.264 色带）；工作台同步统一冷石板中性色与表面深度极性（内凹槽道 / 抬升面板），并修正紧凑缩放下原位编辑浮层防重叠与模拟轨道八面体投影光照。

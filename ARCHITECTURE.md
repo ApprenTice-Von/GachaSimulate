@@ -22,7 +22,7 @@ Analysis + DisplayConfig v3 -> CurveViewModel (BigInt) -> Shared Canvas 2D Scene
 - `crates/gachasimulate-host/`：独立 `gachasimulate-worker` 子进程宿主、`SimulationHost`（O(1) 临时 GSR 头尾复核与启动时陈旧临时文件清理）、`ResultSessionHost`（默认 GSR 选择目录解析、两阶段会话确认与原子 sidecar 读写）以及 `ExportHost`（合并后的 `select_export_destination` 握手、FFmpeg `rawvideo` 编码、`.partial` 写后直接原子替换提交与尽力临时文件清理）。
 - `src-tauri/`：最小权限 Tauri v2 壳（26 个 `AppManifest` ACL 命令、严格无 `'unsafe-eval'` CSP、WebView2 `SharedFrameBuffers` 4K RGBA 零拷贝传输、原生对话框与有限超时非阻塞关闭流程）。
 - `src/shared/`：TypeScript 桌面契约、导出契约、展示字段辅助（`result_editor.ts`）与用户输入边界校验器（与 Rust fixture 保持对齐；内部可信 IPC 响应与事件不做逐字段运行时重验）。
-- `src/visualize/`：平台无关的 `Analysis` / `DisplayConfig v3` 校验、单遍 `BigInt` 曲线与分布派生模型（`data/curve_model.ts`、`distribution.ts`、`pmf.ts`、`hazard.ts`）、共享动画时间轴（`animation/`）与共享双主题 Canvas 2D 场景（`canvas/`，含 `geometry_3d.ts`、`summary_chart.ts`、`cdf_chart.ts`、`pmf_chart.ts`、`hazard_chart.ts`、`derivation_cache.ts` 及 `0.5px` 像素列高基数 CDF 折线抽稀）。
+- `src/visualize/`：平台无关的 `Analysis` / `DisplayConfig v3` 校验、单遍 `BigInt` 曲线与分布派生模型（`data/curve_model.ts`、`distribution.ts`、`pmf.ts`、`hazard.ts`）、共享动画时间轴（`animation/`）与共享双主题 Canvas 2D 场景（`canvas/`，含 `geometry_3d.ts`、`motif_3d.ts`、`summary_chart.ts`、`cdf_chart.ts`、`pmf_chart.ts`、`hazard_chart.ts`、`derivation_cache.ts` 及 `0.5px` 像素列高基数 CDF 折线抽稀）。
 - `src/renderer/`：React 工作台与 Tauri 客户端适配。`pages/` 承载模拟、配置仓库、结果可视化（含完整画面与图表预览视图）和设置页；`tauri_result_session_controller.ts` 管理两阶段结果会话、统一 `DisplayConfig v3` 草稿队列与非持久化当前图表状态；`TauriExportWorkflow` 与 `TauriExportRunner` 在应用顶层持有独立于页面挂载状态的离屏 Canvas 导出帧泵与 WebView2 共享缓冲区注册表。
 - 正式配置由 `GachaSimulate-Configs` 维护，不纳入主仓库运行时目录。
 
@@ -60,7 +60,7 @@ DisplayConfig v3 (外部加载/保存边界执行 validate_display_config) -----
 
 - `apply_curve_display` 分离编辑态实时预览与保存持久化校验：编辑态与预览调参实时预览直接信任内部草稿结构（允许 `result_item_name` 暂为空字符串），仅在外部加载与保存提交边界执行完整的 `validate_display_config` 校验。
 - `src/visualize/data/{distribution.ts, pmf.ts, hazard.ts}` 直接由 `PreparedCurveData` / `CurveViewModel` 单遍派生精确整数频次、`x_range` 截断范围、PMF 离散/等宽直方图与完整未截断分布精确离散度（`std_dev` / `cv`）以及 Hazard 条件达成率与 Wilson 95% 置信区间；`src/visualize/canvas/derivation_cache.ts` 按 `chart_points` 引用通过 `WeakMap` 缓存派生结果，避免动画逐帧重复建模。
-- `src/visualize/canvas/` 维护一套支持浅色/深色双主题（`DisplayConfig.theme`）、固定 `3840 × 2160` 完整场景与 `2800 × 1400` 独立图表预览设计坐标的 Canvas 2D 渲染器，所有 2.5D 卡片、内凹槽道与纯 Canvas 2D 3D 切面晶体（`geometry_3d.ts`）均采用平涂纯色/低透明填充（零渐变、零高斯模糊阴影），等待随包 `SourceHanSansSC` 与 `JetBrains Mono` 字体就绪后再测量字宽、省略号和标记标签边界。
+- `src/visualize/canvas/` 维护一套支持浅色/深色双主题（`DisplayConfig.theme`）、固定 `3840 × 2160` 完整场景与 `2800 × 1400` 独立图表预览设计坐标的 Canvas 2D 渲染器，所有 2.5D 卡片、内凹槽道（`geometry_3d.ts`）与 2:1 等轴 3D 语义雕塑（`motif_3d.ts`）均采用平涂纯色/低透明填充（零渐变、零高斯模糊阴影），等待随包 `SourceHanSansSC` 与 `JetBrains Mono` 字体就绪后再测量字宽、省略号和标记标签边界。
 - 高基数 CDF 阶梯折线在绘制阶段按 `0.5px` 像素列抽稀（合并同列连续单调阶梯点、保留进出 `y` 与起止锚点），同时保持 `P50 / P95` 分位揭示帧基于可视区间内的原始精确 `ExactCDFPoint` 计算。
 - 编辑模式停在动画终态，画布隐藏可编辑文本并按当前图表输出设计坐标下的 `EditableFieldRectMap`（`summary` / `cdf` / `pmf` 包含 6 项，`hazard` 省略 `result_item_unit` 包含 5 项，底部说明映射至 `charts.<id>.note`），由 React 在对应缩放位置叠加原生单行 `<input>` 负责中文输入法与焦点管理，持久化由顶栏显式保存（`Ctrl+S`）、完成编辑或导出前保存队列触发。
 - `summary` 为纯静态场景（`is_static_chart`），忽略 `elapsed_ms` 且仅支持单帧 4K PNG 导出。动态分析图（`cdf` / `pmf` / `hazard`）由 `resolve_export_frame_state` 统一驱动 `0–59` 整数帧语义，动画在第 `57` 帧（`ANIMATION_COMPLETION_FRAME`）到达终态，第 `57–59` 帧保持完全一致的终态画面；单格式 PNG 仅绘制第 57 帧，双格式导出复用同一次第 57 帧绘制同时输出 PNG 与视频帧。
