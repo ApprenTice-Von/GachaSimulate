@@ -25,6 +25,7 @@ import {
 import { Button } from "../components/Button";
 import { CanvasChartPreview } from "../components/CanvasChartPreview";
 import { GroupedInteger } from "../components/GroupedInteger";
+import { WorkbenchIcon } from "../components/WorkbenchIcon";
 
 const QUANTILE_ROWS: readonly StatisticKey[] = [
   "MIN",
@@ -439,7 +440,11 @@ export function TauriChartPreviewPage({
                   aria-current={chart_type === "summary" ? "true" : undefined}
                   onClick={() => on_chart_type_change?.("summary")}
                 >
-                  <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <WorkbenchIcon
+                    icon={LayoutGrid}
+                    size={15}
+                    aria-hidden="true"
+                  />
                   <span className="inspector-chart-name">核心指标总览</span>
                 </button>
               </div>
@@ -455,7 +460,11 @@ export function TauriChartPreviewPage({
                   aria-current={chart_type === "cdf" ? "true" : undefined}
                   onClick={() => on_chart_type_change?.("cdf")}
                 >
-                  <TrendingUp size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <WorkbenchIcon
+                    icon={TrendingUp}
+                    size={15}
+                    aria-hidden="true"
+                  />
                   <span className="inspector-chart-name">累计分布 CDF</span>
                 </button>
                 <button
@@ -465,7 +474,11 @@ export function TauriChartPreviewPage({
                   aria-current={chart_type === "pmf" ? "true" : undefined}
                   onClick={() => on_chart_type_change?.("pmf")}
                 >
-                  <BarChart2 size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <WorkbenchIcon
+                    icon={BarChart2}
+                    size={15}
+                    aria-hidden="true"
+                  />
                   <span className="inspector-chart-name">概率分布 PMF</span>
                 </button>
                 <button
@@ -475,7 +488,7 @@ export function TauriChartPreviewPage({
                   aria-current={chart_type === "hazard" ? "true" : undefined}
                   onClick={() => on_chart_type_change?.("hazard")}
                 >
-                  <Activity size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <WorkbenchIcon icon={Activity} size={15} aria-hidden="true" />
                   <span className="inspector-chart-name">
                     条件达成率 Hazard
                   </span>
@@ -659,12 +672,12 @@ export function TauriChartPreviewPage({
             >
               {copied ? (
                 <>
-                  <Check size={13} aria-hidden="true" />
+                  <WorkbenchIcon icon={Check} size={13} aria-hidden="true" />
                   <span>已复制</span>
                 </>
               ) : (
                 <>
-                  <Copy size={13} aria-hidden="true" />
+                  <WorkbenchIcon icon={Copy} size={13} aria-hidden="true" />
                   <span>复制读数</span>
                 </>
               )}

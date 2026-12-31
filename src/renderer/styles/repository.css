@@ -15,6 +15,7 @@
     background: var(--workbench-surface);
     border: 1px solid var(--workbench-border);
     border-radius: var(--workbench-radius-panel);
+    box-shadow: var(--workbench-panel-shadow);
     display: flex;
     flex-shrink: 0;
     gap: 10px;
@@ -32,9 +33,9 @@
   .repository-filter-chip {
     align-items: center;
     appearance: none;
-    background: var(--workbench-surface-muted);
+    background: var(--workbench-surface-recessed);
     border: 1px solid var(--workbench-border);
-    border-radius: var(--workbench-radius-badge, 0px);
+    border-radius: var(--workbench-radius-badge);
     color: var(--workbench-text-muted);
     cursor: pointer;
     display: inline-flex;
@@ -60,7 +61,7 @@
     background: var(--workbench-selected-bg);
     border-color: var(--workbench-selected-border);
     color: var(--workbench-selected-text);
-    font-weight: 500;
+    font-weight: 600;
   }
 
   .repository-filter-chip:focus-visible {
@@ -96,9 +97,9 @@
 
   .repository-local-count {
     align-items: center;
-    background: var(--workbench-surface-muted);
+    background: var(--workbench-surface-recessed);
     border: 1px solid var(--workbench-border);
-    border-radius: var(--workbench-radius-badge, 0px);
+    border-radius: var(--workbench-radius-badge);
     color: var(--workbench-text-muted);
     display: inline-flex;
     flex-shrink: 0;
@@ -161,9 +162,12 @@
   .repository-card,
   .local-config-card {
     --workbench-card-status: var(--workbench-text-faint);
+    --workbench-card-status-bg: var(--workbench-surface-recessed);
+    --workbench-card-status-border: var(--workbench-border);
     background: var(--workbench-surface);
     border: 1px solid var(--workbench-border);
-    border-radius: var(--workbench-radius-card, 0px);
+    border-radius: var(--workbench-radius-card);
+    box-shadow: var(--workbench-panel-shadow);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -180,19 +184,27 @@
   }
 
   .repository-card[data-status="available"] {
-    --workbench-card-status: var(--workbench-primary);
+    --workbench-card-status: var(--workbench-info);
+    --workbench-card-status-bg: var(--workbench-info-surface);
+    --workbench-card-status-border: var(--workbench-info-border);
   }
 
   .repository-card[data-status="installed"] {
     --workbench-card-status: var(--workbench-success);
+    --workbench-card-status-bg: var(--workbench-success-surface);
+    --workbench-card-status-border: var(--workbench-success-border);
   }
 
   .repository-card[data-status="update_available"] {
     --workbench-card-status: var(--workbench-warning);
+    --workbench-card-status-bg: var(--workbench-warning-surface);
+    --workbench-card-status-border: var(--workbench-warning-border);
   }
 
   .repository-card[data-status="removed"] {
     --workbench-card-status: var(--workbench-danger);
+    --workbench-card-status-bg: var(--workbench-danger-surface);
+    --workbench-card-status-border: var(--workbench-danger-border);
   }
 
   .repository-card-body,
@@ -228,8 +240,9 @@
   }
 
   .repository-card-badge {
-    border: 1px solid var(--workbench-card-status);
-    border-radius: var(--workbench-radius-badge, 0px);
+    background: var(--workbench-card-status-bg);
+    border: 1px solid var(--workbench-card-status-border);
+    border-radius: var(--workbench-radius-badge);
     color: var(--workbench-card-status);
     flex-shrink: 0;
     font-size: 11px;
@@ -240,8 +253,9 @@
   }
 
   .local-config-badge {
-    border: 1px solid var(--workbench-border-strong);
-    border-radius: var(--workbench-radius-badge, 0px);
+    background: var(--workbench-surface-recessed);
+    border: 1px solid var(--workbench-border);
+    border-radius: var(--workbench-radius-badge);
     color: var(--workbench-text-muted);
     flex-shrink: 0;
     font-size: 11px;
@@ -294,13 +308,19 @@
   }
 
   .repository-action--install {
+    background: var(--workbench-surface-raised);
     border-color: var(--workbench-selected-border);
-    color: var(--workbench-primary);
+    color: var(--workbench-selected-text);
   }
 
   .repository-action--install:hover:not(:disabled) {
     background: var(--workbench-selected-bg);
-    border-color: var(--workbench-primary);
+    border-color: var(--workbench-accent);
+    color: var(--workbench-selected-text);
+  }
+
+  .repository-action--uninstall {
+    border-color: var(--workbench-border-subtle);
   }
 
   .repository-action--uninstall:hover:not(:disabled) {

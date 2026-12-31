@@ -158,7 +158,7 @@ export function TauriExportWorkflow({
           <div
             aria-labelledby="export-dialog-title"
             aria-modal="true"
-            className="export-dialog"
+            className="export-dialog workbench-scroll-region"
             ref={dialog_ref}
             role="dialog"
           >

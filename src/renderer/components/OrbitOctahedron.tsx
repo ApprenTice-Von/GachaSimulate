@@ -39,7 +39,7 @@ function project([x, y, z]: Vector3, angle: number): Vector3 {
   const depth = -Math.sin(yaw) * rx + Math.cos(yaw) * rz;
   return [
     Math.cos(yaw) * rx + Math.sin(yaw) * rz,
-    -Math.cos(elevation) * ry - Math.sin(elevation) * depth,
+    -Math.cos(elevation) * ry + Math.sin(elevation) * depth,
     Math.sin(elevation) * ry + Math.cos(elevation) * depth,
   ];
 }
@@ -91,15 +91,21 @@ export function OrbitOctahedron({
             Math.sqrt(3),
         );
         if (normal[2] <= 0) return null;
-        const light = Math.max(
-          0,
-          (-0.45 * normal[0] - 0.65 * normal[1] + 0.61 * normal[2]) /
-            Math.hypot(0.45, 0.65, 0.61),
+        const light = Math.min(
+          1,
+          Math.max(
+            0.18,
+            (-0.45 * normal[0] - 0.65 * normal[1] + 0.61 * normal[2]) /
+              Math.hypot(0.45, 0.65, 0.61),
+          ),
         );
         const dark = light < 0.5;
         const shade = dark ? "gold-shadow" : "gold";
         const lit = dark ? "gold" : "gold-highlight";
-        const weight = (dark ? light : light - 0.5) * 200;
+        const weight = Math.min(
+          100,
+          Math.max(0, (dark ? light : light - 0.5) * 200),
+        );
         return (
           <polygon
             key={index}
@@ -109,7 +115,7 @@ export function OrbitOctahedron({
                   `${(x * RADIUS).toFixed(3)},${(y * RADIUS).toFixed(3)}`,
               )
               .join(" ")}
-            fill={`color-mix(in srgb, var(--workbench-card-${shade}), var(--workbench-card-${lit}) ${weight}%)`}
+            fill={`color-mix(in srgb, var(--workbench-card-${shade}), var(--workbench-card-${lit}) ${weight.toFixed(1)}%)`}
           />
         );
       })}

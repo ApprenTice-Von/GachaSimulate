@@ -41,9 +41,9 @@
   }
 
   .viz-chart-switcher-sep {
-    background: var(--workbench-border);
+    background: var(--workbench-border-subtle);
     flex-shrink: 0;
-    height: 14px;
+    height: 12px;
     width: 1px;
   }
 
@@ -53,23 +53,23 @@
   }
 
   .viz-toolbar-icon {
-    color: var(--workbench-primary);
+    color: var(--workbench-accent);
     flex-shrink: 0;
   }
 
   .viz-toolbar-title {
     color: var(--workbench-text);
     font-size: var(--workbench-font-body);
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1.2;
     margin: 0;
     white-space: nowrap;
   }
 
   .viz-toolbar-divider {
-    background: var(--workbench-border);
+    background: var(--workbench-border-subtle);
     flex-shrink: 0;
-    height: 18px;
+    height: 16px;
     width: 1px;
   }
 
@@ -139,7 +139,7 @@
   /* Edit mode status chip with 6x6px rectilinear square indicator */
   .viz-edit-status {
     align-items: center;
-    background: var(--workbench-surface-muted);
+    background: var(--workbench-surface-recessed);
     border: 1px solid var(--workbench-border);
     border-radius: 0;
     color: var(--workbench-text-muted);
@@ -152,12 +152,9 @@
   }
 
   .viz-edit-status--warning {
-    background: var(
-      --workbench-warning-surface,
-      var(--workbench-surface-muted)
-    );
-    border-color: var(--workbench-warning);
-    color: var(--workbench-text);
+    background: var(--workbench-warning-surface);
+    border-color: var(--workbench-warning-border);
+    color: var(--workbench-warning);
   }
 
   .viz-edit-status--danger {
@@ -294,12 +291,23 @@
   }
 
   .inspector-heading {
+    align-items: center;
     color: var(--workbench-text-faint);
+    display: inline-flex;
     font-size: var(--workbench-font-meta);
-    font-weight: 500;
-    letter-spacing: 0.06em;
+    font-weight: 600;
+    gap: 6px;
+    letter-spacing: 0.05em;
     line-height: 1.3;
     margin: 0 0 10px;
+  }
+
+  .inspector-heading::before {
+    background: var(--workbench-section-tick);
+    content: "";
+    flex-shrink: 0;
+    height: 11px;
+    width: 2px;
   }
 
   .inspector-copy-button {
@@ -346,6 +354,9 @@
     gap: 8px;
     padding: 7px 10px;
     text-align: left;
+    transition:
+      background-color 0.12s ease,
+      color 0.12s ease;
     width: 100%;
   }
 
@@ -361,7 +372,8 @@
 
   .inspector-chart-item--active {
     background: var(--workbench-selected-bg);
-    box-shadow: inset 2px 0 0 var(--workbench-primary);
+    box-shadow: inset var(--workbench-selection-stripe) 0 0
+      var(--workbench-accent);
     color: var(--workbench-selected-text);
     font-weight: 600;
   }
@@ -422,7 +434,7 @@
   }
 
   .inspector-param-toggle input {
-    accent-color: var(--workbench-primary);
+    accent-color: var(--workbench-accent);
     flex-shrink: 0;
     height: 14px;
     margin: 0;
@@ -454,9 +466,9 @@
   }
 
   .inspector-context-stats > div {
-    border-left: 2px solid var(--workbench-border);
+    border-left: 2px solid var(--workbench-border-strong);
     min-width: 0;
-    padding-left: 8px;
+    padding-left: 9px;
   }
 
   .inspector-context-stats dt {
@@ -584,13 +596,13 @@
   }
 
   .inspector-summary > div {
-    border-left: 2px solid var(--workbench-border);
+    border-left: 2px solid var(--workbench-border-strong);
     min-width: 0;
     padding-left: 10px;
   }
 
   .inspector-summary > div:first-child {
-    border-left-color: var(--workbench-primary);
+    border-left-color: var(--workbench-accent);
   }
 
   .inspector-summary dt {
