@@ -60,7 +60,7 @@ DisplayConfig v3 (外部加载/保存边界执行 validate_display_config) -----
 
 - `apply_curve_display` 分离编辑态实时预览与保存持久化校验：编辑态与预览调参实时预览直接信任内部草稿结构（允许 `result_item_name` 暂为空字符串），仅在外部加载与保存提交边界执行完整的 `validate_display_config` 校验。
 - `src/visualize/data/{distribution.ts, pmf.ts, hazard.ts}` 直接由 `PreparedCurveData` / `CurveViewModel` 单遍派生精确整数频次、`x_range` 截断范围、PMF 离散/等宽直方图与完整未截断分布精确离散度（`std_dev` / `cv`）以及 Hazard 条件达成率与 Wilson 95% 置信区间；`src/visualize/canvas/derivation_cache.ts` 按 `chart_points` 引用通过 `WeakMap` 缓存派生结果，避免动画逐帧重复建模。
-- `src/visualize/canvas/` 维护一套支持浅色/深色双主题（`DisplayConfig.theme`）、固定 `3840 × 2160` 完整场景与 `2800 × 1400` 独立图表预览设计坐标的 Canvas 2D 渲染器，所有 2.5D 卡片、内凹槽道（`geometry_3d.ts`）与 2:1 等轴 3D 语义雕塑（`motif_3d.ts`）均采用平涂纯色/低透明填充（零渐变、零高斯模糊阴影），等待随包 `SourceHanSansSC` 与 `JetBrains Mono` 字体就绪后再测量字宽、省略号和标记标签边界。
+- `src/visualize/canvas/` 维护一套支持浅色/深色双主题（`DisplayConfig.theme`）、固定 `3840 × 2160` 完整场景与 `2800 × 1400` 独立图表预览设计坐标的 Canvas 2D 渲染器，所有 2.5D 卡片、内凹槽道（`geometry_3d.ts`）与 2:1 等轴 3D 语义雕塑（`motif_3d.ts`）均采用平涂纯色/低透明填充（零渐变、零高斯模糊阴影），等待随包 `IBM Plex Sans SC` 与 `JetBrains Mono` 字体就绪后再测量字宽、省略号和标记标签边界。
 - 高基数 CDF 阶梯折线在绘制阶段按 `0.5px` 像素列抽稀（合并同列连续单调阶梯点、保留进出 `y` 与起止锚点），同时保持 `P50 / P95` 分位揭示帧基于可视区间内的原始精确 `ExactCDFPoint` 计算。
 - 编辑模式停在动画终态，画布隐藏可编辑文本并按当前图表输出设计坐标下的 `EditableFieldRectMap`（`summary` / `cdf` / `pmf` 包含 6 项，`hazard` 省略 `result_item_unit` 包含 5 项，底部说明映射至 `charts.<id>.note`），由 React 在对应缩放位置叠加原生单行 `<input>` 负责中文输入法与焦点管理，持久化由顶栏显式保存（`Ctrl+S`）、完成编辑或导出前保存队列触发。
 - `summary` 为纯静态场景（`is_static_chart`），忽略 `elapsed_ms` 且仅支持单帧 4K PNG 导出。动态分析图（`cdf` / `pmf` / `hazard`）由 `resolve_export_frame_state` 统一驱动 `0–59` 整数帧语义，动画在第 `57` 帧（`ANIMATION_COMPLETION_FRAME`）到达终态，第 `57–59` 帧保持完全一致的终态画面；单格式 PNG 仅绘制第 57 帧，双格式导出复用同一次第 57 帧绘制同时输出 PNG 与视频帧。

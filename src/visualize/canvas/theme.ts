@@ -711,8 +711,8 @@ export const VISUALIZE_FONT_SIZES = {
 } as const;
 
 export const VISUALIZE_FONT_FAMILIES = {
-  ui: 'SourceHanSansSC, "Segoe UI", sans-serif',
-  mono: '"JetBrains Mono", SourceHanSansSC, monospace',
+  ui: '"IBM Plex Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif',
+  mono: '"JetBrains Mono", "IBM Plex Sans SC", "Microsoft YaHei", monospace',
 } as const;
 
 export interface CanvasMarkerVisual {
@@ -770,15 +770,15 @@ export function make_font(
 }
 
 const REQUIRED_FONT_SPECS = [
-  "400 36px SourceHanSansSC",
-  "500 46px SourceHanSansSC",
-  "700 84px SourceHanSansSC",
+  '400 36px "IBM Plex Sans SC"',
+  '500 46px "IBM Plex Sans SC"',
+  '600 84px "IBM Plex Sans SC"',
   '400 36px "JetBrains Mono"',
   '600 120px "JetBrains Mono"',
 ] as const;
 
 /**
- * Ensures bundled SourceHanSansSC and JetBrains Mono faces are loaded before
+ * Ensures bundled IBM Plex Sans SC and JetBrains Mono faces are loaded before
  * measuring text widths, marker bounds, or rendering export frames.
  */
 export async function wait_for_canvas_fonts(): Promise<void> {

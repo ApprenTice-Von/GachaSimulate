@@ -119,7 +119,7 @@ function draw_top_bar(
     ctx.globalAlpha *= title_prog.opacity;
     ctx.translate(title_prog.translate_x, 0);
 
-    ctx.font = make_font(700, 84, "ui");
+    ctx.font = make_font(600, 84, "ui");
     ctx.fillStyle = T.text_primary;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";

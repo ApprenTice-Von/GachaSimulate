@@ -519,7 +519,7 @@ async function main() {
       ].sort();
       assert.ok(
         loadedFamilies.includes("JetBrains Mono") &&
-          loadedFamilies.includes("SourceHanSansSC"),
+          loadedFamilies.includes("IBM Plex Sans SC"),
         `Expected bundled fonts loaded, got: ${JSON.stringify(fontsLoaded)}`,
       );
 

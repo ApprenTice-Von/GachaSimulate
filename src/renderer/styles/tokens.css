@@ -158,8 +158,10 @@
 }
 
 .workbench-host {
-  --workbench-font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
-  --workbench-font-mono: "JetBrains Mono", SourceHanSansSC, monospace;
+  --workbench-font-ui:
+    "IBM Plex Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --workbench-font-mono:
+    "JetBrains Mono", "IBM Plex Sans SC", "Microsoft YaHei UI", monospace;
 
   /* Rectilinear card shape discipline. */
   --workbench-radius-panel: 0px;

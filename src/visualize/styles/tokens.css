@@ -27,7 +27,7 @@
   --viz-save-error-btn-border: #4c5b7a;
   --viz-save-error-btn-text: #f2f5fb;
 
-  --font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
+  --font-ui: "IBM Plex Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   /* Fixed 3840 x 2160 design-canvas font scale; decoupled from Workbench desktop tokens. */
   --visualize-font-body: 42px;
 }

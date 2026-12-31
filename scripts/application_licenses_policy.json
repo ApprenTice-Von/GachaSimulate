@@ -64,8 +64,8 @@
     { "source": "LICENSE.txt", "output": "LICENSE.txt" },
     { "source": "THIRD_PARTY_NOTICES.md", "output": "THIRD_PARTY_NOTICES.md" },
     {
-      "source": "third_party/licenses/SourceHanSansSC-OFL-1.1.txt",
-      "output": "SourceHanSansSC-OFL-1.1.txt"
+      "source": "third_party/licenses/IBMPlexSansSC-OFL-1.1.txt",
+      "output": "IBMPlexSansSC-OFL-1.1.txt"
     }
   ]
 }
