@@ -19,7 +19,6 @@ import {
 } from "./common";
 import { get_cached_hazard_model } from "./derivation_cache";
 import {
-  compute_crystal_yaw,
   draw_hero_callout,
   draw_raised_metric_tile,
   draw_recessed_well,
@@ -31,6 +30,7 @@ import {
   type ChartPlotBox,
   type Rect,
 } from "./layout";
+import { compute_motif_reveal } from "./motif_3d";
 import { fit_text_ellipsis, measure_grouped_interval_width } from "./text";
 import {
   get_visualize_palette,
@@ -143,28 +143,48 @@ function draw_degenerate_hazard_body(
   );
 
   const box_w = Math.min(plot.well_width - 140, 1460);
-  const box_h = 240;
+  const box_h = 264;
   const box_x = plot.well_x + (plot.well_width - box_w) / 2;
   const box_y = plot.well_y + (plot.well_height - box_h) / 2;
+  const cx = box_x + box_w / 2;
 
   draw_slab_panel(ctx, palette, box_x, box_y, box_w, box_h, {
     bottom_thick: 6,
     right_thick: 3,
   });
 
-  ctx.font = make_font(500, 46, "ui");
+  // Neutral machined top cap bar
+  ctx.fillStyle = T.section_bar;
+  ctx.fillRect(box_x, box_y, box_w, 4);
+  ctx.fillStyle = T.corner;
+  ctx.fillRect(box_x, box_y, box_w, 1.5);
+
+  // Subtle geometric hollow diamond datum glyph
+  const dy = box_y + 52;
+  const dr = 11;
+  ctx.strokeStyle = T.corner;
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(cx, dy - dr);
+  ctx.lineTo(cx + dr, dy);
+  ctx.lineTo(cx, dy + dr);
+  ctx.lineTo(cx - dr, dy);
+  ctx.closePath();
+  ctx.stroke();
+
+  ctx.font = make_font(500, 44, "ui");
   ctx.fillStyle = T.text_primary;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("条件达成率不适用", box_x + box_w / 2, box_y + box_h * 0.36);
+  ctx.fillText("条件达成率不适用", cx, box_y + 118);
 
-  ctx.font = make_font(400, 34, "ui");
+  ctx.fillStyle = T.hairline;
+  ctx.fillRect(cx - 120, box_y + 156, 240, 1.5);
+
+  ctx.font = make_font(400, 32, "ui");
   ctx.fillStyle = T.text_secondary;
-  ctx.fillText(
-    fit_text_ellipsis(ctx, reason, box_w - 80),
-    box_x + box_w / 2,
-    box_y + box_h * 0.68,
-  );
+  ctx.fillText(fit_text_ellipsis(ctx, reason, box_w - 96), cx, box_y + 204);
 
   ctx.restore();
 }
@@ -186,7 +206,7 @@ function draw_hazard_peak_hero_callout(
   pk_y: number,
   plot: ChartPlotBox,
   opacity: number,
-  crystal_yaw: number,
+  motif_reveal: number,
   avoid_rect: Rect | null,
 ): void {
   if (opacity <= 0) return;
@@ -199,35 +219,25 @@ function draw_hazard_peak_hero_callout(
   ctx.save();
   ctx.globalAlpha *= opacity;
 
-  // Gold peak dot with recessed halo ring
-  ctx.beginPath();
-  ctx.arc(pk_x, pk_y, 16, 0, Math.PI * 2);
-  ctx.fillStyle = T.marker_halo;
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(pk_x, pk_y, 10, 0, Math.PI * 2);
-  ctx.fillStyle = R.gold.main;
-  ctx.fill();
-
-  // Compute callout width cleanly (strictly NO unit on Hazard!)
-  ctx.font = make_font(600, 32, "mono");
+  // Tailored compact width calculation (strictly NO unit on Hazard!)
+  ctx.font = make_font(600, 30, "mono");
   const key_w = ctx.measureText("PEAK").width;
   ctx.font = make_font(600, 44, "mono");
   const val_w = ctx.measureText(rate_str).width;
-  ctx.font = make_font(400, 28, "ui");
+  ctx.font = make_font(400, 27, "ui");
   const sub_l_w = ctx.measureText(sub_label).width;
-  ctx.font = make_font(600, 32, "mono");
+  ctx.font = make_font(600, 30, "mono");
   const sub_v_w = measure_grouped_interval_width(
     ctx,
     peak.bin_start,
     peak.bin_end,
-    32,
+    30,
   );
 
   const desired_w = Math.max(
-    474,
-    78 + key_w + 16 + val_w + 34,
-    78 + sub_l_w + 12 + sub_v_w + 34,
+    344,
+    78 + key_w + 14 + val_w + 30,
+    78 + sub_l_w + 12 + sub_v_w + 30,
   );
   const max_w = Math.max(320, Math.min(960, Math.floor(plot.width * 0.56)));
   const call_w = clamp(desired_w, 320, max_w);
@@ -238,9 +248,9 @@ function draw_hazard_peak_hero_callout(
   const space_right = plot.right - pk_x;
   let call_x: number;
   if (space_left >= call_w + 88) {
-    call_x = clamp(pk_x - call_w - 90, plot.left + 20, pk_x - call_w - 56);
+    call_x = clamp(pk_x - call_w - 110, plot.left + 20, pk_x - call_w - 60);
   } else if (space_right >= call_w + 88) {
-    call_x = clamp(pk_x + 90, pk_x + 56, plot.right - 20 - call_w);
+    call_x = clamp(pk_x + 110, pk_x + 60, plot.right - 20 - call_w);
   } else {
     call_x = clamp(pk_x - call_w / 2, plot.left + 20, plot.right - 20 - call_w);
   }
@@ -267,23 +277,54 @@ function draw_hazard_peak_hero_callout(
     }
   }
 
-  // Crisp gold leader line from callout edge to peak dot
+  // Unified crisp horizontal-elbow leader line matching PMF MODE callout
+  const call_mid_y = call_y + Math.round(call_h * 0.36);
   ctx.strokeStyle = R.gold.main;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.5;
   ctx.setLineDash([]);
+  let exit_x: number;
+  let exit_y: number;
   ctx.beginPath();
   if (call_x + call_w <= pk_x - 20) {
-    ctx.moveTo(call_x + call_w, call_y + 42);
-    ctx.lineTo(pk_x - 20, pk_y);
+    exit_x = call_x + call_w;
+    exit_y = call_mid_y;
+    const elbow_x = Math.max(exit_x + 18, pk_x - 42);
+    ctx.moveTo(exit_x, exit_y);
+    ctx.lineTo(elbow_x, exit_y);
+    ctx.lineTo(pk_x - 16, pk_y);
   } else if (call_x >= pk_x + 20) {
-    ctx.moveTo(call_x, call_y + 42);
-    ctx.lineTo(pk_x + 20, pk_y);
+    exit_x = call_x;
+    exit_y = call_mid_y;
+    const elbow_x = Math.min(exit_x - 18, pk_x + 42);
+    ctx.moveTo(exit_x, exit_y);
+    ctx.lineTo(elbow_x, exit_y);
+    ctx.lineTo(pk_x + 16, pk_y);
   } else {
-    const anchor_y = call_y + call_h < pk_y ? call_y + call_h : call_y;
-    ctx.moveTo(pk_x, anchor_y);
+    exit_x = pk_x;
+    exit_y = call_y + call_h < pk_y ? call_y + call_h : call_y;
+    ctx.moveTo(exit_x, exit_y);
     ctx.lineTo(pk_x, pk_y);
   }
   ctx.stroke();
+
+  // Concentric gold target glyph at peak vertex
+  ctx.beginPath();
+  ctx.arc(pk_x, pk_y, 17, 0, Math.PI * 2);
+  ctx.fillStyle = T.marker_halo;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(pk_x, pk_y, 13.5, 0, Math.PI * 2);
+  ctx.strokeStyle = R.gold.main;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(pk_x, pk_y, 9, 0, Math.PI * 2);
+  ctx.fillStyle = R.gold.main;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(pk_x, pk_y, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = R.gold.facets.edge;
+  ctx.fill();
 
   draw_hero_callout(ctx, palette, call_x, call_y, call_w, call_h, R.gold, {
     title_top: "PEAK",
@@ -291,17 +332,22 @@ function draw_hazard_peak_hero_callout(
     unit_top: "",
     sub_label,
     sub_value: { kind: "interval", start: peak.bin_start, end: peak.bin_end },
-    crystal_yaw,
+    motif_kind: "peak",
+    motif_rarity: "gold",
+    motif_reveal,
   });
+
+  ctx.fillStyle = R.gold.main;
+  ctx.fillRect(exit_x - 2.5, exit_y - 2.5, 5, 5);
 
   ctx.restore();
 }
 
 /**
- * Draws the v3 discrete Hazard Rate chart with a SINGLE plot area (no inset
- * zoom box), recessed well, Wilson 95% CI band (strictly frames 48–54),
- * optional dashed low-sample tail (strictly frames 48–54), and chamfered Gold
- * Hero Peak callout. Uses flat solid/alpha fills only (zero gradients).
+ * Draws the discrete Hazard Rate chart with a SINGLE plot area (no inset zoom
+ * box), recessed well, Wilson 95% CI band (strictly frames 48–54), optional
+ * low-sample tail zone wash & dashed curve (strictly frames 48–54), and
+ * chamfered Gold Hero Peak callout. Uses flat solid/alpha fills only.
  */
 export function draw_hazard_chart(
   ctx: Canvas2DContext,
@@ -386,7 +432,7 @@ export function draw_hazard_chart(
   const x_ticks = thin_x_ticks_for_width(ctx, raw_x_ticks, plot.width, 28, 34);
   const y_ticks = compute_percentage_y_ticks(y_axis_max);
 
-  // 2. Header (with status pill cleanly in header bar), recessed well, grids & axes (frames 10–16)
+  // 2. Header (with framed status pills), recessed well, grids & axes (frames 10–16)
   if (progress.chart_surface.opacity > 0) {
     ctx.save();
     ctx.globalAlpha *= progress.chart_surface.opacity;
@@ -513,13 +559,23 @@ export function draw_hazard_chart(
     ctx.restore();
   }
 
-  // 4. Optional low-sample dashed tail curve — STRICTLY frames 48–54
+  // 4. Optional low-sample tail zone wash & dashed tail curve — STRICTLY frames 48–54
   if (show_tail && progress.curve_area > 0 && model.tail_points.length > 0) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(plot.left, plot.top, plot.width, plot.height);
     ctx.clip();
     ctx.globalAlpha *= progress.curve_area;
+
+    if (model.reliable_cutoff_x_ratio !== null) {
+      const zone_x =
+        plot.left + clamp(model.reliable_cutoff_x_ratio, 0, 1) * plot.width;
+      if (zone_x < plot.right) {
+        ctx.fillStyle = T.hazard_tail_zone;
+        ctx.fillRect(zone_x, plot.top, plot.right - zone_x, plot.height);
+      }
+    }
+
     ctx.strokeStyle = T.hazard_tail_line;
     ctx.lineWidth = 4;
     ctx.lineCap = "round";
@@ -563,7 +619,7 @@ export function draw_hazard_chart(
     ctx.restore();
   }
 
-  // 6. Cutoff vertical boundary line + subtle non-competing tail-start tag (frames 38–55)
+  // 6. Cutoff vertical boundary line + framed tail-start tag (frames 38–55)
   const annotation_opacity = segment_progress(
     progress.frame_progress,
     38,
@@ -584,16 +640,19 @@ export function draw_hazard_chart(
       ctx.save();
       ctx.globalAlpha *= annotation_opacity;
       ctx.strokeStyle = R.red.main;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.5;
       ctx.setLineDash([10, 12]);
       ctx.beginPath();
       ctx.moveTo(cutoff_x, plot.top + 8);
       ctx.lineTo(cutoff_x, plot.bottom);
       ctx.stroke();
 
+      // Precision caliper top & bottom anchor ticks on cutoff boundary
       ctx.setLineDash([]);
       ctx.fillStyle = R.red.main;
-      ctx.fillRect(cutoff_x - 10, plot.top + 4, 20, 4);
+      ctx.fillRect(cutoff_x - 8, plot.top + 4, 16, 3);
+      ctx.fillRect(cutoff_x - 2, plot.top + 7, 4, 4);
+      ctx.fillRect(cutoff_x - 5, plot.bottom - 1.5, 10, 3);
 
       if (show_tail) {
         const tag_text = "低样本尾部起点";
@@ -611,6 +670,12 @@ export function draw_hazard_chart(
 
         ctx.fillStyle = T.cutoff_pill_bg;
         ctx.fillRect(bx, by, bw, bh);
+        ctx.save();
+        ctx.strokeStyle = R.red.main;
+        ctx.globalAlpha *= 0.38;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx + 0.75, by + 0.75, bw - 1.5, bh - 1.5);
+        ctx.restore();
         ctx.fillStyle = R.red.main;
         ctx.fillRect(bx, by, 4, bh);
 
@@ -640,7 +705,7 @@ export function draw_hazard_chart(
       pk_y,
       plot,
       annotation_opacity,
-      compute_crystal_yaw(progress.frame_progress),
+      compute_motif_reveal(progress.frame_progress),
       tail_tag_rect,
     );
   }
@@ -649,7 +714,7 @@ export function draw_hazard_chart(
 }
 
 /**
- * Draws the v3 right sidebar slab for Hazard (strictly NO unit):
+ * Draws the right sidebar slab for Hazard (strictly NO unit):
  *   Card 1 (Gold featured): 可靠段峰值 (peak.rate + 峰值位置 interval)
  *   Card 2 (Green): 前段基线率 (baseline_rate + P25 及以前可靠段均值)
  *   Card 3 (Blue): 可靠分析上限 (cutoff + actual survivors at cutoff >= min)
@@ -667,7 +732,7 @@ export function draw_hazard_sidebar(
   const palette = get_visualize_palette(theme);
   const T = palette.colors;
   const R = palette.rarity;
-  const crystal_yaw = compute_crystal_yaw(progress.frame_progress);
+  const motif_reveal = compute_motif_reveal(progress.frame_progress);
 
   const layout = draw_sidebar_slab_chrome(
     ctx,
@@ -694,6 +759,9 @@ export function draw_hazard_sidebar(
       featured: true,
       label: "可靠段峰值",
       rarity: R.gold,
+      motif_kind: "peak",
+      motif_rarity: "gold",
+      motif_reveal,
       value: {
         kind: "text",
         text: valid ? format_rate_percent(peak.rate) : "—",
@@ -707,7 +775,6 @@ export function draw_hazard_sidebar(
             color: T.text_primary,
           }
         : undefined,
-      crystal_yaw,
     });
     ctx.restore();
   }
@@ -722,12 +789,14 @@ export function draw_hazard_sidebar(
     draw_raised_metric_tile(ctx, palette, layout.tile_rects[1], {
       label: "前段基线率",
       rarity: R.green,
+      motif_kind: "baseline",
+      motif_rarity: "green",
+      motif_reveal,
       value: {
         kind: "text",
         text: valid ? format_rate_percent(model.baseline_rate!) : "—",
       },
       caption: model.is_degenerate ? "分布为单点常量" : "P25 及以前可靠段均值",
-      crystal_yaw,
     });
     ctx.restore();
   }
@@ -777,12 +846,14 @@ export function draw_hazard_sidebar(
     draw_raised_metric_tile(ctx, palette, layout.tile_rects[2], {
       label: "可靠分析上限",
       rarity: R.blue,
+      motif_kind: "limit",
+      motif_rarity: "blue",
+      motif_reveal,
       value: valid
         ? { kind: "number", text: cutoff.toString() }
         : { kind: "text", text: "—" },
       caption,
       caption_highlight,
-      crystal_yaw,
     });
     ctx.restore();
   }

@@ -24,10 +24,11 @@ import {
   CHART_PREVIEW_SIZE,
   compute_bigint_x_ticks,
   compute_canvas_marker_views,
-  compute_crystal_yaw,
   compute_editable_field_rects,
+  compute_motif_reveal,
   DARK_VISUALIZE_PALETTE,
-  DEFAULT_CRYSTAL_YAW,
+  MOTIF_ENTRANCE_END_FRAME,
+  MOTIF_ENTRANCE_START_FRAME,
   draw_cdf_chart,
   fit_text_ellipsis,
   get_cached_cdf_range_model,
@@ -2053,14 +2054,14 @@ test("v3 Light and Dark dual themes render deterministically across all 4 scenes
   const soft_pity = build_soft_pity_analysis(100_000);
   const themes: readonly DisplayTheme[] = ["dark", "light"];
 
-  // 1. 3D crystal yaw helper animates smoothly across frames 30-48 and locks identically at 25deg for 48-59
-  assert.ok(compute_crystal_yaw(0) < DEFAULT_CRYSTAL_YAW);
-  assert.ok(compute_crystal_yaw(39) > compute_crystal_yaw(30));
-  assert.ok(compute_crystal_yaw(39) < DEFAULT_CRYSTAL_YAW);
-  assert.equal(compute_crystal_yaw(48), DEFAULT_CRYSTAL_YAW);
-  assert.equal(compute_crystal_yaw(57), DEFAULT_CRYSTAL_YAW);
-  assert.equal(compute_crystal_yaw(58), DEFAULT_CRYSTAL_YAW);
-  assert.equal(compute_crystal_yaw(59), DEFAULT_CRYSTAL_YAW);
+  // 1. 3D semantic monolith reveal helper animates smoothly across frames 30-48 and locks identically at 1.0 for 48-59
+  assert.equal(compute_motif_reveal(0), 0);
+  assert.equal(compute_motif_reveal(MOTIF_ENTRANCE_START_FRAME), 0);
+  assert.ok(compute_motif_reveal(39) > 0 && compute_motif_reveal(39) < 1);
+  assert.equal(compute_motif_reveal(MOTIF_ENTRANCE_END_FRAME), 1);
+  assert.equal(compute_motif_reveal(57), 1);
+  assert.equal(compute_motif_reveal(58), 1);
+  assert.equal(compute_motif_reveal(59), 1);
 
   // 2. Flush-left title & subtitle geometry and note center_y > 2050
   assert.equal(SCENE_GEOMETRY.title_rect.x, SCENE_GEOMETRY.left_x);

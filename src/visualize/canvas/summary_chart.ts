@@ -8,12 +8,16 @@ import {
   format_rate_percent,
 } from "./common";
 import {
-  DEFAULT_CRYSTAL_YAW,
-  draw_3d_crystal,
+  draw_rarity_key_chip,
   draw_recessed_well,
   draw_slab_panel,
 } from "./geometry_3d";
 import type { Rect } from "./layout";
+import {
+  draw_metric_motif,
+  draw_mini_motif,
+  type MetricMotifKind,
+} from "./motif_3d";
 import {
   draw_grouped_number,
   fit_number_font_size,
@@ -35,18 +39,24 @@ const KPI_CARDS = [
   {
     key: "P50" as const,
     tier: "gold" as RarityTier,
+    motif_kind: "p50" as MetricMotifKind,
+    featured: true,
     title_cn: "中位数 · 第 50 百分位",
     hint: "至少 50% 结果不超过该值",
   },
   {
     key: "MEAN" as const,
     tier: "purple" as RarityTier,
+    motif_kind: "mean" as MetricMotifKind,
+    featured: false,
     title_cn: "平均值 · 数学期望",
     hint: "≤ 均值占比 ",
   },
   {
     key: "P95" as const,
     tier: "red" as RarityTier,
+    motif_kind: "p95" as MetricMotifKind,
+    featured: false,
     title_cn: "高分位 · 第 95 百分位",
     hint: "至少 95% 结果不超过该值",
   },
@@ -68,16 +78,17 @@ interface SummaryLayoutStyle {
   readonly card_gap: number;
   readonly card_pad_x: number;
   readonly kpi_row1_y: number;
-  readonly kpi_label_size: number;
+  readonly kpi_chip_size: number;
   readonly kpi_desc_size: number;
   readonly kpi_value_base: number;
   readonly kpi_value_min_std: number;
   readonly kpi_unit_size: number;
+  readonly kpi_unit_gap: number;
   readonly kpi_hint_size: number;
   readonly kpi_footer_h: number;
-  readonly kpi_crystal_r: number;
-  readonly kpi_crystal_right_inset: number;
-  readonly kpi_compact_crystal_r: number;
+  readonly kpi_motif_size: number;
+  readonly kpi_motif_right_inset: number;
+  readonly kpi_compact_motif_r: number;
   readonly tier2_pad_x: number;
   readonly tier2_header_y: number;
   readonly tier2_heading_size: number;
@@ -91,6 +102,7 @@ interface SummaryLayoutStyle {
   readonly index_desc_size: number;
   readonly index_value_base: number;
   readonly index_unit_size: number;
+  readonly index_unit_gap: number;
   readonly pk_bar_height: number;
   readonly pk_heading_size: number;
   readonly pk_legend_size: number;
@@ -104,16 +116,17 @@ const FULL_SCENE_STYLE: SummaryLayoutStyle = {
   card_gap: 42,
   card_pad_x: 52,
   kpi_row1_y: 66,
-  kpi_label_size: 44,
+  kpi_chip_size: 36,
   kpi_desc_size: 34,
-  kpi_value_base: 186,
+  kpi_value_base: 184,
   kpi_value_min_std: 72,
-  kpi_unit_size: 48,
-  kpi_hint_size: 35,
-  kpi_footer_h: 104,
-  kpi_crystal_r: 68,
-  kpi_crystal_right_inset: 134,
-  kpi_compact_crystal_r: 22,
+  kpi_unit_size: 46,
+  kpi_unit_gap: 14,
+  kpi_hint_size: 34,
+  kpi_footer_h: 100,
+  kpi_motif_size: 74,
+  kpi_motif_right_inset: 158,
+  kpi_compact_motif_r: 21,
   tier2_pad_x: 52,
   tier2_header_y: 56,
   tier2_heading_size: 40,
@@ -123,10 +136,11 @@ const FULL_SCENE_STYLE: SummaryLayoutStyle = {
   ruler_band_h: 40,
   ruler_label_size: 34,
   ruler_sub_label_size: 32,
-  index_label_size: 38,
+  index_label_size: 36,
   index_desc_size: 32,
   index_value_base: 84,
-  index_unit_size: 34,
+  index_unit_size: 32,
+  index_unit_gap: 10,
   pk_bar_height: 78,
   pk_heading_size: 40,
   pk_legend_size: 34,
@@ -140,16 +154,17 @@ const PREVIEW_STYLE: SummaryLayoutStyle = {
   card_gap: 28,
   card_pad_x: 36,
   kpi_row1_y: 50,
-  kpi_label_size: 36,
+  kpi_chip_size: 30,
   kpi_desc_size: 28,
-  kpi_value_base: 126,
+  kpi_value_base: 124,
   kpi_value_min_std: 52,
   kpi_unit_size: 34,
-  kpi_hint_size: 28,
-  kpi_footer_h: 78,
-  kpi_crystal_r: 46,
-  kpi_crystal_right_inset: 96,
-  kpi_compact_crystal_r: 16,
+  kpi_unit_gap: 10,
+  kpi_hint_size: 27,
+  kpi_footer_h: 74,
+  kpi_motif_size: 50,
+  kpi_motif_right_inset: 112,
+  kpi_compact_motif_r: 15,
   tier2_pad_x: 36,
   tier2_header_y: 44,
   tier2_heading_size: 34,
@@ -162,7 +177,8 @@ const PREVIEW_STYLE: SummaryLayoutStyle = {
   index_label_size: 30,
   index_desc_size: 26,
   index_value_base: 60,
-  index_unit_size: 28,
+  index_unit_size: 26,
+  index_unit_gap: 8,
   pk_bar_height: 54,
   pk_heading_size: 34,
   pk_legend_size: 28,
@@ -255,7 +271,7 @@ function draw_kpi_tier(
 ): void {
   const T = palette.colors;
   const card_w = (tier_rect.width - style.card_gap * 2) / 3;
-  const unit_suffix = data.result_item_unit ? ` ${data.result_item_unit}` : "";
+  const unit_clean = data.result_item_unit.trim();
 
   for (let i = 0; i < KPI_CARDS.length; i += 1) {
     const def = KPI_CARDS[i];
@@ -267,36 +283,47 @@ function draw_kpi_tier(
 
     draw_slab_panel(ctx, palette, cx, cy, card_w, ch, {
       top_accent: r_set,
-      bottom_thick: 6,
-      right_thick: 3,
+      tint: r_set.tint,
+      border_color: def.featured ? r_set.main : null,
+      border_alpha: def.featured
+        ? palette.name === "dark"
+          ? 0.5
+          : 0.42
+        : undefined,
+      bottom_thick: def.featured ? 8 : 6,
+      right_thick: def.featured ? 4 : 3,
     });
 
     const ix = cx + style.card_pad_x;
     const iw = card_w - style.card_pad_x * 2;
     const row1_y = cy + style.kpi_row1_y;
 
+    // Machined lower footer plinth band inside card border
     const div_y = cy + ch - style.kpi_footer_h;
+    ctx.fillStyle = T.panel_inset;
+    ctx.fillRect(cx + 2, div_y, card_w - 4, style.kpi_footer_h - 2);
     ctx.fillStyle = T.hairline;
-    ctx.fillRect(ix, div_y, iw, 1.5);
+    ctx.fillRect(cx + 2, div_y, card_w - 4, 1.5);
 
     const mid_y = (row1_y + 26 + div_y) / 2;
-    const crystal_cx = cx + card_w - style.kpi_crystal_right_inset;
-    const crystal_cy = mid_y - 8;
+    const motif_cx = cx + card_w - style.kpi_motif_right_inset;
+    const motif_cy = mid_y + 6;
+    const motif_left_bound = motif_cx - style.kpi_motif_size * 1.18;
 
-    // Measure optional unit reserve
+    // Measure optional unit cleanly (explicit gap, zero leading space)
     let unit_reserve = 0;
     let fitted_unit = "";
-    if (unit_suffix) {
+    if (unit_clean) {
       ctx.font = make_font(400, style.kpi_unit_size, "ui");
-      const max_u = Math.min(iw * 0.24, ctx.measureText(unit_suffix).width);
-      fitted_unit = fit_text_ellipsis(ctx, unit_suffix, max_u);
-      unit_reserve = ctx.measureText(fitted_unit).width + 10;
+      const max_u = Math.min(iw * 0.24, ctx.measureText(unit_clean).width);
+      fitted_unit = fit_text_ellipsis(ctx, unit_clean, max_u);
+      unit_reserve = ctx.measureText(fitted_unit).width + style.kpi_unit_gap;
     }
 
-    // Check if value + unit coexist cleanly with full right-side 3D crystal
+    // Check if value + unit coexist cleanly with full right-side 3D monolith
     const avail_std_num_w = Math.max(
       0,
-      crystal_cx - style.kpi_crystal_r - 36 - ix - unit_reserve,
+      motif_left_bound - 28 - ix - unit_reserve,
     );
     const std_size = fit_number_font_size(
       ctx,
@@ -311,8 +338,8 @@ function draw_kpi_tier(
       measure_grouped_number_width(ctx, reading.text, std_size) <=
       avail_std_num_w + 0.5;
 
-    const compact_crystal = !std_fits;
-    const val_size = compact_crystal
+    const compact_motif = !std_fits;
+    const val_size = compact_motif
       ? fit_number_font_size(
           ctx,
           reading.text,
@@ -323,27 +350,31 @@ function draw_kpi_tier(
         )
       : std_size;
 
-    // Row 1: Key + Chinese title (reserving room if compact crystal moves here)
-    const row1_right = compact_crystal
-      ? cx + card_w - style.card_pad_x - style.kpi_compact_crystal_r * 2 - 16
+    // Row 1: Architectural mono key chip + Chinese descriptor
+    const row1_right = compact_motif
+      ? cx + card_w - style.card_pad_x - style.kpi_compact_motif_r * 2 - 18
       : cx + card_w - style.card_pad_x;
-    ctx.font = make_font(600, style.kpi_label_size, "mono");
-    ctx.fillStyle = r_set.text;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(def.key, ix, row1_y);
-    const kw = ctx.measureText(def.key).width;
+    const chip_w = draw_rarity_key_chip(
+      ctx,
+      ix,
+      row1_y,
+      def.key,
+      r_set,
+      style.kpi_chip_size,
+    );
 
     ctx.font = make_font(500, style.kpi_desc_size, "ui");
     ctx.fillStyle = T.text_secondary;
-    const avail_desc = Math.max(40, row1_right - (ix + kw + 18));
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const avail_desc = Math.max(40, row1_right - (ix + chip_w + 16));
     ctx.fillText(
       fit_text_ellipsis(ctx, def.title_cn, avail_desc),
-      ix + kw + 18,
+      ix + chip_w + 16,
       row1_y,
     );
 
-    // Hero Value + optional unit
+    // Hero Value + tightened optical unit
     const val_y = mid_y + val_size * 0.34;
     ctx.font = make_font(600, val_size, "mono");
     ctx.fillStyle = r_set.text;
@@ -359,54 +390,66 @@ function draw_kpi_tier(
     );
 
     if (fitted_unit) {
-      const unit_right = compact_crystal
-        ? ix + iw
-        : crystal_cx - style.kpi_crystal_r - 24;
-      const ux = ix + num_w + 10;
+      const unit_right = compact_motif ? ix + iw : motif_left_bound - 16;
+      const ux = ix + num_w + style.kpi_unit_gap;
       const avail_u = unit_right - ux;
       if (avail_u > 8) {
         ctx.font = make_font(400, style.kpi_unit_size, "ui");
         ctx.fillStyle = T.text_secondary;
-        ctx.fillText(fit_text_ellipsis(ctx, fitted_unit, avail_u), ux, val_y);
+        ctx.fillText(
+          fit_text_ellipsis(ctx, fitted_unit, avail_u),
+          ux,
+          val_y - 3,
+        );
       }
     }
 
-    // 3D Octahedron + diamond pedestal (or compact relocated header crystal for u64::MAX)
-    if (compact_crystal) {
-      draw_3d_crystal(
+    // 2:1 Dimetric Semantic Monolith (static reveal = 1; compact eyebrow emblem for u64::MAX)
+    if (compact_motif) {
+      draw_mini_motif(
         ctx,
-        cx + card_w - style.card_pad_x - style.kpi_compact_crystal_r,
+        cx + card_w - style.card_pad_x - style.kpi_compact_motif_r,
         row1_y,
-        style.kpi_compact_crystal_r,
-        r_set,
-        { yaw: DEFAULT_CRYSTAL_YAW, pedestal: false },
+        style.kpi_compact_motif_r,
+        def.motif_kind,
+        def.tier,
+        palette.motif,
+        1,
       );
     } else {
-      draw_3d_crystal(ctx, crystal_cx, crystal_cy, style.kpi_crystal_r, r_set, {
-        yaw: DEFAULT_CRYSTAL_YAW,
-        pedestal: true,
-      });
+      draw_metric_motif(
+        ctx,
+        motif_cx,
+        motif_cy,
+        style.kpi_motif_size,
+        def.motif_kind,
+        def.tier,
+        palette.motif,
+        1,
+      );
     }
 
-    // Bottom caption anchored cleanly below hairline
+    // Bottom machined footer plinth: left descriptor + right-aligned MEAN_LEVEL
     const cap_y = div_y + style.kpi_footer_h / 2;
-    ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     if (def.key === "MEAN") {
       ctx.font = make_font(500, style.kpi_hint_size, "ui");
       ctx.fillStyle = T.text_muted;
+      ctx.textAlign = "left";
       ctx.fillText(def.hint, ix, cap_y);
-      const hw = ctx.measureText(def.hint).width;
+
       ctx.font = make_font(600, style.kpi_hint_size + 3, "mono");
       ctx.fillStyle = r_set.text;
+      ctx.textAlign = "right";
       ctx.fillText(
         format_rate_percent(data.statistic.MEAN_LEVEL),
-        ix + hw + 6,
+        ix + iw,
         cap_y,
       );
     } else {
       ctx.font = make_font(500, style.kpi_hint_size, "ui");
       ctx.fillStyle = T.text_muted;
+      ctx.textAlign = "left";
       ctx.fillText(fit_text_ellipsis(ctx, def.hint, iw), ix, cap_y);
     }
   }
@@ -450,18 +493,30 @@ function draw_quantile_span_and_index_tier(
     style.tier2_heading_size,
   );
 
-  // Right-aligned IQR badge (bounded cleanly for extreme u64::MAX spans)
-  const unit_suffix = data.result_item_unit ? ` ${data.result_item_unit}` : "";
-  const iqr_prefix = "P25–P75 跨度 ";
+  // Right-aligned framed IQR readout pill (bounded cleanly for extreme u64::MAX spans)
+  const unit_clean = data.result_item_unit.trim();
+  const iqr_prefix = "P25–P75 跨度";
   const max_iqr_badge_w = Math.floor(inner_w * 0.48);
-  const badge_label_sz = Math.max(26, style.ruler_label_size);
+  const badge_label_sz = Math.max(24, style.ruler_label_size - 2);
   ctx.font = make_font(400, badge_label_sz, "ui");
   const prefix_w = ctx.measureText(iqr_prefix).width;
-  const fitted_unit = unit_suffix
-    ? fit_text_ellipsis(ctx, unit_suffix, Math.floor(max_iqr_badge_w * 0.25))
+  const fitted_unit = unit_clean
+    ? fit_text_ellipsis(ctx, unit_clean, Math.floor(max_iqr_badge_w * 0.22))
     : "";
+  const unit_gap = fitted_unit ? 8 : 0;
   const unit_w = fitted_unit ? ctx.measureText(fitted_unit).width : 0;
-  const max_num_w = Math.max(80, max_iqr_badge_w - prefix_w - unit_w - 8);
+  const badge_pad_l = 18;
+  const badge_pad_r = 16;
+  const max_num_w = Math.max(
+    80,
+    max_iqr_badge_w -
+      prefix_w -
+      unit_w -
+      unit_gap -
+      badge_pad_l -
+      badge_pad_r -
+      14,
+  );
   const iqr_num_text = iqr_span.toString();
   const iqr_num_size = fit_number_font_size(
     ctx,
@@ -477,20 +532,41 @@ function draw_quantile_span_and_index_tier(
     iqr_num_text,
     iqr_num_size,
   );
+
+  const badge_w = Math.min(
+    max_iqr_badge_w,
+    Math.ceil(
+      badge_pad_l + prefix_w + 12 + iqr_num_w + unit_gap + unit_w + badge_pad_r,
+    ),
+  );
+  const badge_h = Math.round(badge_label_sz * 1.48);
   const right_edge = inner_x + inner_w;
+  const badge_x = right_edge - badge_w;
+  const badge_y = header_cy - badge_h / 2;
+
+  ctx.fillStyle = T.panel_inset;
+  ctx.fillRect(badge_x, badge_y, badge_w, badge_h);
+  ctx.strokeStyle = T.hairline;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([]);
+  ctx.strokeRect(badge_x + 0.75, badge_y + 0.75, badge_w - 1.5, badge_h - 1.5);
+  ctx.fillStyle = R.blue.main;
+  ctx.fillRect(badge_x, badge_y, 3.5, badge_h);
+
+  const content_right = right_edge - badge_pad_r;
   if (fitted_unit) {
-    ctx.font = make_font(400, badge_label_sz, "ui");
-    ctx.fillStyle = T.text_muted;
+    ctx.font = make_font(400, badge_label_sz - 2, "ui");
+    ctx.fillStyle = T.text_secondary;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    ctx.fillText(fitted_unit, right_edge, header_cy);
+    ctx.fillText(fitted_unit, content_right, header_cy + 1);
   }
   ctx.font = make_font(600, iqr_num_size, "mono");
   ctx.fillStyle = R.blue.text;
   draw_grouped_number(
     ctx,
     iqr_num_text,
-    right_edge - unit_w,
+    content_right - unit_w - unit_gap,
     header_cy,
     iqr_num_size,
     "right",
@@ -499,7 +575,11 @@ function draw_quantile_span_and_index_tier(
   ctx.fillStyle = T.text_muted;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  ctx.fillText(iqr_prefix, right_edge - unit_w - iqr_num_w - 6, header_cy);
+  ctx.fillText(
+    iqr_prefix,
+    content_right - unit_w - unit_gap - iqr_num_w - 12,
+    header_cy,
+  );
 
   // Recessed quantile ruler stage
   const ruler_well_y = tier_rect.y + style.ruler_well_top;
@@ -517,7 +597,7 @@ function draw_quantile_span_and_index_tier(
     ruler_well_h,
   );
 
-  const rail_pad_x = 56;
+  const rail_pad_x = 58;
   const rail_l = inner_x + rail_pad_x;
   const rail_w = Math.max(100, inner_w - rail_pad_x * 2);
   const rail_r = rail_l + rail_w;
@@ -527,62 +607,119 @@ function draw_quantile_span_and_index_tier(
   const pos_x = (v: bigint) =>
     rail_l + compute_ruler_ratio(v, min_val, max_val) * rail_w;
 
-  // Precision ruler track (12px) + end caps + quartile micro-ticks
+  // Precision graduated vernier track groove + decile/quartile micro-ticks + caliper brackets
   ctx.fillStyle = T.ruler_track;
-  ctx.fillRect(rail_l, rail_y - 6, rail_w, 12);
-  ctx.fillStyle = T.axis_line;
-  ctx.fillRect(rail_l - 2, rail_y - 22, 4, 44);
-  ctx.fillRect(rail_r - 2, rail_y - 22, 4, 44);
+  ctx.fillRect(rail_l, rail_y - 7, rail_w, 14);
+  ctx.fillStyle = T.well_shadow_top;
+  ctx.fillRect(rail_l, rail_y - 7, rail_w, 2);
+  ctx.fillStyle = T.well_rim_bottom;
+  ctx.fillRect(rail_l, rail_y + 6, rail_w, 1);
+
+  for (let step = 1; step <= 9; step += 1) {
+    const gx = rail_l + (step / 10) * rail_w;
+    ctx.fillStyle = T.hairline;
+    ctx.fillRect(gx - 0.75, rail_y - 11, 1.5, 22);
+  }
   for (const frac of [0.25, 0.5, 0.75]) {
     const gx = rail_l + frac * rail_w;
-    ctx.fillStyle = T.hairline;
-    ctx.fillRect(gx - 1, rail_y - 12, 2, 24);
+    ctx.save();
+    ctx.globalAlpha *= 0.55;
+    ctx.fillStyle = T.axis_line;
+    ctx.fillRect(gx - 1, rail_y - 16, 2, 32);
+    ctx.restore();
   }
 
-  // Substantive beveled P25–P75 blue IQR band
+  // Caliper end-brackets with crisp inward serifs at MIN and MAX
+  ctx.fillStyle = T.axis_line;
+  ctx.fillRect(rail_l - 2, rail_y - 24, 4, 48);
+  ctx.fillRect(rail_l - 2, rail_y - 24, 11, 3);
+  ctx.fillRect(rail_l - 2, rail_y + 21, 11, 3);
+
+  ctx.fillRect(rail_r - 2, rail_y - 24, 4, 48);
+  ctx.fillRect(rail_r - 9, rail_y - 24, 11, 3);
+  ctx.fillRect(rail_r - 9, rail_y + 21, 11, 3);
+
+  // Substantive beveled 2.5D P25–P75 blue IQR prism band
   const p25_x = pos_x(stat.P25.value);
   const p75_x = pos_x(stat.P75.value);
   const iqr_w = Math.max(6, p75_x - p25_x);
   const band_h = style.ruler_band_h;
   const half_b = band_h / 2;
+
   ctx.fillStyle = T.iqr_fill;
   ctx.fillRect(p25_x, rail_y - half_b, iqr_w, band_h);
   ctx.fillStyle = R.blue.facets.hi;
-  ctx.fillRect(p25_x, rail_y - half_b, iqr_w, 4);
+  ctx.fillRect(p25_x, rail_y - half_b, iqr_w, 3.5);
   ctx.fillStyle = R.blue.main;
-  ctx.fillRect(p25_x, rail_y + half_b - 4, iqr_w, 4);
+  ctx.fillRect(p25_x, rail_y + half_b - 3.5, iqr_w, 3.5);
   ctx.fillRect(p25_x - 2, rail_y - half_b, 4, band_h);
   ctx.fillRect(p25_x + iqr_w - 2, rail_y - half_b, 4, band_h);
+  ctx.save();
+  ctx.globalAlpha *= 0.35;
+  ctx.fillStyle = R.blue.main;
+  ctx.fillRect(p25_x + 2, rail_y - 0.75, Math.max(0, iqr_w - 4), 1.5);
+  ctx.restore();
 
-  // Anchor points: P5 green, P95 red, P50 gold, MEAN purple hollow diamond
+  // Concentric instrument target glyphs: P5 green, P95 red, P50 gold, MEAN hollow diamond
   const p5_x = pos_x(stat.P5.value);
   const p50_x = pos_x(stat.P50.value);
   const mean_x = pos_x(stat.MEAN.value);
   const p95_x = pos_x(stat.P95.value);
 
+  // P5 green
   ctx.beginPath();
-  ctx.arc(p5_x, rail_y, 9, 0, Math.PI * 2);
+  ctx.arc(p5_x, rail_y, 12.5, 0, Math.PI * 2);
+  ctx.fillStyle = T.panel_well;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(p5_x, rail_y, 8.5, 0, Math.PI * 2);
   ctx.fillStyle = R.green.main;
   ctx.fill();
-
   ctx.beginPath();
-  ctx.arc(p95_x, rail_y, 17, 0, Math.PI * 2);
+  ctx.arc(p5_x, rail_y, 2, 0, Math.PI * 2);
+  ctx.fillStyle = R.green.facets.edge;
+  ctx.fill();
+
+  // P95 red concentric target
+  ctx.beginPath();
+  ctx.arc(p95_x, rail_y, 18, 0, Math.PI * 2);
   ctx.fillStyle = T.panel_well;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(p95_x, rail_y, 11, 0, Math.PI * 2);
+  ctx.arc(p95_x, rail_y, 15, 0, Math.PI * 2);
+  ctx.strokeStyle = R.red.main;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([]);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(p95_x, rail_y, 10, 0, Math.PI * 2);
   ctx.fillStyle = R.red.main;
   ctx.fill();
-
   ctx.beginPath();
-  ctx.arc(p50_x, rail_y, 19, 0, Math.PI * 2);
+  ctx.arc(p95_x, rail_y, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = R.red.facets.edge;
+  ctx.fill();
+
+  // P50 gold concentric target
+  ctx.beginPath();
+  ctx.arc(p50_x, rail_y, 20, 0, Math.PI * 2);
   ctx.fillStyle = T.panel_well;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(p50_x, rail_y, 13, 0, Math.PI * 2);
+  ctx.arc(p50_x, rail_y, 17, 0, Math.PI * 2);
+  ctx.strokeStyle = R.gold.main;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(p50_x, rail_y, 11.5, 0, Math.PI * 2);
   ctx.fillStyle = R.gold.main;
   ctx.fill();
+  ctx.beginPath();
+  ctx.arc(p50_x, rail_y, 2.8, 0, Math.PI * 2);
+  ctx.fillStyle = R.gold.facets.edge;
+  ctx.fill();
 
+  // MEAN purple double-framed hollow diamond
   const dr = 16;
   ctx.save();
   ctx.beginPath();
@@ -594,30 +731,40 @@ function draw_quantile_span_and_index_tier(
   ctx.fillStyle = T.panel_well;
   ctx.fill();
   ctx.strokeStyle = R.purple.main;
-  ctx.lineWidth = 5;
+  ctx.lineWidth = 4.5;
   ctx.setLineDash([]);
   ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(mean_x, rail_y, 3.2, 0, Math.PI * 2);
+  ctx.fillStyle = R.purple.main;
+  ctx.fill();
   ctx.restore();
 
-  // Upper collision-avoided labels (P50, MEAN, P95)
+  // Upper collision-avoided labels (P50, MEAN, P95) with orthogonal/elbow stems & foot ticks
   ctx.font = make_font(600, style.ruler_label_size, "mono");
   const upper_specs = [
     { key: "P50", text: "P50", anchor_x: p50_x, color: R.gold.text },
     { key: "MEAN", text: "MEAN", anchor_x: mean_x, color: R.purple.text },
     { key: "P95", text: "P95", anchor_x: p95_x, color: R.red.text },
-  ].map((s) => ({ ...s, width: ctx.measureText(s.text).width + 12 }));
+  ].map((s) => ({ ...s, width: ctx.measureText(s.text).width + 14 }));
   const upper_placed = place_horizontal_labels(upper_specs, rail_l, rail_r, 18);
+  const stem_bottom = rail_y - Math.max(22, half_b + 5);
   const stem_top = Math.max(
     ruler_well_y + style.ruler_label_size + 14,
-    rail_y - 48,
+    rail_y - 50,
   );
+  const elbow_mid_y = (stem_bottom + stem_top) / 2;
 
   for (const u of upper_placed) {
     ctx.strokeStyle = u.color;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.2;
     ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.moveTo(u.anchor_x, rail_y - Math.max(22, half_b + 4));
+    ctx.moveTo(u.anchor_x, stem_bottom);
+    if (Math.abs(u.label_x - u.anchor_x) > 3) {
+      ctx.lineTo(u.anchor_x, elbow_mid_y);
+      ctx.lineTo(u.label_x, elbow_mid_y);
+    }
     ctx.lineTo(u.label_x, stem_top);
     ctx.stroke();
 
@@ -678,33 +825,38 @@ function draw_quantile_span_and_index_tier(
 
     if (i > 0) {
       ctx.fillStyle = T.hairline;
-      ctx.fillRect(col_x, strip_top + 12, 1.5, Math.max(20, strip_h - 24));
+      ctx.fillRect(col_x, strip_top + 16, 1.5, Math.max(20, strip_h - 32));
     }
 
     const label_y = strip_mid - Math.round(strip_h * 0.24);
+    const bar_h = Math.round(style.index_label_size * 0.56);
+    ctx.fillStyle = R[col.tier].main;
+    ctx.fillRect(cell_x, label_y - bar_h / 2, 4, bar_h);
+
     ctx.font = make_font(600, style.index_label_size, "mono");
     ctx.fillStyle = R[col.tier].text;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(col.key, cell_x, label_y);
+    const key_x = cell_x + 12;
+    ctx.fillText(col.key, key_x, label_y);
     const kw = ctx.measureText(col.key).width;
 
     ctx.font = make_font(500, style.index_desc_size, "ui");
     ctx.fillStyle = T.text_muted;
-    const avail_desc = Math.max(20, cell_w - kw - 14);
+    const avail_desc = Math.max(20, cell_w - 12 - kw - 12);
     ctx.fillText(
       fit_text_ellipsis(ctx, col.desc, avail_desc),
-      cell_x + kw + 14,
+      key_x + kw + 12,
       label_y,
     );
 
     ctx.font = make_font(400, style.index_unit_size, "ui");
-    const desired_unit_w = unit_suffix
-      ? Math.min(cell_w * 0.25, ctx.measureText(unit_suffix).width)
+    const desired_unit_w = unit_clean
+      ? Math.min(cell_w * 0.25, ctx.measureText(unit_clean).width)
       : 0;
     const max_num_w = Math.max(
       60,
-      cell_w - (desired_unit_w > 0 ? desired_unit_w + 8 : 0),
+      cell_w - (desired_unit_w > 0 ? desired_unit_w + style.index_unit_gap : 0),
     );
     const val_size = fit_number_font_size(
       ctx,
@@ -729,13 +881,17 @@ function draw_quantile_span_and_index_tier(
       "left",
     );
 
-    if (unit_suffix) {
-      const ux = cell_x + num_w + 6;
+    if (unit_clean) {
+      const ux = cell_x + num_w + style.index_unit_gap;
       const avail_u = cell_x + cell_w - ux;
       if (avail_u > 8) {
         ctx.font = make_font(400, style.index_unit_size, "ui");
         ctx.fillStyle = T.text_secondary;
-        ctx.fillText(fit_text_ellipsis(ctx, unit_suffix, avail_u), ux, val_y);
+        ctx.fillText(
+          fit_text_ellipsis(ctx, unit_clean, avail_u),
+          ux,
+          val_y - 1,
+        );
       }
     }
   }
@@ -821,7 +977,8 @@ export function draw_summary_body(
 
 /**
  * Renders the compact 2800x1400 static Summary preview using the exact same
- * v3 Light & Dark slab, 3D crystal, quantile ruler, and beveled PK bar styling.
+ * Light & Dark slab, 2:1 dimetric monolith, vernier quantile ruler, and
+ * beveled PK bar styling.
  */
 export function draw_summary_preview(
   ctx: Canvas2DContext,

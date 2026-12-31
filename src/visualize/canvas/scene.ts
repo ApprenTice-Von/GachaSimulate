@@ -20,11 +20,7 @@ import {
   format_x_range_label,
 } from "./common";
 import { get_cached_cdf_range_model } from "./derivation_cache";
-import {
-  compute_crystal_yaw,
-  draw_raised_metric_tile,
-  draw_recessed_well,
-} from "./geometry_3d";
+import { draw_raised_metric_tile, draw_recessed_well } from "./geometry_3d";
 import { draw_hazard_chart, draw_hazard_sidebar } from "./hazard_chart";
 import {
   CHART_PREVIEW_SIZE,
@@ -39,6 +35,7 @@ import {
   type Rect,
   type TopMetaRowLayout,
 } from "./layout";
+import { compute_motif_reveal } from "./motif_3d";
 import { draw_pmf_chart, draw_pmf_sidebar } from "./pmf_chart";
 import { draw_summary_body, draw_summary_preview } from "./summary_chart";
 import {
@@ -115,7 +112,7 @@ function draw_top_bar(
   const geo = SCENE_GEOMETRY;
   const T = palette.colors;
 
-  // Flush-left Bold title (no coral-red left bar!)
+  // Flush-left Bold title (zero decorative left bar)
   const title_prog = progress.title_area(0);
   if (title_prog.opacity > 0 && !hidden_fields?.has("title")) {
     ctx.save();
@@ -173,6 +170,18 @@ function draw_top_bar(
     ctx.globalAlpha *= meta0.opacity;
     ctx.translate(meta0.translate_x, 0);
 
+    // Subtle vertical divider separating editorial title block from telemetry spec rail
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    ctx.fillStyle = T.hairline_header;
+    ctx.fillRect(
+      geo.right_x - Math.round(geo.col_gap / 2),
+      geo.top_bar.y + 8,
+      1.5,
+      geo.top_inner_h - 4,
+    );
+    ctx.restore();
+
     ctx.font = make_font(500, 32, "ui");
     ctx.fillStyle = T.text_muted;
     ctx.textAlign = "left";
@@ -190,10 +199,18 @@ function draw_top_bar(
       );
       ctx.fillText(target_text, right_edge, cy);
     }
+
+    // Crisp horizontal table hairline between telemetry rows 0 and 1
+    ctx.save();
+    ctx.globalAlpha *= 0.75;
+    ctx.fillStyle = T.hairline;
+    ctx.fillRect(row.x, row.y + 51, row.width, 1);
+    ctx.restore();
+
     ctx.restore();
   }
 
-  // Right telemetry row 1: 累计模拟次数：<runs> [12px] 次 (flush to right slab edge)
+  // Right telemetry row 1: 累计模拟次数：<runs> [10px] 次 (flush to right slab edge)
   const meta1 = progress.metadata(1);
   if (meta1.opacity > 0) {
     const row = geo.meta_rows[1];
@@ -211,9 +228,9 @@ function draw_top_bar(
     ctx.fillText(runs_label, row.x, cy);
     const label_w = ctx.measureText(runs_label).width;
 
-    ctx.font = make_font(400, 32, "ui");
+    ctx.font = make_font(400, 30, "ui");
     const unit_w = ctx.measureText("次").width;
-    const unit_gap = 12;
+    const unit_gap = 10;
     const max_runs_w = Math.max(
       80,
       row.width - label_w - unit_w - unit_gap - 12,
@@ -228,10 +245,10 @@ function draw_top_bar(
       20,
     );
 
-    ctx.font = make_font(400, 32, "ui");
+    ctx.font = make_font(400, 30, "ui");
     ctx.fillStyle = T.text_secondary;
     ctx.textAlign = "right";
-    ctx.fillText("次", right_edge, cy + 1);
+    ctx.fillText("次", right_edge, cy + 2.5);
 
     ctx.font = make_font(600, runs_font_size, "mono");
     ctx.fillStyle = T.text_primary;
@@ -243,11 +260,19 @@ function draw_top_bar(
       runs_font_size,
       "right",
     );
+
+    // Crisp horizontal table hairline between telemetry rows 1 and 2
+    ctx.save();
+    ctx.globalAlpha *= 0.75;
+    ctx.fillStyle = T.hairline;
+    ctx.fillRect(row.x, row.y + 51, row.width, 1);
+    ctx.restore();
+
     ctx.restore();
   }
 
   // Right telemetry row 2:
-  // - summary / cdf / pmf: 累计<result_item_name>：  <total_result> [12px] <unit>
+  // - summary / cdf / pmf: 累计<result_item_name>：  <total_result> [10px] <unit>
   // - hazard: 分析指标：  <result_item_name> (omits total_result and unit)
   const meta2 = progress.metadata(2);
   if (meta2.opacity > 0) {
@@ -293,10 +318,10 @@ function draw_top_bar(
       }
       ctx.fillText("：", colon_x, cy);
 
-      // Right-aligned total result + 12px gap + optional unit
+      // Right-aligned total result + calibrated optical unit spacing
       let num_right_x = right_edge;
       if (data.result_item_unit && meta_layout.result_unit_width > 0) {
-        ctx.font = make_font(400, 32, "ui");
+        ctx.font = make_font(400, 30, "ui");
         ctx.fillStyle = T.text_secondary;
         ctx.textAlign = "right";
         const fitted_unit = fit_text_ellipsis(
@@ -304,11 +329,8 @@ function draw_top_bar(
           data.result_item_unit,
           meta_layout.result_unit_width,
         );
-        ctx.fillText(fitted_unit, right_edge, cy + 1);
-        num_right_x =
-          right_edge -
-          ctx.measureText(fitted_unit).width -
-          meta_layout.result_unit_gap;
+        ctx.fillText(fitted_unit, right_edge, cy + 2.5);
+        num_right_x = right_edge - ctx.measureText(fitted_unit).width - 10;
       }
 
       ctx.font = make_font(600, meta_layout.result_number_font_size, "mono");
@@ -325,30 +347,26 @@ function draw_top_bar(
     ctx.restore();
   }
 
-  // Subtle full-width header bottom divider
+  // Clean full-width architectural header divider
   const divider_opacity = Math.max(
     title_prog.opacity,
     progress.chart_shell.opacity,
   );
   if (divider_opacity > 0) {
+    const div_y = geo.top_bar.y + geo.top_bar.height - 14;
     ctx.save();
     ctx.globalAlpha *= divider_opacity;
     ctx.fillStyle = T.hairline_header;
-    ctx.fillRect(
-      geo.content_x,
-      geo.top_bar.y + geo.top_bar.height - 14,
-      geo.content_w,
-      2,
-    );
+    ctx.fillRect(geo.content_x, div_y, geo.content_w, 2);
     ctx.restore();
   }
 }
 
 /**
- * Draws the v3 right sidebar slab for CDF:
+ * Draws the right sidebar slab for CDF:
  * 3 symmetrical 2.5D raised tiles (P50 Gold featured / MEAN Purple / P95 Red)
- * ALL with 3D octahedrons + diamond pedestals, plus bottom recessed MIN–MAX
- * well with compact mini range ruler (IQR blue bar + P50 gold dot).
+ * with bespoke 2:1 dimetric semantic monoliths, plus bottom recessed MIN–MAX
+ * well with precision mini range ruler (beveled IQR blue bar + haloed P50 gold dot).
  */
 function draw_cdf_sidebar(
   ctx: Canvas2DContext,
@@ -362,7 +380,7 @@ function draw_cdf_sidebar(
 ): void {
   const T = palette.colors;
   const R = palette.rarity;
-  const crystal_yaw = compute_crystal_yaw(progress.frame_progress);
+  const motif_reveal = compute_motif_reveal(progress.frame_progress);
   const footer_h = range_model.is_truncated ? 228 : 210;
 
   const layout = draw_sidebar_slab_chrome(
@@ -389,10 +407,12 @@ function draw_cdf_sidebar(
       key: "P50",
       label: "中位数",
       rarity: R.gold,
+      motif_kind: "p50",
+      motif_rarity: "gold",
+      motif_reveal,
       value: { kind: "number", text: data.statistic.P50.text },
       unit: data.result_item_unit || undefined,
       caption: "至少 50% 结果不超过该值",
-      crystal_yaw,
     });
     ctx.restore();
   }
@@ -407,6 +427,9 @@ function draw_cdf_sidebar(
       key: "MEAN",
       label: "平均值",
       rarity: R.purple,
+      motif_kind: "mean",
+      motif_rarity: "purple",
+      motif_reveal,
       value: { kind: "number", text: data.statistic.MEAN.text },
       unit: data.result_item_unit || undefined,
       caption: "≤ 均值占比 ",
@@ -415,7 +438,6 @@ function draw_cdf_sidebar(
         text: format_rate_percent(data.statistic.MEAN_LEVEL),
         color: R.purple.text,
       },
-      crystal_yaw,
     });
     ctx.restore();
   }
@@ -430,15 +452,17 @@ function draw_cdf_sidebar(
       key: "P95",
       label: "第 95 百分位",
       rarity: R.red,
+      motif_kind: "p95",
+      motif_rarity: "red",
+      motif_reveal,
       value: { kind: "number", text: data.statistic.P95.text },
       unit: data.result_item_unit || undefined,
       caption: "至少 95% 结果不超过该值",
-      crystal_yaw,
     });
     ctx.restore();
   }
 
-  // Bottom recessed well: MIN – MAX + mini range ruler (IQR blue bar + P50 gold dot)
+  // Bottom recessed well: MIN – MAX + precision mini range ruler
   const span_anim = progress.stat_content(4);
   if (span_anim.opacity > 0) {
     ctx.save();
@@ -457,31 +481,35 @@ function draw_cdf_sidebar(
     const f = layout.footer_inner_rect;
     const min_val = data.statistic.MIN.value;
     const max_val = data.statistic.MAX.value;
-    const unit_suffix = data.result_item_unit
-      ? ` ${data.result_item_unit}`
-      : "";
+    const unit_clean = data.result_item_unit.trim();
 
-    ctx.font = make_font(600, 30, "mono");
-    ctx.fillStyle = T.text_muted;
+    ctx.font = make_font(600, 28, "mono");
+    ctx.fillStyle = T.text_secondary;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText("MIN – MAX", f.x, f.y + 40);
     const kw = ctx.measureText("MIN – MAX").width;
-    ctx.font = make_font(400, 28, "ui");
+
+    ctx.font = make_font(400, 26, "ui");
+    ctx.fillStyle = T.text_muted;
+    ctx.textAlign = "right";
     ctx.fillText(
       fit_text_ellipsis(
         ctx,
         "观测跨度 · 含 IQR/P50",
-        Math.max(40, f.width - kw - 12),
+        Math.max(40, f.width - kw - 14),
       ),
-      f.x + kw + 12,
+      f.x + f.width,
       f.y + 40,
     );
 
-    // Compact mini range ruler echoing Summary
+    // Compact precision range ruler echoing Summary
     const r_y = f.y + 88;
     ctx.fillStyle = T.ruler_track;
-    ctx.fillRect(f.x, r_y - 3, f.width, 6);
+    ctx.fillRect(f.x, r_y - 4, f.width, 8);
+    ctx.fillStyle = T.well_shadow_top;
+    ctx.fillRect(f.x, r_y - 4, f.width, 1.5);
+
     const p25_x =
       f.x +
       mini_ruler_ratio(data.statistic.P25.value, min_val, max_val) * f.width;
@@ -491,30 +519,46 @@ function draw_cdf_sidebar(
     const p50_x =
       f.x +
       mini_ruler_ratio(data.statistic.P50.value, min_val, max_val) * f.width;
+    const iqr_w = Math.max(4, p75_x - p25_x);
+
     ctx.fillStyle = R.blue.main;
-    ctx.fillRect(p25_x, r_y - 5, Math.max(4, p75_x - p25_x), 10);
+    ctx.fillRect(p25_x, r_y - 5.5, iqr_w, 11);
+    ctx.fillStyle = R.blue.facets.hi;
+    ctx.fillRect(p25_x, r_y - 5.5, iqr_w, 2.5);
+
     ctx.fillStyle = T.axis_line;
     ctx.fillRect(f.x, r_y - 10, 3, 20);
     ctx.fillRect(f.x + f.width - 3, r_y - 10, 3, 20);
+
+    // Haloed gold P50 jewel dot so it separates crisply from blue IQR bar
     ctx.beginPath();
-    ctx.arc(p50_x, r_y, 7, 0, Math.PI * 2);
+    ctx.arc(p50_x, r_y, 9.5, 0, Math.PI * 2);
+    ctx.fillStyle = T.panel_well;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(p50_x, r_y, 6, 0, Math.PI * 2);
     ctx.fillStyle = R.gold.main;
     ctx.fill();
+    ctx.beginPath();
+    ctx.arc(p50_x, r_y, 1.8, 0, Math.PI * 2);
+    ctx.fillStyle = R.gold.facets.edge;
+    ctx.fill();
 
-    // MIN – MAX grouped interval reading + optional unit
-    ctx.font = make_font(400, 32, "ui");
-    const desired_unit_w = unit_suffix
-      ? Math.min(f.width * 0.22, ctx.measureText(unit_suffix).width)
+    // MIN – MAX grouped interval reading + tightened unit spacing
+    const unit_gap = 10;
+    ctx.font = make_font(400, 30, "ui");
+    const desired_unit_w = unit_clean
+      ? Math.min(f.width * 0.22, ctx.measureText(unit_clean).width)
       : 0;
     const max_span_w = Math.max(
       80,
-      f.width - (desired_unit_w > 0 ? desired_unit_w + 6 : 0),
+      f.width - (desired_unit_w > 0 ? desired_unit_w + unit_gap : 0),
     );
     const span_size = fit_interval_font_size(
       ctx,
       min_val,
       max_val,
-      56,
+      54,
       max_span_w,
       (sz) => make_font(600, sz, "mono"),
       16,
@@ -535,16 +579,16 @@ function draw_cdf_sidebar(
       "left",
     );
 
-    if (unit_suffix) {
-      const ux = f.x + drawn_w + 4;
+    if (unit_clean) {
+      const ux = f.x + drawn_w + unit_gap;
       const avail_u = f.x + f.width - ux;
       if (avail_u > 8) {
-        ctx.font = make_font(400, 32, "ui");
+        ctx.font = make_font(400, 30, "ui");
         ctx.fillStyle = T.text_secondary;
         ctx.fillText(
-          fit_text_ellipsis(ctx, unit_suffix, avail_u),
+          fit_text_ellipsis(ctx, unit_clean, avail_u),
           ux,
-          val_baseline,
+          val_baseline - 1,
         );
       }
     }
@@ -552,6 +596,7 @@ function draw_cdf_sidebar(
     if (range_model.is_truncated) {
       ctx.font = make_font(400, 26, "ui");
       ctx.fillStyle = T.text_muted;
+      ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(
         fit_text_ellipsis(
@@ -592,7 +637,7 @@ function draw_page_note(
 }
 
 /**
- * Renders the full 3840x2160 v3 visualization scene (Dark or Light theme) onto
+ * Renders the full 3840x2160 visualization scene (Dark or Light theme) onto
  * `ctx` at the requested chart type and animation timestamp (`elapsed_ms`).
  * Used identically by interactive preview, edit backdrop, and 4K PNG/MP4 export.
  */
