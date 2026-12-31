@@ -1,4 +1,6 @@
 import {
+  DESKTOP_GSR_DRAG_EVENT_NAME,
+  DESKTOP_OPEN_GSR_EVENT_NAME,
   SIMULATION_EVENT_NAME,
   type AppLink,
   type CancelSimulationRequest,
@@ -8,6 +10,7 @@ import {
   type DesktopCommand,
   type DesktopError,
   type DesktopErrorCode,
+  type DesktopGsrDragState,
   type DisplayTheme,
   type InstalledConfig,
   type ResultCandidateSession,
@@ -100,6 +103,8 @@ export function toDesktopError(reason: unknown): DesktopCommandError {
 
 export interface TauriDesktopClient {
   openAppLink(link: AppLink): Promise<void>;
+  openDataDirectory(): Promise<void>;
+  openLogsDirectory(): Promise<void>;
   listConfigs(): Promise<InstalledConfig[]>;
   getConfigRepositoryState(): Promise<ConfigRepositoryState>;
   refreshConfigRepository(force?: boolean): Promise<ConfigRepositoryState>;
@@ -117,6 +122,9 @@ export interface TauriDesktopClient {
   ): Promise<SimulationTaskSnapshot>;
   openResultsDirectory(): Promise<void>;
   selectGsrResult(
+    defaultTheme?: DisplayTheme,
+  ): Promise<ResultCandidateSession | null>;
+  takePendingGsrResult(
     defaultTheme?: DisplayTheme,
   ): Promise<ResultCandidateSession | null>;
   openSimulationResult(
@@ -151,6 +159,10 @@ export interface TauriDesktopClient {
   onSimulationEvent(
     listener: (event: SimulationTaskEvent) => void,
   ): Promise<TauriUnlisten>;
+  onOpenGsrRequested(listener: () => void): Promise<TauriUnlisten>;
+  onGsrDragState(
+    listener: (state: DesktopGsrDragState) => void,
+  ): Promise<TauriUnlisten>;
 }
 
 export function createTauriDesktopClient(
@@ -169,6 +181,8 @@ export function createTauriDesktopClient(
 
   return {
     openAppLink: (link) => call<void>("open_app_link", { link }),
+    openDataDirectory: () => call<void>("open_data_directory"),
+    openLogsDirectory: () => call<void>("open_logs_directory"),
     listConfigs: () => call<InstalledConfig[]>("list_configs"),
     getConfigRepositoryState: () =>
       call<ConfigRepositoryState>("get_config_repository_state"),
@@ -195,6 +209,11 @@ export function createTauriDesktopClient(
     selectGsrResult: (defaultTheme) =>
       call<ResultCandidateSession | null>(
         "select_gsr_result",
+        defaultTheme === undefined ? undefined : { defaultTheme },
+      ),
+    takePendingGsrResult: (defaultTheme) =>
+      call<ResultCandidateSession | null>(
+        "take_pending_gsr_result",
         defaultTheme === undefined ? undefined : { defaultTheme },
       ),
     openSimulationResult: (defaultTheme) =>
@@ -255,6 +274,25 @@ export function createTauriDesktopClient(
       try {
         return await transport.listen<SimulationTaskEvent>(
           SIMULATION_EVENT_NAME,
+          listener,
+        );
+      } catch (reason) {
+        throw toDesktopError(reason);
+      }
+    },
+    onOpenGsrRequested: async (listener) => {
+      try {
+        return await transport.listen<void>(DESKTOP_OPEN_GSR_EVENT_NAME, () =>
+          listener(),
+        );
+      } catch (reason) {
+        throw toDesktopError(reason);
+      }
+    },
+    onGsrDragState: async (listener) => {
+      try {
+        return await transport.listen<DesktopGsrDragState>(
+          DESKTOP_GSR_DRAG_EVENT_NAME,
           listener,
         );
       } catch (reason) {

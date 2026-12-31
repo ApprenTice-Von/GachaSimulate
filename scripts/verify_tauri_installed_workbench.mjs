@@ -738,10 +738,87 @@ async function main() {
         `Leftover temp export files: ${exportFiles}`,
       );
 
-      // 4. Verify zero console/page errors and graceful WM_CLOSE exit
+      // 4. Verify rotating log file and single-instance .gsr activation handoff
+      const logFilePath = path.join(dataDir, "logs", "gachasimulate.log");
+      const logStat = await fs.stat(logFilePath);
+      assert.ok(
+        logStat.isFile() && logStat.size > 0,
+        `Expected non-empty log file at ${logFilePath}`,
+      );
+
+      await app.page.getByTestId("nav-simulation").click();
+      await app.page
+        .getByTestId("simulation-config-select")
+        .waitFor({ timeout: 5_000 });
+
+      const isolatedPath = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`;
+      const secondaryExit = await new Promise((resolve, reject) => {
+        const secondary = spawn(appExe, [gsrPath], {
+          env: {
+            ...process.env,
+            Path: isolatedPath,
+            PATH: isolatedPath,
+            GACHASIMULATE_DATA_DIR: dataDir,
+            WEBVIEW2_USER_DATA_FOLDER: path.join(
+              testRoot,
+              "webview2-secondary",
+            ),
+          },
+          stdio: "ignore",
+        });
+        const timer = setTimeout(() => {
+          try {
+            secondary.kill();
+          } catch {
+            // ignore
+          }
+          reject(
+            new Error("Timed out waiting for secondary instance delegation"),
+          );
+        }, 15_000);
+        secondary.once("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        secondary.once("exit", (code, signal) => {
+          clearTimeout(timer);
+          resolve({ code, signal });
+        });
+      });
+      assert.equal(
+        secondaryExit.code,
+        0,
+        `Expected secondary instance to delegate with exit 0, got ${JSON.stringify(secondaryExit)}`,
+      );
+      await app.page
+        .getByTestId("visualize-canvas")
+        .waitFor({ timeout: 15_000 });
+      await app.page
+        .locator('[data-testid="visualize-root"][data-animation-state="idle"]')
+        .waitFor({ timeout: 10_000 });
+
+      // 5. Verify zero console/page errors, graceful WM_CLOSE exit, and persisted window state
       assert.deepEqual(app.consoleErrors, []);
       assert.deepEqual(app.pageErrors, []);
       await app.closeGracefully();
+
+      const windowStatePath = path.join(dataDir, "window-state.json");
+      const savedWindowState = JSON.parse(
+        await fs.readFile(windowStatePath, "utf8"),
+      );
+      assert.equal(typeof savedWindowState.x, "number");
+      assert.equal(typeof savedWindowState.y, "number");
+      assert.ok(
+        typeof savedWindowState.width === "number" &&
+          savedWindowState.width >= 1280,
+        `Expected persisted width >= 1280, got ${savedWindowState.width}`,
+      );
+      assert.ok(
+        typeof savedWindowState.height === "number" &&
+          savedWindowState.height >= 720,
+        `Expected persisted height >= 720, got ${savedWindowState.height}`,
+      );
+      assert.equal(typeof savedWindowState.maximized, "boolean");
     } catch (err) {
       await app.browser.close().catch(() => {});
       try {
@@ -765,6 +842,8 @@ async function main() {
           "offline_local_config_simulation",
           "inline_edit_and_sidecar_save",
           "real_4k_png_and_mp4_export_with_ffprobe_metadata",
+          "local_rotating_log_and_single_instance_gsr_handoff",
+          "window_state_persisted_on_wm_close",
           "zero_console_and_page_errors",
           "wm_close_exit_0_zero_stray_processes",
         ],

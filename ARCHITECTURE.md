@@ -20,7 +20,7 @@ Analysis + DisplayConfig v3 -> CurveViewModel (BigInt) -> Shared Canvas 2D Scene
 - `crates/gachasimulate-desktop-contract/`：前后端共用的桌面命令、事件、`DisplayConfig v3`、导出协议与共享 JSON fixture。
 - `crates/gachasimulate-config-store/`：官方 HTTPS 目录刷新（Windows Schannel，HTTP 429 / 非 2xx 直接报错不做自动休眠重试）、ZIP 下载校验（内存解压并通过完整校验后再写入暂存目录并原子切换，不维护 WAL 事务日志或重解析点拒绝锁）、跨进程根目录锁（`.store.lock`）与有界本地目录扫描（最多 64 文件、单文件 ≤ 1 MiB）。
 - `crates/gachasimulate-host/`：独立 `gachasimulate-worker` 子进程宿主、`SimulationHost`（O(1) 临时 GSR 头尾复核与启动时陈旧临时文件清理）、`ResultSessionHost`（默认 GSR 选择目录解析、两阶段会话确认与原子 sidecar 读写）以及 `ExportHost`（合并后的 `select_export_destination` 握手、FFmpeg `rawvideo` 编码、`.partial` 写后直接原子替换提交与尽力临时文件清理）。
-- `src-tauri/`：最小权限 Tauri v2 壳（26 个 `AppManifest` ACL 命令、严格无 `'unsafe-eval'` CSP、WebView2 `SharedFrameBuffers` 4K RGBA 零拷贝传输、原生对话框与有限超时非阻塞关闭流程）。
+- `src-tauri/`：最小权限 Tauri v2 壳（29 个 `AppManifest` ACL 命令、严格无 `'unsafe-eval'` CSP、按数据目录作用域隔离的 Windows 单实例唤醒与启动错误弹窗、本地轮转日志、窗口状态恢复、`.gsr` 命令行/拖放打开、WebView2 `SharedFrameBuffers` 4K RGBA 零拷贝传输、原生对话框与有限超时非阻塞关闭流程）。
 - `src/shared/`：TypeScript 桌面契约、导出契约、展示字段辅助（`result_editor.ts`）与用户输入边界校验器（与 Rust fixture 保持对齐；内部可信 IPC 响应与事件不做逐字段运行时重验）。
 - `src/visualize/`：平台无关的 `Analysis` / `DisplayConfig v3` 校验、单遍 `BigInt` 曲线与分布派生模型（`data/curve_model.ts`、`distribution.ts`、`pmf.ts`、`hazard.ts`）、共享动画时间轴（`animation/`）与共享双主题 Canvas 2D 场景（`canvas/`，含 `geometry_3d.ts`、`motif_3d.ts`、`summary_chart.ts`、`cdf_chart.ts`、`pmf_chart.ts`、`hazard_chart.ts`、`derivation_cache.ts` 及 `0.5px` 像素列高基数 CDF 折线抽稀）。
 - `src/renderer/`：React 工作台与 Tauri 客户端适配。`pages/` 承载模拟、配置仓库、结果可视化（含完整画面与图表预览视图）和设置页；`tauri_result_session_controller.ts` 管理两阶段结果会话、统一 `DisplayConfig v3` 草稿队列与非持久化当前图表状态；`TauriExportWorkflow` 与 `TauriExportRunner` 在应用顶层持有独立于页面挂载状态的离屏 Canvas 导出帧泵与 WebView2 共享缓冲区注册表。
@@ -28,7 +28,7 @@ Analysis + DisplayConfig v3 -> CurveViewModel (BigInt) -> Shared Canvas 2D Scene
 
 ## 桌面配置与存储
 
-Tauri 宿主在应用本地数据目录 `<data_root>`（可通过 `GACHASIMULATE_DATA_DIR` 覆盖）下管理桌面数据：已安装配置位于 `configs/installed/`，模拟结果位于 `results/`，并通过 `<data_root>/configs/.store.lock` 防止多实例并发写入同一数据目录。结果展示字段与各图专属参数统一保存为 GSR 对应的独立 sidecar（`<stem>.visualize.json`），格式与保存规则见 [DisplayConfig](<docs/DISPLAY_CONFIG.md>)。
+Tauri 宿主在应用本地数据目录 `<data_root>`（可通过 `GACHASIMULATE_DATA_DIR` 覆盖）下管理桌面数据：已安装配置位于 `configs/installed/`，模拟结果位于 `results/`，运行日志位于 `logs/gachasimulate.log`（按体积轮转），窗口几何状态保存于 `window-state.json`，并通过单实例命名互斥锁/管道与 `<data_root>/configs/.store.lock` 防止多实例并发写入同一数据目录。结果展示字段与各图专属参数统一保存为 GSR 对应的独立 sidecar（`<stem>.visualize.json`），格式与保存规则见 [DisplayConfig](<docs/DISPLAY_CONFIG.md>)。
 
 模拟表单的统计物品列表来自当前配置快照 `config.yaml` 的 `items`，默认优先选择 `draw_count`，否则选择第一项。
 

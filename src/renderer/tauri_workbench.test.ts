@@ -6,11 +6,14 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  DESKTOP_GSR_DRAG_EVENT_NAME,
+  DESKTOP_OPEN_GSR_EVENT_NAME,
   DISPLAY_CONFIG_JSON_BYTE_LIMIT,
   DISPLAY_CONFIG_MAX_BIN_WIDTH,
   DISPLAY_CONFIG_VERSION,
   SIMULATION_EVENT_NAME,
   type DesktopCommand,
+  type DesktopGsrDragState,
   type DisplayConfig,
   type DisplayTheme,
   type ResultCandidateSession,
@@ -1490,5 +1493,144 @@ test("TauriDesktopClient forwards optional defaultTheme and TauriResultSessionCo
       controller.get_snapshot().result!.fields,
     ),
     0,
+  );
+});
+
+test("TauriDesktopClient and TauriResultSessionController handle pending GSR, drag events, and local directory commands", async () => {
+  const candidate = load_fixture<ResultCandidateSession>(
+    "result-candidate-large-total.json",
+  );
+  let queued: ResultCandidateSession | null = null;
+  const mock = create_mock_transport({
+    open_data_directory: () => undefined,
+    open_logs_directory: () => undefined,
+    take_pending_gsr_result: () => {
+      const next = queued;
+      queued = null;
+      return next;
+    },
+    confirm_result_session: () => ({
+      confirmed: true,
+      activeSessionId: candidate.sessionId,
+    }),
+  });
+  const client = createTauriDesktopClient(mock.transport);
+
+  await client.openDataDirectory();
+  await client.openLogsDirectory();
+  assert.deepEqual(mock.calls.slice(0, 2), [
+    { command: "open_data_directory", args: undefined },
+    { command: "open_logs_directory", args: undefined },
+  ]);
+
+  let openRequestedCount = 0;
+  const dragStates: DesktopGsrDragState[] = [];
+  const unlistenOpen = await client.onOpenGsrRequested(() => {
+    openRequestedCount += 1;
+  });
+  const unlistenDrag = await client.onGsrDragState((state) => {
+    dragStates.push(state);
+  });
+  mock.emit(DESKTOP_OPEN_GSR_EVENT_NAME, undefined);
+  mock.emit(DESKTOP_GSR_DRAG_EVENT_NAME, { active: true, valid: true });
+  mock.emit(DESKTOP_GSR_DRAG_EVENT_NAME, { active: false, valid: false });
+  unlistenOpen();
+  unlistenDrag();
+
+  assert.equal(openRequestedCount, 1);
+  assert.deepEqual(dragStates, [
+    { active: true, valid: true },
+    { active: false, valid: false },
+  ]);
+
+  const controller = new TauriResultSessionController(client, () => "dark");
+  // Empty pending queue leaves status untouched and returns false
+  assert.equal(await controller.open_pending_result(), false);
+  assert.equal(controller.get_snapshot().result, null);
+  assert.equal(controller.get_snapshot().load_error, null);
+  assert.equal(controller.get_snapshot().status, undefined);
+
+  // Queued pending GSR is confirmed via two-phase handshake
+  queued = candidate;
+  assert.equal(await controller.open_pending_result(), true);
+  assert.equal(
+    controller.get_snapshot().result?.sessionId,
+    candidate.sessionId,
+  );
+  assert.deepEqual(
+    mock.calls.filter((c) => c.command === "take_pending_gsr_result").at(-1)
+      ?.args,
+    { defaultTheme: "dark" },
+  );
+
+  const { TauriSettingsPage } = await import("./pages/TauriSettingsPage");
+  const markup = renderToStaticMarkup(
+    createElement(TauriSettingsPage, {
+      client,
+      theme: "system",
+      on_theme: () => {},
+      theme_error: null,
+    }),
+  );
+  assert.match(markup, /数据与日志/);
+  assert.match(markup, /打开数据目录/);
+  assert.match(markup, /打开日志目录/);
+});
+
+test("TauriResultSessionController drains overlapping pending GSR opens once in-flight load finishes", async () => {
+  const firstCandidate = load_fixture<ResultCandidateSession>(
+    "result-candidate-large-total.json",
+  );
+  const secondCandidate: ResultCandidateSession = {
+    ...firstCandidate,
+    sessionId: "session-pending-second",
+    filename: "second-dropped.gsr",
+  };
+
+  let releaseFirst!: (value: ResultCandidateSession) => void;
+  const firstPromise = new Promise<ResultCandidateSession>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let queued: ResultCandidateSession | null = null;
+  let takeCalls = 0;
+
+  const mock = create_mock_transport({
+    select_gsr_result: () => firstPromise,
+    take_pending_gsr_result: () => {
+      takeCalls += 1;
+      const next = queued;
+      queued = null;
+      return next;
+    },
+    confirm_result_session: (args) => {
+      const request = (args as { request: { sessionId: string } }).request;
+      return {
+        confirmed: true,
+        activeSessionId: request.sessionId,
+      };
+    },
+  });
+  const client = createTauriDesktopClient(mock.transport);
+  const controller = new TauriResultSessionController(client, () => "light");
+
+  // Start an in-flight load, then trigger overlapping pending GSR activations.
+  const firstLoad = controller.select_result();
+  queued = secondCandidate;
+  const pendingA = controller.open_pending_result();
+  const pendingB = controller.open_pending_result();
+  assert.equal(pendingA, pendingB);
+  assert.equal(takeCalls, 0);
+
+  releaseFirst(firstCandidate);
+  assert.equal(await firstLoad, true);
+  assert.equal(await pendingA, true);
+  assert.equal(takeCalls, 1);
+  assert.equal(
+    controller.get_snapshot().result?.sessionId,
+    secondCandidate.sessionId,
+  );
+  assert.equal(
+    controller.get_snapshot().result?.filename,
+    secondCandidate.filename,
   );
 });

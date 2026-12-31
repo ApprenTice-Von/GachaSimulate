@@ -149,6 +149,8 @@ function validate_save_display(display: DisplayConfig): void {
 export class TauriResultSessionController {
   private session: ActiveSession | null = null;
   private loading: Promise<boolean> | null = null;
+  private pending_drain = false;
+  private pending_drain_promise: Promise<boolean> | null = null;
   private load_id = 0;
   private readonly listeners = new Set<() => void>();
   private state: TauriResultSessionState = {
@@ -170,7 +172,8 @@ export class TauriResultSessionController {
       | "openSimulationResult"
       | "confirmResultSession"
       | "saveResultFields"
-    >,
+    > &
+      Partial<Pick<TauriDesktopClient, "takePendingGsrResult">>,
     private readonly get_default_theme?: () => DisplayTheme,
   ) {}
 
@@ -196,6 +199,28 @@ export class TauriResultSessionController {
       this.client.selectGsrResult(this.get_default_theme?.()),
     );
 
+  open_pending_result = (): Promise<boolean> => {
+    const take = this.client.takePendingGsrResult;
+    if (!take) return Promise.resolve(false);
+    if (this.loading) {
+      this.pending_drain = true;
+      if (!this.pending_drain_promise) {
+        this.pending_drain_promise = this.loading
+          .catch(() => false)
+          .then(() => {
+            this.pending_drain_promise = null;
+            if (!this.pending_drain) return false;
+            this.pending_drain = false;
+            return this.open_pending_result();
+          });
+      }
+      return this.pending_drain_promise;
+    }
+    return this.load_candidate(() => take(this.get_default_theme?.()), {
+      silent_empty: true,
+    });
+  };
+
   open_simulation_result = (): Promise<boolean> =>
     this.load_candidate(async () => {
       await this.save();
@@ -205,9 +230,12 @@ export class TauriResultSessionController {
 
   private load_candidate(
     load: () => Promise<ResultCandidateSession | null>,
+    options?: { silent_empty?: boolean },
   ): Promise<boolean> {
     if (this.loading) return this.loading;
     const request = ++this.load_id;
+    const prev_status = this.state.status;
+    const prev_load_status = this.state.load_status;
     this.update({
       loading: true,
       load_error: null,
@@ -219,7 +247,17 @@ export class TauriResultSessionController {
         const candidate = await Promise.resolve().then(load);
         if (request !== this.load_id) return false;
         if (!candidate) {
-          this.update({ status: "未选择文件。", load_status: "未选择文件。" });
+          if (options?.silent_empty) {
+            this.update({
+              status: prev_status,
+              load_status: prev_load_status,
+            });
+          } else {
+            this.update({
+              status: "未选择文件。",
+              load_status: "未选择文件。",
+            });
+          }
           return false;
         }
         // Build exact curve data & display model BEFORE confirming session switch.
