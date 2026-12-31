@@ -19,17 +19,17 @@
   stroke-width: 6;
 }
 .orbit-ring-track {
-  stroke: var(--workbench-selected-bg);
+  stroke: var(--workbench-orbit-ring-track);
 }
 .orbit-ring-progress {
-  stroke: var(--workbench-primary);
+  stroke: var(--workbench-accent);
   stroke-linecap: round;
   transition: stroke-dasharray 0.3s linear;
 }
 .orbit-progress-head {
   transform-origin: 220px 200px;
   transition: transform 0.3s linear;
-  --orbit-head-color: var(--workbench-primary);
+  --orbit-head-color: var(--workbench-accent);
 }
 .simulation-orbit[data-status="starting"] .orbit-progress-head,
 .simulation-orbit[data-status="running"] .orbit-progress-head,
@@ -79,6 +79,7 @@
   font-weight: 500;
 }
 .orbit-count {
+  fill: var(--workbench-text-muted);
   font-family: var(--workbench-font-mono);
   font-size: 15px;
   font-variant-numeric: tabular-nums;

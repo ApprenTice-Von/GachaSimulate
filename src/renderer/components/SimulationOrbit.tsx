@@ -121,7 +121,7 @@ export function SimulationOrbit({
               x2="1"
               y2="1"
             >
-              <stop stopColor="var(--workbench-surface)" />
+              <stop stopColor={`var(--workbench-card-${color}-top)`} />
               <stop
                 offset="1"
                 stopColor={`var(--workbench-card-${color}-surface)`}

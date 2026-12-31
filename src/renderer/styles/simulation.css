@@ -86,12 +86,12 @@
   /* Single-scale layout: always two columns for result items. */
   .simulation-item-panel {
     align-content: start;
-    background: var(--workbench-surface-muted);
-    border: 1px solid var(--workbench-border-subtle, var(--workbench-border));
+    background: var(--workbench-surface-recessed);
+    border: 1px solid var(--workbench-border-subtle);
     border-radius: var(--workbench-radius-panel);
     display: grid;
     flex: 1 1 0;
-    gap: 4px;
+    gap: 5px;
     grid-auto-rows: var(--workbench-item-row-height, 46px);
     grid-template-columns: repeat(2, minmax(0, 1fr));
     min-height: 0;
@@ -103,8 +103,8 @@
   .simulation-item {
     align-items: center;
     background: var(--workbench-surface);
-    border: 1px solid var(--workbench-border-subtle, transparent);
-    border-radius: var(--workbench-radius-card, var(--workbench-radius-panel));
+    border: 1px solid var(--workbench-border-subtle);
+    border-radius: var(--workbench-radius-card);
     box-sizing: border-box;
     color: var(--workbench-text-muted);
     cursor: pointer;
@@ -126,7 +126,8 @@
   .simulation-item:has(input:checked) {
     background: var(--workbench-selected-bg);
     border-color: var(--workbench-selected-border);
-    box-shadow: inset 3px 0 0 var(--workbench-primary);
+    box-shadow: inset var(--workbench-selection-stripe) 0 0
+      var(--workbench-accent);
   }
 
   .simulation-item input {
@@ -190,8 +191,9 @@
 
   .output-item {
     align-items: baseline;
-    background: var(--workbench-surface-muted);
-    border-left: 2px solid var(--workbench-primary);
+    background: var(--workbench-surface-recessed);
+    border: 1px solid var(--workbench-border-subtle);
+    border-left: var(--workbench-selection-stripe) solid var(--workbench-accent);
     display: flex;
     gap: 6px;
     margin-top: var(--workbench-space-sm);
@@ -243,7 +245,7 @@
 
   .simulation-status {
     align-items: center;
-    border-top: 1px solid var(--workbench-border);
+    border-top: 1px solid var(--workbench-border-subtle);
     color: var(--workbench-text-muted);
     display: flex;
     font-size: var(--workbench-font-meta);
@@ -269,7 +271,7 @@
 
   .simulation-view-result:hover:not(:disabled) {
     background: var(--workbench-selected-bg);
-    border-color: var(--workbench-primary);
-    color: var(--workbench-primary);
+    border-color: var(--workbench-accent);
+    color: var(--workbench-selected-text);
   }
 }

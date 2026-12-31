@@ -514,7 +514,7 @@ export function TauriResultVisualizePage({
                   }
                   onClick={save}
                 >
-                  <Save size={14} aria-hidden="true" />
+                  <WorkbenchIcon icon={Save} size={14} aria-hidden="true" />
                   <span>保存</span>
                 </Button>
                 <Button
@@ -524,7 +524,7 @@ export function TauriResultVisualizePage({
                   disabled={finishing || loading || export_active}
                   onClick={() => void finish()}
                 >
-                  <Check size={14} aria-hidden="true" />
+                  <WorkbenchIcon icon={Check} size={14} aria-hidden="true" />
                   <span>完成编辑</span>
                 </Button>
               </>
@@ -550,7 +550,7 @@ export function TauriResultVisualizePage({
                       disabled={session.saving || loading || export_active}
                       onClick={save}
                     >
-                      <Save size={14} aria-hidden="true" />
+                      <WorkbenchIcon icon={Save} size={14} aria-hidden="true" />
                       <span>保存</span>
                     </Button>
                     <span className="viz-toolbar-divider" aria-hidden="true" />
@@ -566,7 +566,11 @@ export function TauriResultVisualizePage({
                     disabled={is_animating || loading || export_active}
                     onClick={() => set_replay_token((n) => n + 1)}
                   >
-                    <RotateCcw size={14} aria-hidden="true" />
+                    <WorkbenchIcon
+                      icon={RotateCcw}
+                      size={14}
+                      aria-hidden="true"
+                    />
                     <span>重播动画</span>
                   </Button>
                 )}
@@ -577,7 +581,11 @@ export function TauriResultVisualizePage({
                   disabled={loading || export_active}
                   onClick={() => void on_select_result()}
                 >
-                  <FolderOpen size={14} aria-hidden="true" />
+                  <WorkbenchIcon
+                    icon={FolderOpen}
+                    size={14}
+                    aria-hidden="true"
+                  />
                   <span>更换结果</span>
                 </Button>
                 <Button
@@ -590,7 +598,7 @@ export function TauriResultVisualizePage({
                     set_edit_mode(true);
                   }}
                 >
-                  <Pencil size={14} aria-hidden="true" />
+                  <WorkbenchIcon icon={Pencil} size={14} aria-hidden="true" />
                   <span>编辑</span>
                 </Button>
                 <Button
@@ -600,7 +608,7 @@ export function TauriResultVisualizePage({
                   disabled={loading || export_active}
                   onClick={on_export}
                 >
-                  <Download size={14} aria-hidden="true" />
+                  <WorkbenchIcon icon={Download} size={14} aria-hidden="true" />
                   <span>导出素材</span>
                 </Button>
               </>

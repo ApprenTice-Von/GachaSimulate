@@ -43,7 +43,7 @@ export function TauriSettingsPage({
       aria-labelledby="settings-title"
     >
       <PageHeader icon={Settings} title="设置" title_id="settings-title" />
-      <div className="settings-body">
+      <div className="settings-body workbench-scroll-region">
         <div className="settings-content">
           <Panel
             className="settings-panel"
