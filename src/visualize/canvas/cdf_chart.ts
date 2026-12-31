@@ -155,6 +155,20 @@ export function compute_canvas_marker_views(
   const mean = markers.find((m) => m.key === "MEAN");
   const p50_is_greater_than_mean = (p50?.draw ?? 0n) > (mean?.draw ?? 0n);
 
+  // Measure proximity between P50 and MEAN so MEAN avoids cutting across shallow
+  // incoming curves when P50 is far away, while still separating cleanly when close.
+  let p50_near_mean = false;
+  if (p50 && mean) {
+    const p50_px = plot.left + clamp(p50.x_ratio, 0, 1) * plot.width;
+    const p50_py =
+      plot.bottom -
+      clamp(CDF_MARKER_VIEW_CONFIG.P50.quantile_level ?? p50.level, 0, 1) *
+        plot.height;
+    const mean_px = plot.left + clamp(mean.x_ratio, 0, 1) * plot.width;
+    const mean_py = plot.bottom - clamp(mean.level, 0, 1) * plot.height;
+    p50_near_mean = Math.hypot(p50_px - mean_px, p50_py - mean_py) < 150;
+  }
+
   const raw_views = markers.map((marker) => {
     const visual = CANVAS_MARKER_VISUALS[marker.weight];
     const color = palette.markers[marker.key];
@@ -173,13 +187,13 @@ export function compute_canvas_marker_views(
     if (marker.key === "MIN") {
       // MIN prefers upper-right of endpoint per VISUALIZATION_DESIGN.md
       label_x = x + 16;
-      label_y = y - 20;
+      label_y = y - 22;
       text_align = "left";
       text_baseline = "bottom";
     } else if (marker.key === "MAX") {
       // MAX prefers upper-left of endpoint per VISUALIZATION_DESIGN.md
       label_x = x - 24;
-      label_y = y - 20;
+      label_y = y - 22;
       text_align = "right";
       text_baseline = "bottom";
       label_text = "MAX ";
@@ -189,14 +203,23 @@ export function compute_canvas_marker_views(
       text_align = "left";
       text_baseline = "middle";
     } else if (marker.key === "MEAN") {
-      label_x = x - 28;
-      label_y = p50_is_greater_than_mean ? y + 12 : y - 16;
-      text_align = "right";
-      text_baseline = p50_is_greater_than_mean ? "top" : "bottom";
-      label_text = "MEAN ";
+      if (p50_is_greater_than_mean && p50_near_mean) {
+        label_x = x - 28;
+        label_y = y + 14;
+        text_align = "right";
+        text_baseline = "top";
+        label_text = "MEAN ";
+      } else {
+        // Open whitespace above-left of monotonic rising staircase
+        label_x = x - 24;
+        label_y = y - 24;
+        text_align = "right";
+        text_baseline = "bottom";
+        label_text = "MEAN ";
+      }
     } else if (marker.key === "P50") {
       label_x = p50_is_greater_than_mean ? x - 28 : x + 28;
-      label_y = p50_is_greater_than_mean ? y - 12 : y + 18;
+      label_y = p50_is_greater_than_mean ? y - 14 : y + 18;
       text_align = p50_is_greater_than_mean ? "right" : "left";
       text_baseline = p50_is_greater_than_mean ? "bottom" : "top";
       label_text = p50_is_greater_than_mean ? "P50 " : "P50";
@@ -521,10 +544,10 @@ function stroke_partial_polyline(
 }
 
 /**
- * Draws the v3 parameterized CDF chart slab at `(origin_x, origin_y)` with size
+ * Draws the parameterized CDF chart slab at `(origin_x, origin_y)` with size
  * `(width, height)`. Uses flat solid/alpha fills (zero gradients), single-outline
- * 2.5D slab + recessed plot well, crisp blue staircase, MEAN-only horizontal
- * guide, and dual Light/Dark theme palettes.
+ * 2.5D slab + recessed plot well, crisp 7.5px blue staircase, MEAN-only
+ * horizontal guide, concentric target glyphs, and calibrated dual palettes.
  */
 export function draw_cdf_chart(
   ctx: Canvas2DContext,
@@ -609,25 +632,58 @@ export function draw_cdf_chart(
       (v) => `${Math.round(v * 100)}%`,
     );
 
-    // Subtle 5% & 95% full-width dashed reference lines + right-edge labels
-    ctx.save();
-    ctx.strokeStyle = T.ref_line;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([12, 14]);
+    // Subtle 5% & 95% full-width dashed reference lines + precision right-edge ticks & tags
     for (const ref of Y_REFERENCE_TICKS) {
       const yy = plot.bottom - ref * plot.height;
+      const is_95 = ref === 0.95;
+      const ref_text = `${Math.round(ref * 100)}%`;
+
+      ctx.save();
+      ctx.strokeStyle = is_95 ? R.red.main : T.ref_line;
+      ctx.globalAlpha *= is_95 ? 0.34 : 1;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 12]);
       ctx.beginPath();
       ctx.moveTo(plot.left, yy);
       ctx.lineTo(plot.right, yy);
       ctx.stroke();
+      ctx.restore();
 
-      ctx.font = make_font(400, 30, "mono");
-      ctx.fillStyle = ref === 0.95 ? R.red.text : T.text_muted;
+      // Solid 8px end-tick anchoring right-edge label to reference line
+      ctx.save();
+      ctx.strokeStyle = is_95 ? R.red.main : T.axis_line;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(plot.right, yy);
+      ctx.lineTo(plot.right + 8, yy);
+      ctx.stroke();
+
+      ctx.font = make_font(is_95 ? 600 : 400, 28, "mono");
+      const label_w = ctx.measureText(ref_text).width;
+      const label_x = plot.right + 16;
+
+      if (is_95) {
+        const tag_x = label_x - 6;
+        const tag_w = label_w + 12;
+        const tag_h = 34;
+        const tag_y = yy - tag_h / 2;
+        ctx.fillStyle = T.cutoff_pill_bg;
+        ctx.fillRect(tag_x, tag_y, tag_w, tag_h);
+        ctx.save();
+        ctx.strokeStyle = R.red.main;
+        ctx.globalAlpha *= 0.35;
+        ctx.lineWidth = 1.25;
+        ctx.strokeRect(tag_x + 0.5, tag_y + 0.5, tag_w - 1, tag_h - 1);
+        ctx.restore();
+      }
+
+      ctx.fillStyle = is_95 ? R.red.text : T.text_muted;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(`${Math.round(ref * 100)}%`, plot.right + 18, yy);
+      ctx.fillText(ref_text, label_x, yy);
+      ctx.restore();
     }
-    ctx.restore();
 
     ctx.restore();
   }
@@ -685,10 +741,9 @@ export function draw_cdf_chart(
 
   for (let index = 0; index < marker_views.length; index += 1) {
     const view = marker_views[index];
-    const is_primary =
-      view.marker.key === "P50" ||
-      view.marker.key === "MEAN" ||
-      view.marker.key === "P95";
+    const is_solid_stem =
+      view.marker.key === "P50" || view.marker.key === "P95";
+    const is_primary = is_solid_stem || view.marker.key === "MEAN";
     const line_progress = progress.marker_line(
       marker_line_index_by_key.get(view.marker.key) ?? index,
       view.marker.key,
@@ -698,8 +753,8 @@ export function draw_cdf_chart(
       ctx.save();
       ctx.globalAlpha *= (is_primary ? 0.78 : 0.36) * line_progress.opacity;
       ctx.strokeStyle = view.dot_color;
-      ctx.lineWidth = is_primary ? 3.5 : 2;
-      if (view.marker.key === "P50" || view.marker.key === "P95") {
+      ctx.lineWidth = is_primary ? 3.2 : 2;
+      if (is_solid_stem) {
         ctx.setLineDash([]);
       } else {
         ctx.setLineDash([10, 12]);
@@ -709,6 +764,12 @@ export function draw_cdf_chart(
       ctx.moveTo(view.x, plot.bottom);
       ctx.lineTo(view.x, top_y);
       ctx.stroke();
+
+      // Precision X-axis base anchor tick on primary solid stems (P50 / P95)
+      if (is_solid_stem) {
+        ctx.fillStyle = view.dot_color;
+        ctx.fillRect(view.x - 5, plot.bottom - 2, 10, 4);
+      }
       ctx.restore();
     }
   }
@@ -726,7 +787,7 @@ export function draw_cdf_chart(
     ctx.restore();
   }
 
-  // 6. Marker points / hollow MEAN diamond & borderless haloed labels
+  // 6. Marker glyphs (concentric P50/P95 targets, hollow MEAN diamond) & haloed labels
   for (let index = 0; index < marker_views.length; index += 1) {
     const view = marker_views[index];
     const visual = CANVAS_MARKER_VISUALS[view.marker.weight];
@@ -749,11 +810,39 @@ export function draw_cdf_chart(
         ctx.fillStyle = T.marker_halo;
         ctx.fill();
         ctx.strokeStyle = view.dot_color;
-        ctx.lineWidth = 5;
+        ctx.lineWidth = 4.5;
         ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(view.x, view.y, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = view.dot_color;
+        ctx.fill();
+      } else if (view.marker.key === "P50" || view.marker.key === "P95") {
+        const edge_pip =
+          view.marker.key === "P50" ? R.gold.facets.edge : R.red.facets.edge;
+        ctx.beginPath();
+        ctx.arc(view.x, view.y, visual.point_radius + 6, 0, Math.PI * 2);
+        ctx.fillStyle = T.marker_halo;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(view.x, view.y, visual.point_radius + 2.5, 0, Math.PI * 2);
+        ctx.strokeStyle = view.dot_color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(view.x, view.y, visual.point_radius - 2, 0, Math.PI * 2);
+        ctx.fillStyle = view.dot_color;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(view.x, view.y, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = edge_pip;
+        ctx.fill();
       } else {
         ctx.beginPath();
-        ctx.arc(view.x, view.y, visual.point_radius + 5, 0, Math.PI * 2);
+        ctx.arc(view.x, view.y, visual.point_radius + 4.5, 0, Math.PI * 2);
         ctx.fillStyle = T.marker_halo;
         ctx.fill();
 

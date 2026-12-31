@@ -143,7 +143,8 @@ export function compute_percentage_y_ticks(y_axis_max: number): number[] {
 }
 
 /**
- * Draws the v3 neutral vertical bar + Medium section heading.
+ * Draws the precision neutral vertical bar (with subtle top catch-light cap) +
+ * Medium section heading.
  */
 export function draw_section_heading(
   ctx: Canvas2DContext,
@@ -153,19 +154,23 @@ export function draw_section_heading(
   center_y: number,
   size = 42,
 ): void {
-  const bh = Math.round(size * 0.62);
+  const bh = Math.round(size * 0.66);
+  const top_y = center_y - bh / 2;
   ctx.fillStyle = palette.colors.section_bar;
-  ctx.fillRect(x, center_y - bh / 2, 6, bh);
+  ctx.fillRect(x, top_y, 4.5, bh);
+  ctx.fillStyle = palette.colors.corner;
+  ctx.fillRect(x, top_y, 4.5, 3);
+
   ctx.font = make_font(500, size, "ui");
   ctx.fillStyle = palette.colors.text_primary;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(title, x + 20, center_y);
+  ctx.fillText(title, x + 18, center_y);
 }
 
 /**
- * Draws the animated v3 2.5D chart slab shell (single outline, extruded bottom
- * and right thickness polygons, precision 4-corner ticks; zero gradients).
+ * Draws the animated 2.5D chart slab shell (single outline, extruded bottom
+ * and right thickness polygons, precision 4-corner registration ticks; zero gradients).
  */
 export function draw_chart_shell(
   ctx: Canvas2DContext,
@@ -189,9 +194,9 @@ export function draw_chart_shell(
 }
 
 /**
- * Draws the v3 chart slab header row: left neutral accent bar + title, optional
- * right-side left-accented status pill(s), right-aligned subtitle, and 1.5px
- * bottom hairline at `origin_y + 108`.
+ * Draws the chart slab header row: left neutral architectural bar + title,
+ * optional right-side framed status pill(s), right-aligned subtitle, and 1.5px
+ * bottom hairline with subtle left registration tick at `origin_y + 108`.
  */
 export function draw_chart_header(
   ctx: Canvas2DContext,
@@ -207,7 +212,7 @@ export function draw_chart_header(
   const cy = origin_y + 62;
   draw_section_heading(ctx, palette, title, origin_x + 48, cy, 42);
   ctx.font = make_font(500, 42, "ui");
-  const title_end_x = origin_x + 48 + 20 + ctx.measureText(title).width;
+  const title_end_x = origin_x + 48 + 18 + ctx.measureText(title).width;
 
   let right_cursor = origin_x + width - 48;
   const pills: readonly HeaderStatusPill[] =
@@ -226,18 +231,27 @@ export function draw_chart_header(
       const avail_zone = Math.max(120, right_cursor - title_end_x - 36);
       const max_pill_text_w = Math.max(
         120,
-        (avail_zone - pill_gap * (remaining - 1)) / remaining - 40,
+        (avail_zone - pill_gap * (remaining - 1)) / remaining - 42,
       );
       const fitted_pill = fit_text_ellipsis(ctx, current.text, max_pill_text_w);
-      const pw = ctx.measureText(fitted_pill).width + 34;
-      const ph = 46;
+      const pw = ctx.measureText(fitted_pill).width + 38;
+      const ph = 44;
       const px = right_cursor - pw;
       const py = cy - ph / 2;
 
       ctx.fillStyle = current.bg;
       ctx.fillRect(px, py, pw, ph);
+
+      ctx.save();
+      ctx.strokeStyle = current.color;
+      ctx.globalAlpha *= 0.38;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+      ctx.strokeRect(px + 0.75, py + 0.75, pw - 1.5, ph - 1.5);
+      ctx.restore();
+
       ctx.fillStyle = current.color;
-      ctx.fillRect(px, py, 5, ph);
+      ctx.fillRect(px, py, 4, ph);
 
       ctx.fillStyle = current.color;
       ctx.textAlign = "center";
@@ -268,9 +282,9 @@ export function draw_chart_header(
 }
 
 /**
- * Draws the shared v3 recessed plot well, top-left Y-axis title inside the well,
- * differentiated horizontal/vertical dashed grids, 3px axes, grouped X ticks,
- * and X-axis title.
+ * Draws the shared recessed plot well, anchored top-left Y-axis title inside
+ * the well, differentiated horizontal/vertical dashed grids, crisp 2.5px axes
+ * with origin cross-tick, grouped X ticks, and X-axis title.
  */
 export function draw_axes_base(
   ctx: Canvas2DContext,
@@ -294,17 +308,17 @@ export function draw_axes_base(
     plot.well_height,
   );
 
-  // Independent top-left Y-axis title cleanly inside the recessed well
-  ctx.font = make_font(500, 34, "ui");
+  // Top-left Y-axis title cleanly aligned to Y spine inside recessed well
+  ctx.font = make_font(500, 30, "ui");
   ctx.fillStyle = T.text_secondary;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillText(y_title, plot.left, plot.top - 52);
 
-  // Differentiated horizontal (stronger) & vertical (softer) dashed grids
+  // Differentiated horizontal (stronger) & vertical (quieter) dashed grids
   ctx.save();
-  ctx.lineWidth = 2;
-  ctx.setLineDash([8, 12]);
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 10]);
   ctx.strokeStyle = T.grid_h;
   for (const t of y_ticks) {
     if (t === 0) continue;
@@ -325,13 +339,14 @@ export function draw_axes_base(
   }
   ctx.restore();
 
-  // Crisp 3px axes lines
+  // Crisp 2.5px axes spines with subtle origin cross-extension
   ctx.strokeStyle = T.axis_line;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.5;
   ctx.setLineDash([]);
   ctx.beginPath();
   ctx.moveTo(plot.left, plot.top);
-  ctx.lineTo(plot.left, plot.bottom);
+  ctx.lineTo(plot.left, plot.bottom + 6);
+  ctx.moveTo(plot.left - 6, plot.bottom);
   ctx.lineTo(plot.right, plot.bottom);
   ctx.stroke();
 
@@ -343,10 +358,10 @@ export function draw_axes_base(
   for (const t of y_ticks) {
     const yy = plot.bottom - (t / y_max) * plot.height;
     ctx.beginPath();
-    ctx.moveTo(plot.left - 12, yy);
+    ctx.moveTo(plot.left - 10, yy);
     ctx.lineTo(plot.left, yy);
     ctx.stroke();
-    ctx.fillText(y_fmt(t), plot.left - 24, yy);
+    ctx.fillText(y_fmt(t), plot.left - 22, yy);
   }
 
   // X ticks & grouped integer labels
@@ -358,7 +373,7 @@ export function draw_axes_base(
     const xx = plot.left + tick.tick_x;
     ctx.beginPath();
     ctx.moveTo(xx, plot.bottom);
-    ctx.lineTo(xx, plot.bottom + 12);
+    ctx.lineTo(xx, plot.bottom + 10);
     ctx.stroke();
     draw_grouped_number(
       ctx,
@@ -371,7 +386,7 @@ export function draw_axes_base(
   }
 
   // X-axis title
-  ctx.font = make_font(500, 36, "ui");
+  ctx.font = make_font(500, 34, "ui");
   ctx.fillStyle = T.text_secondary;
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
@@ -420,8 +435,8 @@ export interface SidebarSlabLayout {
 }
 
 /**
- * Draws the shared v3 right sidebar 2.5D slab shell, heading, optional unit
- * slot, and bottom divider, and returns exact content / 3-tile / footer rects.
+ * Draws the shared right sidebar 2.5D slab shell, heading, optional unit slot,
+ * and bottom divider, and returns exact content / 3-tile / footer rects.
  */
 export function draw_sidebar_slab_chrome(
   ctx: Canvas2DContext,
@@ -528,9 +543,42 @@ export interface TerminationBarOptions {
 }
 
 /**
- * Draws the v3 slanted 2.5D prism PK bar inside a recessed track well plus an
- * even-column (or clean multi-row wrapped) swatch legend for `termination_reason`.
- * Shared by Summary full scene and 2800x1400 Summary preview.
+ * Draws a crisp slanted parallelogram legend swatch echoing the 2.5D prism
+ * bar's chamfer cut angle.
+ */
+function draw_slanted_swatch(
+  ctx: Canvas2DContext,
+  x: number,
+  cy: number,
+  w: number,
+  h: number,
+  color: string,
+  highlight_alpha: number,
+): void {
+  const top = cy - h / 2;
+  const bot = cy + h / 2;
+  const skew = 4;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x + skew, top);
+  ctx.lineTo(x + w + skew, top);
+  ctx.lineTo(x + w, bot);
+  ctx.lineTo(x, bot);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  ctx.clip();
+  ctx.fillStyle = `rgba(255, 255, 255, ${highlight_alpha})`;
+  ctx.fillRect(x, top, w + skew, 3);
+  ctx.restore();
+}
+
+/**
+ * Draws the slanted 2.5D prism PK bar inside a recessed track well plus an
+ * even-column (or clean multi-row wrapped) slanted-swatch legend for
+ * `termination_reason`. Shared by Summary full scene and 2800x1400 preview.
  */
 export function draw_termination_pk_bar(
   ctx: Canvas2DContext,
@@ -540,6 +588,7 @@ export function draw_termination_pk_bar(
   options: TerminationBarOptions = {},
 ): void {
   const T = palette.colors;
+  const is_dark = palette.name === "dark";
   const bar_h = options.bar_height ?? 78;
   const heading_font_size = options.heading_font_size ?? 40;
   const legend_font_size = options.legend_font_size ?? 34;
@@ -623,7 +672,10 @@ export function draw_termination_pk_bar(
     });
   }
 
+  const top_bevel_alpha = is_dark ? 0.22 : 0.28;
+  const bot_bevel_alpha = is_dark ? 0.26 : 0.16;
   const half_gap = seg_gap / 2;
+
   for (let idx = 0; idx < segments.length; idx += 1) {
     const seg = segments[idx];
     const has_left = idx > 0;
@@ -660,12 +712,20 @@ export function draw_termination_pk_bar(
     ctx.fillStyle = seg.color;
     ctx.fill();
 
-    // Crisp 2.5D top specular bevel & bottom thickness shadow (flat alpha, zero gradients)
+    // Calibrated 2.5D top catch-light rim, grounded bottom lip & crisp leading chamfer edge
     ctx.clip();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
-    ctx.fillRect(seg.raw_left, bar_y, seg.width, 5);
-    ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
-    ctx.fillRect(seg.raw_left, bar_y + bar_h - 7, seg.width, 7);
+    const min_x = Math.min(left_top, left_bot);
+    const max_x = Math.max(right_top, right_bot);
+    ctx.fillStyle = `rgba(255, 255, 255, ${top_bevel_alpha})`;
+    ctx.fillRect(min_x, bar_y, max_x - min_x, 3.5);
+    ctx.fillStyle = `rgba(0, 0, 0, ${bot_bevel_alpha})`;
+    ctx.fillRect(min_x, bar_y + bar_h - 5.5, max_x - min_x, 5.5);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${is_dark ? 0.16 : 0.22})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(left_top, bar_y);
+    ctx.lineTo(left_bot, bar_y + bar_h);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -675,7 +735,7 @@ export function draw_termination_pk_bar(
   const legend_bottom = region.y + region.height;
   const legend_cy = legend_top + Math.round((legend_bottom - legend_top) / 2);
   const swatch_w = Math.round(legend_font_size * 0.64);
-  const swatch_h = Math.round(legend_font_size * 0.7);
+  const swatch_h = Math.round(legend_font_size * 0.68);
 
   let use_even_cols = termination_reason.length <= 4;
   if (use_even_cols) {
@@ -685,7 +745,7 @@ export function draw_termination_pk_bar(
       const rw = ctx.measureText(item.reason).width;
       ctx.font = make_font(600, legend_pct_size, "mono");
       const pw = ctx.measureText(`${item.proportion}%`).width;
-      if (swatch_w + 14 + rw + 18 + pw + 28 > col_w) {
+      if (swatch_w + 4 + 14 + rw + 18 + pw + 32 > col_w) {
         use_even_cols = false;
         break;
       }
@@ -696,28 +756,34 @@ export function draw_termination_pk_bar(
     const col_w = inner_w / termination_reason.length;
     for (let i = 0; i < termination_reason.length; i += 1) {
       const item = termination_reason[i];
-      const lx = inner_x + i * col_w;
+      const col_x = inner_x + i * col_w;
+      const lx = i === 0 ? col_x : col_x + 28;
       if (i > 0) {
         ctx.fillStyle = T.hairline;
-        ctx.fillRect(lx - 20, legend_cy - 22, 1.5, 44);
+        ctx.fillRect(col_x, legend_cy - 20, 1.5, 40);
       }
-      ctx.fillStyle = T.pk[i % T.pk.length];
-      ctx.fillRect(lx, legend_cy - swatch_h / 2, swatch_w, swatch_h);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.3)";
-      ctx.fillRect(lx, legend_cy - swatch_h / 2, swatch_w, 4);
+      draw_slanted_swatch(
+        ctx,
+        lx,
+        legend_cy,
+        swatch_w,
+        swatch_h,
+        T.pk[i % T.pk.length],
+        top_bevel_alpha,
+      );
 
       ctx.font = make_font(500, legend_font_size, "ui");
       ctx.fillStyle = T.text_secondary;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(item.reason, lx + swatch_w + 14, legend_cy);
+      ctx.fillText(item.reason, lx + swatch_w + 18, legend_cy);
       const rw = ctx.measureText(item.reason).width;
 
       ctx.font = make_font(600, legend_pct_size, "mono");
       ctx.fillStyle = T.text_primary;
       ctx.fillText(
         `${item.proportion}%`,
-        lx + swatch_w + 14 + rw + 18,
+        lx + swatch_w + 18 + rw + 18,
         legend_cy,
       );
     }
@@ -741,10 +807,10 @@ export function draw_termination_pk_bar(
     ctx.font = make_font(600, pct_font, "mono");
     const pct_w = ctx.measureText(pct_text).width;
     ctx.font = make_font(500, row_font, "ui");
-    const max_name_w = Math.max(80, inner_w - sw_small - 14 - 16 - pct_w);
+    const max_name_w = Math.max(80, inner_w - sw_small - 18 - 16 - pct_w);
     const fitted_name = fit_text_ellipsis(ctx, item.reason, max_name_w);
     const name_w = ctx.measureText(fitted_name).width;
-    const item_w = sw_small + 14 + name_w + 14 + pct_w;
+    const item_w = sw_small + 18 + name_w + 14 + pct_w;
 
     if (cursor_x > inner_x && cursor_x + item_w > max_x) {
       cursor_x = inner_x;
@@ -752,20 +818,25 @@ export function draw_termination_pk_bar(
       if (cursor_y + row_font / 2 > max_y) break;
     }
 
-    ctx.fillStyle = T.pk[i % T.pk.length];
-    ctx.fillRect(cursor_x, cursor_y - sw_small / 2, sw_small, sw_small);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.3)";
-    ctx.fillRect(cursor_x, cursor_y - sw_small / 2, sw_small, 3);
+    draw_slanted_swatch(
+      ctx,
+      cursor_x,
+      cursor_y,
+      sw_small,
+      sw_small,
+      T.pk[i % T.pk.length],
+      top_bevel_alpha,
+    );
 
     ctx.font = make_font(500, row_font, "ui");
     ctx.fillStyle = T.text_secondary;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(fitted_name, cursor_x + sw_small + 14, cursor_y);
+    ctx.fillText(fitted_name, cursor_x + sw_small + 18, cursor_y);
 
     ctx.font = make_font(600, pct_font, "mono");
     ctx.fillStyle = T.text_primary;
-    ctx.fillText(pct_text, cursor_x + sw_small + 14 + name_w + 14, cursor_y);
+    ctx.fillText(pct_text, cursor_x + sw_small + 18 + name_w + 14, cursor_y);
 
     cursor_x += item_w + 38;
   }

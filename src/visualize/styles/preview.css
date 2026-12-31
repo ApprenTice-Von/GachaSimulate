@@ -1,6 +1,6 @@
 .visualize-scope.visualize-viewport {
   align-items: center;
-  background: var(--workbench-stage-mat, #0e1218);
+  background: var(--workbench-stage-mat, #0c0f16);
   box-sizing: border-box;
   display: flex;
   height: 100%;
@@ -31,7 +31,7 @@
   outline: 1px solid
     var(
       --viz-stage-outline,
-      var(--workbench-stage-outline, rgba(255, 255, 255, 0.14))
+      var(--workbench-stage-outline, rgba(110, 127, 163, 0.34))
     );
   position: relative;
 }
@@ -39,7 +39,7 @@
 /* 4-corner rectilinear crop marks: 12px arms, 1px line, inset -8px */
 :where(.visualize-scope) .canvas-scene-stage::before,
 :where(.visualize-scope) .chart-preview-frame::before {
-  --_crop: var(--workbench-stage-cropmark, rgba(255, 255, 255, 0.24));
+  --_crop: var(--workbench-stage-cropmark, rgba(140, 158, 192, 0.32));
   background:
     linear-gradient(var(--_crop), var(--_crop)) top left / 12px 1px no-repeat,
     linear-gradient(var(--_crop), var(--_crop)) top left / 1px 12px no-repeat,
@@ -59,12 +59,13 @@
 
 :where(.visualize-scope) .viz-stage-readout {
   bottom: 8px;
-  color: var(--workbench-text-faint, rgba(247, 243, 255, 0.48));
+  color: var(--workbench-text-faint, rgba(181, 194, 216, 0.58));
   font-family: "JetBrains Mono", SourceHanSansSC, monospace;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   line-height: 1;
+  opacity: 0.88;
   pointer-events: none;
   position: absolute;
   right: 14px;
@@ -93,6 +94,9 @@
   min-width: 0;
   outline: none;
   padding: 0 4px;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
   width: 100%;
 }
 
@@ -122,9 +126,10 @@
   font-size: 11px;
   font-weight: 500;
   left: 0;
+  letter-spacing: 0.03em;
   line-height: 1.35;
   opacity: 0;
-  padding: 1px 6px;
+  padding: 2px 7px;
   pointer-events: none;
   position: absolute;
   visibility: hidden;

@@ -1,30 +1,31 @@
 .visualize-scope {
   color-scheme: dark;
-  --color-cyan: #5098ff;
-  --color-rarity-red: #ff7185;
-  --color-panel: #151a26;
-  --color-panel-soft: #1c2332;
-  --color-hairline: #232c40;
-  --color-hairline-strong: #475573;
-  --color-text-primary: #f1f4fa;
-  --color-text-secondary: #b4c0d4;
-  --color-text-faint: #8695b0;
+  --color-cyan: #4a8ce8;
+  --color-rarity-red: #f46b7d;
+  --color-panel: #161c27;
+  --color-panel-soft: #1d2534;
+  --color-hairline: #252e42;
+  --color-hairline-strong: #4c5b7a;
+  --color-text-primary: #f2f5fb;
+  --color-text-secondary: #b5c2d8;
+  --color-text-faint: #8594b0;
 
-  --viz-edit-bg: rgba(80, 152, 255, 0.06);
-  --viz-edit-border: rgba(92, 163, 255, 0.58);
-  --viz-edit-hover-bg: rgba(80, 152, 255, 0.12);
-  --viz-edit-hover-border: rgba(92, 163, 255, 0.85);
-  --viz-edit-focus-bg: rgba(21, 26, 38, 0.92);
-  --viz-edit-focus-border: #5ca3ff;
-  --viz-edit-tag-bg: #5ca3ff;
-  --viz-edit-tag-text: #0b0e15;
-  --viz-edit-dirty-dot: #f0bf4c;
-  --viz-save-error-bg: #1c2332;
-  --viz-save-error-border: rgba(255, 113, 133, 0.58);
-  --viz-save-error-text: #ff7185;
-  --viz-save-error-btn-bg: #151a26;
-  --viz-save-error-btn-border: #475573;
-  --viz-save-error-btn-text: #f1f4fa;
+  --viz-stage-outline: rgba(110, 127, 163, 0.34);
+  --viz-edit-bg: rgba(74, 140, 232, 0.065);
+  --viz-edit-border: rgba(94, 159, 246, 0.56);
+  --viz-edit-hover-bg: rgba(74, 140, 232, 0.12);
+  --viz-edit-hover-border: rgba(94, 159, 246, 0.84);
+  --viz-edit-focus-bg: rgba(22, 28, 39, 0.94);
+  --viz-edit-focus-border: #5e9ff6;
+  --viz-edit-tag-bg: #5e9ff6;
+  --viz-edit-tag-text: #0e1118;
+  --viz-edit-dirty-dot: #dfac3e;
+  --viz-save-error-bg: #1d2534;
+  --viz-save-error-border: rgba(244, 107, 125, 0.56);
+  --viz-save-error-text: #f46b7d;
+  --viz-save-error-btn-bg: #161c27;
+  --viz-save-error-btn-border: #4c5b7a;
+  --viz-save-error-btn-text: #f2f5fb;
 
   --font-ui: SourceHanSansSC, "Segoe UI", sans-serif;
   /* Fixed 3840 x 2160 design-canvas font scale; decoupled from Workbench desktop tokens. */
@@ -33,32 +34,32 @@
 
 .visualize-scope[data-canvas-theme="light"] {
   color-scheme: light;
-  --color-cyan: #2a68eb;
-  --color-rarity-red: #cc314b;
-  --color-panel: #ffffff;
-  --color-panel-soft: #f5f7fb;
-  --color-hairline: #e2e8f1;
-  --color-hairline-strong: #8f9db6;
-  --color-text-primary: #151c29;
-  --color-text-secondary: #45536a;
-  --color-text-faint: #61708a;
+  --color-cyan: #2e65d6;
+  --color-rarity-red: #c4304a;
+  --color-panel: #f7f9fc;
+  --color-panel-soft: #edf1f7;
+  --color-hairline: #dde3ee;
+  --color-hairline-strong: #8594ae;
+  --color-text-primary: #141b27;
+  --color-text-secondary: #44526a;
+  --color-text-faint: #5f6f8a;
 
-  --viz-stage-outline: #b7c2d4;
-  --viz-edit-bg: rgba(34, 93, 224, 0.05);
-  --viz-edit-border: rgba(34, 93, 224, 0.45);
-  --viz-edit-hover-bg: rgba(34, 93, 224, 0.1);
-  --viz-edit-hover-border: rgba(34, 93, 224, 0.72);
-  --viz-edit-focus-bg: rgba(255, 255, 255, 0.94);
-  --viz-edit-focus-border: #225de0;
-  --viz-edit-tag-bg: #225de0;
+  --viz-stage-outline: rgba(122, 137, 164, 0.42);
+  --viz-edit-bg: rgba(35, 88, 196, 0.055);
+  --viz-edit-border: rgba(35, 88, 196, 0.44);
+  --viz-edit-hover-bg: rgba(35, 88, 196, 0.1);
+  --viz-edit-hover-border: rgba(35, 88, 196, 0.72);
+  --viz-edit-focus-bg: rgba(255, 255, 255, 0.96);
+  --viz-edit-focus-border: #2358c4;
+  --viz-edit-tag-bg: #2358c4;
   --viz-edit-tag-text: #ffffff;
-  --viz-edit-dirty-dot: #d49617;
+  --viz-edit-dirty-dot: #c98a12;
   --viz-save-error-bg: #ffffff;
-  --viz-save-error-border: rgba(204, 49, 75, 0.52);
-  --viz-save-error-text: #cc314b;
-  --viz-save-error-btn-bg: #f5f7fb;
-  --viz-save-error-btn-border: #d3dbe8;
-  --viz-save-error-btn-text: #151c29;
+  --viz-save-error-border: rgba(196, 48, 74, 0.5);
+  --viz-save-error-text: #c4304a;
+  --viz-save-error-btn-bg: #f7f9fc;
+  --viz-save-error-btn-border: #cbd4e2;
+  --viz-save-error-btn-text: #141b27;
 }
 
 .visualize-scope {

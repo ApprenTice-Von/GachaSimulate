@@ -23,7 +23,6 @@ import {
 } from "./common";
 import { get_cached_pmf_model } from "./derivation_cache";
 import {
-  compute_crystal_yaw,
   draw_hero_callout,
   draw_raised_metric_tile,
   draw_recessed_well,
@@ -34,6 +33,7 @@ import {
   type ChartPlotBox,
   type Rect,
 } from "./layout";
+import { compute_motif_reveal } from "./motif_3d";
 import { fit_text_ellipsis, measure_grouped_interval_width } from "./text";
 import {
   get_visualize_palette,
@@ -160,7 +160,7 @@ function draw_mode_hero_callout(
   unit: string,
   plot: ChartPlotBox,
   opacity: number,
-  crystal_yaw: number,
+  motif_reveal: number,
 ): void {
   if (opacity <= 0) return;
 
@@ -171,8 +171,8 @@ function draw_mode_hero_callout(
   const bar_top_y = plot.bottom - bar_h;
   const dot_y = clamp(bar_top_y - 18, plot.top + 22, plot.bottom - 24);
 
-  // Measure desired callout width cleanly so intervals or longer numbers fit
-  ctx.font = make_font(600, 32, "mono");
+  // Tailored compact width calculation (eliminates bloated dead right whitespace)
+  ctx.font = make_font(600, 30, "mono");
   const key_w = ctx.measureText("MODE").width;
   ctx.font = make_font(600, 44, "mono");
   const interval_w = measure_grouped_interval_width(
@@ -181,23 +181,23 @@ function draw_mode_hero_callout(
     mode_bin.end,
     44,
   );
-  ctx.font = make_font(400, 30, "ui");
-  const unit_w = unit ? Math.min(90, ctx.measureText(unit).width) + 10 : 0;
+  ctx.font = make_font(400, 28, "ui");
+  const unit_w = unit ? Math.min(86, ctx.measureText(unit).width) + 8 : 0;
   const sub_label = mode_kind === "discrete" ? "单点峰值占比" : "区间峰值占比";
   const pct_str = format_rate_percent(mode_bin.probability);
-  ctx.font = make_font(400, 28, "ui");
+  ctx.font = make_font(400, 27, "ui");
   const sub_l_w = ctx.measureText(sub_label).width;
-  ctx.font = make_font(600, 32, "mono");
+  ctx.font = make_font(600, 30, "mono");
   const sub_v_w = ctx.measureText(pct_str).width;
 
-  const desired_line1 = 78 + key_w + 16 + interval_w + unit_w + 34;
-  const desired_line2 = 78 + sub_l_w + 12 + sub_v_w + 34;
+  const desired_line1 = 78 + key_w + 14 + interval_w + unit_w + 30;
+  const desired_line2 = 78 + sub_l_w + 12 + sub_v_w + 30;
   const max_callout_w = Math.max(
     320,
     Math.min(960, Math.floor(plot.width * 0.54)),
   );
   const callout_w = clamp(
-    Math.max(456, desired_line1, desired_line2),
+    Math.max(344, desired_line1, desired_line2),
     320,
     max_callout_w,
   );
@@ -239,34 +239,47 @@ function draw_mode_hero_callout(
   ctx.save();
   ctx.globalAlpha *= opacity;
 
-  // Single-bend architectural elbow leader line to gold anchor dot
+  // Single-bend architectural elbow leader line + border exit pip
   ctx.strokeStyle = R.gold.main;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.5;
   ctx.setLineDash([]);
+  let exit_x: number;
+  let exit_y: number;
   ctx.beginPath();
   if (callout_x + callout_w < mx - 18) {
     const elbow_x = Math.max(callout_x + callout_w + 18, mx - 42);
-    ctx.moveTo(callout_x + callout_w, callout_mid_y);
+    exit_x = callout_x + callout_w;
+    exit_y = callout_mid_y;
+    ctx.moveTo(exit_x, exit_y);
     ctx.lineTo(elbow_x, callout_mid_y);
     ctx.lineTo(mx, dot_y);
   } else if (callout_x > mx + 18) {
     const elbow_x = Math.min(callout_x - 18, mx + 42);
-    ctx.moveTo(callout_x, callout_mid_y);
+    exit_x = callout_x;
+    exit_y = callout_mid_y;
+    ctx.moveTo(exit_x, exit_y);
     ctx.lineTo(elbow_x, callout_mid_y);
     ctx.lineTo(mx, dot_y);
   } else {
-    ctx.moveTo(mx, callout_y + callout_h);
+    exit_x = mx;
+    exit_y = callout_y + callout_h;
+    ctx.moveTo(exit_x, exit_y);
     ctx.lineTo(mx, dot_y);
   }
   ctx.stroke();
 
+  // Haloed gold target anchor above mode spire
   ctx.beginPath();
-  ctx.arc(mx, dot_y, 11, 0, Math.PI * 2);
+  ctx.arc(mx, dot_y, 12, 0, Math.PI * 2);
   ctx.fillStyle = T.marker_halo;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(mx, dot_y, 7, 0, Math.PI * 2);
+  ctx.arc(mx, dot_y, 7.5, 0, Math.PI * 2);
   ctx.fillStyle = R.gold.main;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(mx, dot_y, 2.2, 0, Math.PI * 2);
+  ctx.fillStyle = R.gold.facets.edge;
   ctx.fill();
 
   draw_hero_callout(
@@ -283,18 +296,24 @@ function draw_mode_hero_callout(
       unit_top: unit,
       sub_label,
       sub_value: { kind: "text", text: pct_str },
-      crystal_yaw,
+      motif_kind: "mode",
+      motif_rarity: "gold",
+      motif_reveal,
     },
   );
+
+  // Crisp 5px square gold exit junction pip anchored on callout perimeter
+  ctx.fillStyle = R.gold.main;
+  ctx.fillRect(exit_x - 2.5, exit_y - 2.5, 5, 5);
 
   ctx.restore();
 }
 
 /**
- * Draws the v3 parameterized PMF / Histogram chart at `(origin_x, origin_y)`
- * with size `(width, height)`. Uses 3-facet 2.5D bars (flat solid polygons,
- * zero gradients), quiet borderless reference lines, and chamfered Gold Hero
- * MODE callout card. No PEAK 10 band or bracket is rendered.
+ * Draws the parameterized PMF / Histogram chart at `(origin_x, origin_y)` with
+ * size `(width, height)`. Uses mitered 3-facet 2.5D bars with catch-light left
+ * rim (100% flat solid polygons, zero gradients), quiet T-capped reference
+ * lines, and chamfered Gold Hero MODE callout card.
  */
 export function draw_pmf_chart(
   ctx: Canvas2DContext,
@@ -381,7 +400,7 @@ export function draw_pmf_chart(
     ctx.restore();
   }
 
-  // 3. 3-facet 2.5D bars rising left-to-right (frames 16–48; 100% flat fills)
+  // 3. Mitered 3-facet 2.5D bars rising left-to-right (frames 16–48; 100% flat fills)
   const renderable_bars = build_renderable_bars(
     pmf_model,
     plot.left,
@@ -408,16 +427,44 @@ export function draw_pmf_chart(
       const front_col = bar.is_mode ? T.pmf_mode_front : T.pmf_bar_front;
       const side_col = bar.is_mode ? T.pmf_mode_side : T.pmf_bar_side;
       const cap_col = bar.is_mode ? T.pmf_mode_cap : T.pmf_bar_cap;
+      const rim_col = bar.is_mode ? T.pmf_mode_rim : T.pmf_bar_rim;
 
       if (bar.width >= 10) {
-        const side_w = Math.max(2.5, Math.round(bar.width * 0.2));
-        ctx.fillStyle = front_col;
-        ctx.fillRect(bar.x, bar_y, bar.width - side_w, bar_h);
-        ctx.fillStyle = side_col;
-        ctx.fillRect(bar.x + bar.width - side_w, bar_y, side_w, bar_h);
-        if (bar_h >= 3) {
+        const side_w = clamp(Math.round(bar.width * 0.22), 3, 8);
+        const front_w = bar.width - side_w;
+        const cap_h = bar.is_mode ? 5.5 : 4;
+
+        if (bar_h >= cap_h + 2) {
+          // Front main face + crisp 1.5px left catch-light rim
+          ctx.fillStyle = front_col;
+          ctx.fillRect(bar.x, bar_y + cap_h, front_w, bar_h - cap_h);
+          ctx.fillStyle = rim_col;
+          ctx.fillRect(bar.x, bar_y + cap_h, 1.5, bar_h - cap_h);
+
+          // Mitered top cap polygon meeting right face at 45-degree seam
           ctx.fillStyle = cap_col;
-          ctx.fillRect(bar.x, bar_y, bar.width, bar.is_mode ? 5 : 3.5);
+          ctx.beginPath();
+          ctx.moveTo(bar.x, bar_y);
+          ctx.lineTo(bar.x + bar.width, bar_y);
+          ctx.lineTo(bar.x + front_w, bar_y + cap_h);
+          ctx.lineTo(bar.x, bar_y + cap_h);
+          ctx.closePath();
+          ctx.fill();
+
+          // Mitered right shadow face polygon
+          ctx.fillStyle = side_col;
+          ctx.beginPath();
+          ctx.moveTo(bar.x + front_w, bar_y + cap_h);
+          ctx.lineTo(bar.x + bar.width, bar_y);
+          ctx.lineTo(bar.x + bar.width, plot.bottom);
+          ctx.lineTo(bar.x + front_w, plot.bottom);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillStyle = front_col;
+          ctx.fillRect(bar.x, bar_y, front_w, bar_h);
+          ctx.fillStyle = side_col;
+          ctx.fillRect(bar.x + front_w, bar_y, side_w, bar_h);
         }
       } else if (bar.width >= 4) {
         ctx.fillStyle = front_col;
@@ -430,11 +477,17 @@ export function draw_pmf_chart(
         ctx.fillStyle = front_col;
         ctx.fillRect(bar.x, bar_y, bar.width, bar_h);
       }
+
+      // Subtle gold base index tick anchored to X-axis under the MODE spire
+      if (bar.is_mode && rise >= 0.95) {
+        ctx.fillStyle = R.gold.main;
+        ctx.fillRect(bar.x, plot.bottom - 1, Math.max(bar.width, 6), 4);
+      }
     }
     ctx.restore();
   }
 
-  // 4. Quiet borderless P50 / MEAN / P95 vertical reference lines (frames 36–52)
+  // 4. Quiet T-capped P50 / MEAN / P95 vertical reference lines (frames 36–52)
   const ref_opacity = segment_progress(
     progress.frame_progress,
     36,
@@ -489,15 +542,20 @@ export function draw_pmf_chart(
         ctx.moveTo(item.x, plot.top + 56);
         ctx.lineTo(item.x, plot.bottom);
         ctx.stroke();
+
+        // Crisp 4px precision pin anchoring top of vertical reference line
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.fillRect(item.x - 2, plot.top + 54, 4, 4);
         ctx.restore();
 
         ctx.save();
-        ctx.globalAlpha *= ref_opacity * 0.85;
+        ctx.globalAlpha *= ref_opacity * 0.88;
         ctx.font = make_font(600, 28, "mono");
         ctx.fillStyle = color;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(item.ref.label, item.label_x, plot.top + 38);
+        ctx.fillText(item.ref.label, item.label_x, plot.top + 36);
         ctx.restore();
       }
 
@@ -522,7 +580,7 @@ export function draw_pmf_chart(
       data.result_item_unit,
       plot,
       mode_opacity,
-      compute_crystal_yaw(progress.frame_progress),
+      compute_motif_reveal(progress.frame_progress),
     );
   }
 
@@ -530,8 +588,8 @@ export function draw_pmf_chart(
 }
 
 /**
- * Draws the v3 right sidebar slab for PMF:
- * 3 symmetrical 2.5D raised tiles ALL with 3D octahedrons + diamond pedestals:
+ * Draws the right sidebar slab for PMF:
+ * 3 symmetrical 2.5D raised tiles with bespoke 2:1 dimetric monoliths:
  *   Card 1 (Gold featured): MODE (众数峰值 / 峰值区间)
  *   Card 2 (Blue): IQR (中间 50% 区间 + 四分位跨度)
  *   Card 3 (Purple): STD (标准差 + 相对波动 CV)
@@ -549,7 +607,7 @@ export function draw_pmf_sidebar(
   const palette = get_visualize_palette(data.theme);
   const T = palette.colors;
   const R = palette.rarity;
-  const crystal_yaw = compute_crystal_yaw(progress.frame_progress);
+  const motif_reveal = compute_motif_reveal(progress.frame_progress);
 
   const layout = draw_sidebar_slab_chrome(
     ctx,
@@ -576,6 +634,9 @@ export function draw_pmf_sidebar(
       key: "MODE",
       label: pmf_model.mode === "discrete" ? "众数峰值" : "峰值区间",
       rarity: R.gold,
+      motif_kind: "mode",
+      motif_rarity: "gold",
+      motif_reveal,
       value: mode_bin
         ? { kind: "interval", start: mode_bin.start, end: mode_bin.end }
         : { kind: "text", text: "—" },
@@ -588,7 +649,6 @@ export function draw_pmf_sidebar(
             color: T.text_primary,
           }
         : undefined,
-      crystal_yaw,
     });
     ctx.restore();
   }
@@ -603,12 +663,14 @@ export function draw_pmf_sidebar(
       key: "IQR",
       label: "中间 50% 区间",
       rarity: R.blue,
+      motif_kind: "iqr",
+      motif_rarity: "blue",
+      motif_reveal,
       value: {
         kind: "interval",
         start: pmf_model.iqr.p25,
         end: pmf_model.iqr.p75,
       },
-      value_color: T.text_primary,
       unit: data.result_item_unit || undefined,
       caption: "四分位跨度",
       caption_highlight: {
@@ -617,7 +679,6 @@ export function draw_pmf_sidebar(
         unit: data.result_item_unit || undefined,
         color: R.blue.text,
       },
-      crystal_yaw,
     });
     ctx.restore();
   }
@@ -634,6 +695,9 @@ export function draw_pmf_sidebar(
       key: "STD",
       label: "标准差",
       rarity: R.purple,
+      motif_kind: "std",
+      motif_rarity: "purple",
+      motif_reveal,
       value: is_integer_digits
         ? { kind: "number", text: std_text }
         : { kind: "text", text: std_text },
@@ -647,7 +711,6 @@ export function draw_pmf_sidebar(
               color: R.purple.text,
             }
           : undefined,
-      crystal_yaw,
     });
     ctx.restore();
   }
@@ -705,7 +768,7 @@ export function draw_pmf_sidebar(
     ctx.fillStyle = T.hairline;
     ctx.fillRect(f.x, div_y, f.width, 1.5);
 
-    // Row 2: 样本范围 (shrinks down to 24px if needed so "（未重归一化）" never truncates)
+    // Row 2: 样本范围 (shrinks down to 22px if needed so "（未重归一化）" never truncates)
     ctx.font = make_font(400, 30, "ui");
     ctx.fillStyle = T.text_muted;
     ctx.textAlign = "left";
