@@ -1293,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "gachasimulate-tauri"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "gachasimulate-config-store",
  "gachasimulate-desktop-contract",
