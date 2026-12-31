@@ -14,7 +14,7 @@
 
 | 设计维度 | 共同规则 | 场景职责 |
 | --- | --- | --- |
-| 排版 | 中文使用思源黑体，数字与标识符使用 JetBrains Mono；按语义角色选择字号 | 工作台遵循系统原生 DPI 缩放并使用逻辑像素字号，可视化使用独立的 3840×2160 固定画布字号 |
+| 排版 | 中文使用 IBM Plex Sans SC，数字与标识符使用 JetBrains Mono；按语义角色选择字号 | 工作台遵循系统原生 DPI 缩放并使用逻辑像素字号，可视化使用独立的 3840×2160 固定画布字号 |
 | 颜色 | 区分主要、次要与弱提示文字；品质色与任务状态色分开 | 工作台与可视化各自维护浅色与深色主题；工作台主题仅作为无 sidecar 新载入结果的默认画布主题，画布主题按结果独立切换并保存 |
 | 形状 | 面板以直角、细边界与弱表面差异组织内容；装饰不改变内容几何 | 工作台控件保留圆角，可视化通过刻线、短色条与图表定位标记划分层次 |
 | 布局 | 主要分区稳定、边界对齐、滚动区域明确 | 工作台以单一基准尺寸维护固定结构，可视化保持固定画布并整体等比适配 |
@@ -27,7 +27,7 @@
 
 语义区分背景、面板、内凹表面、抬升表面、四阶边界、主要和次要文字、主要操作及其前景、亮色/暗色强调色、hover、active、selected、focus、信息、成功、警告、错误（各自配套表面与边界）、disabled、遮罩与阴影。卡牌品质与品牌使用独立的共享蓝紫金 token，不依赖操作或状态 token。数值和普通标识符沿用文字层级，不因是数据而使用强调色。蓝色用于主要操作、导航与列表选中、链接、焦点和信息状态；亮色主题的图标、强调条、链接、焦点与信息状态沿用主要操作的蓝色，深色主题使用适合暗背景的明亮蓝色强调色，与实心主按钮底色分离以兼顾对比度。成功、警告和错误独立表达，不与品牌或选中态混用。
 
-[Workbench 样式入口](../src/renderer/styles/index.css) 按职责拆分为 `tokens.css`、`shell.css`、`components.css` 与各页面模块，均通过 `@scope` 在 `.visualize-scope` 边界停止匹配。[foundation](../src/styles/foundation.css) 加载桌面字号，并维护字体资源、box-sizing、reset 与控件字体继承。中文沿用思源黑体，数字使用 JetBrains Mono；标题使用正常字距。主题切换不改变字号、行高与几何。字体授权见 [Third-party notices](../THIRD_PARTY_NOTICES.md)。
+[Workbench 样式入口](../src/renderer/styles/index.css) 按职责拆分为 `tokens.css`、`shell.css`、`components.css` 与各页面模块，均通过 `@scope` 在 `.visualize-scope` 边界停止匹配。[foundation](../src/styles/foundation.css) 加载桌面字号，并维护字体资源、box-sizing、reset 与控件字体继承。中文使用 IBM Plex Sans SC（Regular / Medium / SemiBold），数字使用 JetBrains Mono（Regular / SemiBold）；标题使用正常字距。主题切换不改变字号、行高与几何。字体授权见 [Third-party notices](../THIRD_PARTY_NOTICES.md)。
 
 ## 组件与状态
 

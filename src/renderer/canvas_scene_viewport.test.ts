@@ -229,7 +229,7 @@ function create_fake_canvas_ctx(
     lineJoin: "miter",
     miterLimit: 10,
     globalAlpha: 1,
-    font: "400 36px SourceHanSansSC",
+    font: '400 36px "IBM Plex Sans SC"',
     textAlign: "left",
     textBaseline: "alphabetic",
     save() {

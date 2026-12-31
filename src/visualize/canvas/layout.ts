@@ -78,7 +78,7 @@ export const SCENE_GEOMETRY = (() => {
 
   const top_bar_y = pad_top; // 68
   const top_bar_h = 204;
-  const title_h = 100; // 700 84px flush-left editorial title
+  const title_h = 100; // 600 84px flush-left editorial title
   const subtitle_h = 48; // 500 38px flush-left subtitle
   const title_gap = 6;
   const top_inner_h = title_h + title_gap + subtitle_h; // 154
@@ -562,7 +562,7 @@ export function compute_editable_field_rects(
       field: "title",
       ...SCENE_GEOMETRY.title_rect,
       font_size: 84,
-      font_weight: 700,
+      font_weight: 600,
       font_family: VISUALIZE_FONT_FAMILIES.ui,
       line_height: 1.2,
       color: T.text_primary,

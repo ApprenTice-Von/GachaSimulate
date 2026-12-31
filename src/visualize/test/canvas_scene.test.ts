@@ -195,7 +195,7 @@ function create_mock_canvas_context() {
     lineJoin: "miter",
     miterLimit: 10,
     globalAlpha: 1,
-    font: "400 36px SourceHanSansSC",
+    font: '400 36px "IBM Plex Sans SC"',
     textAlign: "left",
     textBaseline: "alphabetic",
     save() {
@@ -1768,7 +1768,7 @@ test("all 4 charts emit only bundled font weights, grow result_item_name edit re
         );
       } else {
         assert.ok(
-          weight === 400 || weight === 500 || weight === 700,
+          weight === 400 || weight === 500 || weight === 600,
           `${label}: unbundled ui weight ${weight} in "${call.font}"`,
         );
       }
